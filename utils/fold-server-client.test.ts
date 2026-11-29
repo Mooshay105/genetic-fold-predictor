@@ -1,0 +1,109 @@
+import { afterEach, expect, test } from "bun:test";
+import { ServerConnection } from "./fold-server-api";
+import {
+	FoldServerError,
+	createJob,
+	deleteJob,
+	getJobStructure,
+	getServerInfo,
+	listJobs,
+	serverRequest,
+	updateJob,
+} from "./fold-server-client";
+
+const realFetch = globalThis.fetch;
+const connection: ServerConnection = { url: "https://imac.example.ts.net", token: "secret-token" };
+
+afterEach(() => {
+	globalThis.fetch = realFetch;
+});
+
+type Call = { url: string; method: string; headers: Record<string, string>; body?: string };
+
+function stubFetch(respond: (call: Call) => Response | Promise<Response>) {
+	const calls: Call[] = [];
+	globalThis.fetch = (async (url: string, init: RequestInit = {}) => {
+		const call: Call = {
+			url,
+			method: init.method ?? "GET",
+			headers: (init.headers ?? {}) as Record<string, string>,
+			body: init.body as string | undefined,
+		};
+		calls.push(call);
+		return respond(call);
+	}) as unknown as typeof fetch;
+	return calls;
+}
+
+test("sends the token, and a JSON content type only when there is a body", async () => {
+	const calls = stubFetch(() => Response.json({ ok: true }));
+	await serverRequest(connection, "/api/info");
+	await serverRequest(connection, "/api/jobs", { method: "POST", body: { name: "x" } });
+	expect(calls[0]).toEqual({
+		url: "https://imac.example.ts.net/api/info",
+		method: "GET",
+		headers: { Authorization: "Bearer secret-token" },
+		body: undefined,
+	});
+	expect(calls[1].headers).toEqual({ Authorization: "Bearer secret-token", "Content-Type": "application/json" });
+	expect(calls[1].body).toBe('{"name":"x"}');
+});
+
+test("each helper calls the right path and method", async () => {
+	const calls = stubFetch((call) => {
+		if (call.method === "DELETE") return new Response(null, { status: 204 });
+		if (call.url.endsWith("/api/jobs") && call.method === "GET") return Response.json({ jobs: [{ id: "a" }] });
+		if (call.url.endsWith("/structure")) return Response.json({ text: "data_a", format: "cif" });
+		return Response.json({ id: "a" });
+	});
+	await getServerInfo(connection);
+	expect(await listJobs(connection)).toEqual([{ id: "a" }] as never);
+	await createJob(connection, { name: "n", chains: [] });
+	await updateJob(connection, "a/b", { name: "m" });
+	expect(await deleteJob(connection, "a")).toBeUndefined();
+	expect(await getJobStructure(connection, "a")).toEqual({ text: "data_a", format: "cif" });
+	expect(calls.map((call) => `${call.method} ${call.url.replace(connection.url, "")}`)).toEqual([
+		"GET /api/info",
+		"GET /api/jobs",
+		"POST /api/jobs",
+		"PATCH /api/jobs/a%2Fb",
+		"DELETE /api/jobs/a",
+		"GET /api/jobs/a/structure",
+	]);
+});
+
+test("reports an unreachable server with status 0 and a hint about local network access", async () => {
+	stubFetch(() => {
+		throw new TypeError("NetworkError when attempting to fetch resource.");
+	});
+	const error = await getServerInfo(connection).catch((caught) => caught);
+	expect(error).toBeInstanceOf(FoldServerError);
+	expect(error.status).toBe(0);
+	expect(error.message).toContain("Could not reach your fold server");
+	expect(error.message).toContain("local network");
+});
+
+test("uses the server's error message, or the body text, or the status", async () => {
+	stubFetch(() => Response.json({ error: "this job has already been predicted" }, { status: 409 }));
+	await expect(updateJob(connection, "a", {})).rejects.toMatchObject({
+		status: 409,
+		message: "this job has already been predicted",
+	});
+
+	stubFetch(() => new Response("  Bad Gateway from the tunnel  ", { status: 502 }));
+	await expect(getServerInfo(connection)).rejects.toMatchObject({ status: 502, message: "Bad Gateway from the tunnel" });
+
+	stubFetch(() => new Response("", { status: 500 }));
+	await expect(getServerInfo(connection)).rejects.toMatchObject({
+		status: 500,
+		message: "Your fold server returned HTTP 500.",
+	});
+});
+
+test("explains a rejected token in plain words", async () => {
+	stubFetch(() => Response.json({ error: "missing or wrong token" }, { status: 401 }));
+	await expect(listJobs(connection)).rejects.toMatchObject({
+		status: 401,
+		message: "Your fold server rejected the token. Paste the link it printed again.",
+	});
+});

@@ -44,9 +44,10 @@ export function toBoltzYaml(chains: JobChain[], msaServer: boolean): string {
 /**
  * Finds the top-ranked structure Boltz wrote somewhere under a folder.
  * @param dir The `--out_dir` given to Boltz.
- * @returns The path to the `_model_0.cif` file, or undefined when there is none.
+ * @returns The path to the `_model_0.cif` file, or undefined when there is none or the folder is missing.
  */
 export function findModel(dir: string): string | undefined {
+	if (!existsSync(dir)) return undefined;
 	for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
 		if (entry.isFile() && entry.name.endsWith("_model_0.cif")) {
 			return join(entry.parentPath, entry.name);
@@ -166,12 +167,16 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			child.on("close", (code) => {
 				signal.removeEventListener("abort", kill);
 				if (signal.aborted) return finish(new Error("aborted"));
-				const model = code === 0 ? findModel(join(dir, "out")) : undefined;
-				if (!model) {
-					const tail = log.trim().split(/\r\n|\n|\r/).slice(-5).join("\n");
-					return finish(new Error(`Boltz exited with code ${code}. ${tail}`.trim()));
+				try {
+					const model = code === 0 ? findModel(join(dir, "out")) : undefined;
+					if (!model) {
+						const tail = log.trim().split(/\r\n|\n|\r/).slice(-5).join("\n");
+						return finish(new Error(`Boltz exited with code ${code}. ${tail}`.trim()));
+					}
+					finish(undefined, readFileSync(model, "utf8"));
+				} catch (error) {
+					finish(error instanceof Error ? error : new Error(String(error)));
 				}
-				finish(undefined, readFileSync(model, "utf8"));
 			});
 		});
 }
