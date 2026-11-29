@@ -584,8 +584,8 @@ export function Win98View({ p }: { p: Predictor }) {
 					</div>
 				</div>
 
-				<div className="flex-1 flex flex-col gap-2 min-w-0 min-h-0 order-1 md:order-2">
-					<div className="w98-sunken flex-1 min-h-0 h-[50vh] md:h-auto">
+				<div className="md:flex-1 flex flex-col gap-2 min-w-0 md:min-h-0 order-1 md:order-2">
+					<div className="w98-sunken h-[50vh] md:h-auto md:flex-1 md:min-h-0">
 						<div className="relative w-full h-full bg-black">
 							{p.structure !== null && (
 								<MoleculeViewer
