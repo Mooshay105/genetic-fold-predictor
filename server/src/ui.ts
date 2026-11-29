@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Job, JobStatus } from "../../utils/fold-server-api";
 import { LogLine } from "./log";
+import { SystemStats } from "./system";
 import { Emergency, UpdateCheck } from "./update";
 
 /** One job as the status page shows it. */
@@ -52,6 +53,8 @@ export type UiState = {
 		/** Most RAM one job may use, or null when there is no limit. */
 		memoryLimit: string | null;
 	};
+	/** CPU, RAM and swap use of the machine. */
+	system: SystemStats;
 	/** Jobs, newest first. */
 	jobs: UiJob[];
 	/** Recent log lines, oldest first. */
@@ -225,6 +228,9 @@ section { background: var(--panel); border: 1px solid var(--line); border-radius
 .muted { color: var(--muted); }
 .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .stat b { display: block; font-size: 22px; }
+.bar { height: 6px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: 4px; }
+.bar span { display: block; height: 100%; width: 0; background: var(--run); transition: width .4s; }
+.bar.high span { background: var(--bad); }
 .row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
 .link { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
@@ -266,6 +272,15 @@ pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overf
 </div>
 <p class="muted" id="details"></p>
 <p class="error" id="boltz-warning" hidden></p>
+</section>
+
+<section>
+<h2>Machine</h2>
+<div class="grid">
+<div class="stat"><span class="muted">CPU</span><b id="cpu">-</b><div class="bar" id="cpu-bar"><span></span></div><span class="muted" id="cpu-detail"></span></div>
+<div class="stat"><span class="muted">RAM</span><b id="ram">-</b><div class="bar" id="ram-bar"><span></span></div><span class="muted" id="ram-detail"></span></div>
+<div class="stat"><span class="muted">Swap</span><b id="swap">-</b><div class="bar" id="swap-bar"><span></span></div><span class="muted" id="swap-detail"></span></div>
+</div>
 </section>
 
 <section>
@@ -354,6 +369,27 @@ function statusText(job) {
   return job.status === "done" ? "Done" : "Failed";
 }
 
+function gb(bytes) { return (bytes / 1073741824).toFixed(1) + " GB"; }
+
+function meter(id, percent, text, detail) {
+  $(id).textContent = text;
+  $(id + "-detail").textContent = detail;
+  const bar = $(id + "-bar");
+  bar.hidden = percent === null;
+  bar.classList.toggle("high", percent !== null && percent >= 90);
+  bar.firstElementChild.style.width = (percent || 0) + "%";
+}
+
+function showSystem(system) {
+  const cpu = system.cpuPercent;
+  meter("cpu", cpu, cpu === null ? "Measuring..." : cpu + "%", system.cores + (system.cores === 1 ? " core" : " cores") + " · load " + system.load.toFixed(2));
+  const ram = Math.round((system.memory.used / system.memory.total) * 100);
+  meter("ram", ram, ram + "%", gb(system.memory.used) + " of " + gb(system.memory.total));
+  const swap = system.swap;
+  const swapPercent = swap ? Math.round((swap.used / swap.total) * 100) : null;
+  meter("swap", swapPercent, swap ? swapPercent + "%" : "None", swap ? gb(swap.used) + " of " + gb(swap.total) : "No swap, or it cannot be read here");
+}
+
 function cell(row, text, cls) { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; row.appendChild(td); return td; }
 
 function render(state) {
@@ -366,6 +402,7 @@ function render(state) {
   for (const job of state.jobs) counts[job.status]++;
   for (const key in counts) $(key).textContent = counts[key];
   $("details").textContent = "API on " + state.apiAddress + " · Boltz on " + state.boltz.accelerator.toUpperCase() + (state.boltz.msaServer ? " with the ColabFold MSA server" : ", single-sequence MSAs") + (state.boltz.memoryLimit ? " · up to " + state.boltz.memoryLimit + " RAM per job" : " · no RAM limit") + " · data in " + state.dataDir;
+  showSystem(state.system);
   $("boltz-warning").hidden = state.boltz.found;
   $("boltz-warning").textContent = 'The Boltz command "' + state.boltz.command + '" was not found, so jobs will fail. Install it with "pip install boltz" or pass --boltz.';
   $("link").textContent = state.link;

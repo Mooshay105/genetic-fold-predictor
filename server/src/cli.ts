@@ -9,6 +9,7 @@ import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer } from "./log";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
+import { createStatsSampler } from "./system";
 import { MainService, mainService } from "./restart";
 import { UpdateStatus, createUiHandler, isLoopback, toUiJob } from "./ui";
 import {
@@ -302,6 +303,7 @@ async function start() {
 
 	if (!values["no-ui"]) {
 		const startedAt = new Date().toISOString();
+		const systemStats = createStatsSampler();
 		const uiHandler = createUiHandler({
 			token,
 			requireToken: !isLoopback(values["ui-host"]),
@@ -318,6 +320,7 @@ async function start() {
 					msaServer: values["msa-server"],
 					memoryLimit: memoryLimit ?? null,
 				},
+				system: systemStats(),
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),
 				canUpdate,

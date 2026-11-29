@@ -11,6 +11,13 @@ const state: UiState = {
 	apiAddress: "127.0.0.1:8765",
 	link: `http://127.0.0.1:8765/?token=${TOKEN}`,
 	boltz: { command: "boltz", found: true, accelerator: "cpu", msaServer: false, memoryLimit: "75%" },
+	system: {
+		cores: 4,
+		cpuPercent: 50,
+		load: 2,
+		memory: { used: 8 * 1024 ** 3, total: 16 * 1024 ** 3 },
+		swap: { used: 1024 ** 3, total: 8 * 1024 ** 3 },
+	},
 	jobs: [],
 	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
 	canUpdate: true,
