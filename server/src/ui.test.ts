@@ -14,7 +14,7 @@ const state: UiState = {
 	jobs: [],
 	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
 	canUpdate: true,
-	pendingUpdate: null,
+	update: null,
 };
 
 function handler(overrides: Partial<UiOptions> = {}) {
@@ -26,7 +26,7 @@ function handler(overrides: Partial<UiOptions> = {}) {
 		checkUpdate: async () => ({ current: "0.2.0", latest: "0.2.1", available: true, url: "" }),
 		update: async () => {
 			updates++;
-			return { version: "0.2.1", restarting: true };
+			return { version: "0.2.1" };
 		},
 		...overrides,
 	});

@@ -10,8 +10,8 @@ import { LogBuffer } from "./log";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 import { MainService, mainService } from "./restart";
-import { createUiHandler, isLoopback, toUiJob } from "./ui";
-import { checkForUpdate, compareVersions, installRelease, isCompiledBinary, latestRelease } from "./update";
+import { UpdateStatus, createUiHandler, isLoopback, toUiJob } from "./ui";
+import { Release, checkForUpdate, compareVersions, installRelease, isCompiledBinary, latestRelease } from "./update";
 import packageJson from "../package.json";
 
 /** Version baked in by the release build, or the package version when run from source. */
@@ -205,8 +205,7 @@ async function start() {
 	if (!values["no-ui"]) {
 		const startedAt = new Date().toISOString();
 		const canUpdate = isCompiledBinary(bun.main);
-		let updating = false;
-		let pendingVersion: string | null = null;
+		let update: UpdateStatus | null = null;
 		const runningName = () => {
 			const id = queue.runningId();
 			return id ? (store.get(id)?.name ?? id) : null;
@@ -230,38 +229,43 @@ async function start() {
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),
 				canUpdate,
-				pendingUpdate: pendingVersion ? { version: pendingVersion, waitingFor: runningName() } : null,
+				update: update?.phase === "waiting" ? { ...update, waitingFor: runningName() } : update,
 			}),
 			checkUpdate: () => checkForUpdate(VERSION),
 			update: async () => {
 				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
-				if (updating) throw new Error("An update is already running.");
-				updating = true;
-				try {
-					const release = await latestRelease();
-					if (compareVersions(release.version, VERSION) <= 0) throw new Error(`fold-server ${VERSION} is already up to date.`);
-					log.info(`Updating to fold-server ${release.version}...`);
-					const version = await installRelease(release, process.execPath);
-					log.info(`Installed fold-server ${version}.`);
-					const service = mainService();
-					if (service && !service.restarts) {
-						updating = false;
-						const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;
-						log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
-						return { version, restarting: false, command };
-					}
-					const waitingFor = runningName();
-					pendingVersion = version;
-					if (waitingFor) log.info(`Restarting into ${version} once "${waitingFor}" finishes; queued jobs wait until then.`);
-					void queue.finishCurrent().then(() => setTimeout(() => void restart(service), 500));
-					return { version, restarting: true, waitingFor };
-				} catch (error) {
-					updating = false;
-					log.info(`Update failed: ${error instanceof Error ? error.message : String(error)}`);
-					throw error;
-				}
+				if (update && ["installing", "waiting", "restarting"].includes(update.phase)) throw new Error("An update is already running.");
+				const release = await latestRelease();
+				if (compareVersions(release.version, VERSION) <= 0) throw new Error(`fold-server ${VERSION} is already up to date.`);
+				update = { phase: "installing", version: release.version };
+				void install(release);
+				return { version: release.version };
 			},
 		});
+		async function install(release: Release) {
+			log.info(`Updating to fold-server ${release.version}...`);
+			try {
+				const version = await installRelease(release, process.execPath);
+				log.info(`Installed fold-server ${version}.`);
+				const service = mainService();
+				if (service && !service.restarts) {
+					const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;
+					log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
+					update = { phase: "manual", version, command };
+					return;
+				}
+				const waitingFor = runningName();
+				update = { phase: waitingFor ? "waiting" : "restarting", version };
+				if (waitingFor) log.info(`Restarting into ${version} once "${waitingFor}" finishes; queued jobs wait until then.`);
+				await queue.finishCurrent();
+				update = { phase: "restarting", version };
+				setTimeout(() => void restart(service), 500);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				log.info(`Update failed: ${message}`);
+				update = { phase: "failed", version: release.version, error: message };
+			}
+		}
 		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
 		ui = uiServer;
 		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];

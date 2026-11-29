@@ -58,13 +58,26 @@ export type UiState = {
 	log: LogLine[];
 	/** Whether this binary can update itself. */
 	canUpdate: boolean;
-	/** An installed update waiting for the running job to finish before the server restarts into it. */
-	pendingUpdate: {
-		/** The installed version. */
-		version: string;
-		/** Name of the job being waited for, or null when the restart is immediate. */
-		waitingFor: string | null;
-	} | null;
+	/** The update started from the status page, or null when none has been started. */
+	update: UpdateStatus | null;
+};
+
+/** Where an update started from the status page has got to. */
+export type UpdateStatus = {
+	/**
+	 * `installing` while the new binary downloads and is checked, `waiting` while
+	 * the running job finishes, `restarting` just before the restart, `manual`
+	 * when the service cannot restart itself, and `failed` when it went wrong.
+	 */
+	phase: "installing" | "waiting" | "restarting" | "manual" | "failed";
+	/** The version being installed. */
+	version: string;
+	/** Name of the job the restart waits for, in the `waiting` phase. */
+	waitingFor?: string | null;
+	/** Command that restarts the service, in the `manual` phase. */
+	command?: string;
+	/** What went wrong, in the `failed` phase. */
+	error?: string;
 };
 
 /** What the status page handler needs. */
@@ -77,8 +90,12 @@ export type UiOptions = {
 	requireToken: boolean;
 	/** Looks up the latest release. */
 	checkUpdate: () => Promise<UpdateCheck>;
-	/** Installs the latest release and restarts into it once the running job finishes; otherwise `command` is what the user runs to restart. */
-	update: () => Promise<{ version: string; restarting: boolean; waitingFor?: string | null; command?: string }>;
+	/**
+	 * Starts installing the latest release in the background and returns at
+	 * once, since the download can outlast the connection's idle timeout.
+	 * Progress shows up in `UiState.update`.
+	 */
+	update: () => Promise<{ version: string }>;
 };
 
 /** Host names allowed in the `Host` header when the UI needs no token, which blocks DNS rebinding. */
@@ -275,6 +292,7 @@ const $ = (id) => document.getElementById(id);
 let token = "";
 try { token = sessionStorage.getItem("fold-server-token") || ""; } catch {}
 let restartingFrom = null;
+let shownUpdate = "null";
 
 function headers() {
   const h = { "X-Fold-Server": "1" };
@@ -300,10 +318,22 @@ function duration(start, end) {
   return h ? h + " h " + m + " min" : m ? m + " min " + (s % 60) + " s" : s + " s";
 }
 
-function pendingText(pending) {
-  return pending.waitingFor
-    ? "v" + pending.version + " is installed. The server restarts into it when " + JSON.stringify(pending.waitingFor) + " finishes; queued jobs wait and then continue."
-    : "Installed v" + pending.version + ". Restarting...";
+function updateText(update) {
+  if (update.phase === "installing") return "Downloading and checking v" + update.version + ". This can take a few minutes on a slow connection.";
+  if (update.phase === "waiting" && update.waitingFor) return "v" + update.version + " is installed. The server restarts into it when " + JSON.stringify(update.waitingFor) + " finishes; queued jobs wait and then continue.";
+  if (update.phase === "manual") return "Installed v" + update.version + ". Run " + JSON.stringify(update.command) + " to start it.";
+  if (update.phase === "failed") return "Update to v" + update.version + " failed.";
+  return "Installed v" + update.version + ". Restarting...";
+}
+
+function showUpdate(update) {
+  $("update-error").hidden = !(update && update.error);
+  $("update-error").textContent = (update && update.error) || "";
+  if (!update) return;
+  const busy = update.phase === "installing" || update.phase === "waiting" || update.phase === "restarting";
+  $("update-text").textContent = updateText(update);
+  $("update").hidden = update.phase !== "failed";
+  $("check").disabled = busy;
 }
 
 function statusText(job) {
@@ -329,11 +359,9 @@ function render(state) {
   $("link").textContent = state.link;
   $("check").hidden = !state.canUpdate;
   if (!state.canUpdate) $("update-text").textContent = "Updates only work for the installed binary, not when running from source.";
-  if (state.pendingUpdate) {
-    restartingFrom = state.version;
-    $("update").hidden = true; $("check").disabled = true;
-    $("update-text").textContent = pendingText(state.pendingUpdate);
-  }
+  if (state.update && (state.update.phase === "waiting" || state.update.phase === "restarting")) restartingFrom = state.version;
+  const updateKey = JSON.stringify(state.update);
+  if (updateKey !== shownUpdate) { shownUpdate = updateKey; showUpdate(state.update); }
   const body = $("jobs");
   body.textContent = "";
   for (const job of state.jobs) {
@@ -379,17 +407,10 @@ async function check() {
 async function update() {
   $("update-error").hidden = true;
   $("update").disabled = true; $("check").disabled = true;
-  $("update-text").textContent = "Downloading and checking the new version...";
   try {
-    const current = $("version").textContent.slice(1);
     const result = await call("/ui/update", "POST");
-    if (!result.restarting) {
-      $("update-text").textContent = "Installed v" + result.version + ". Run " + JSON.stringify(result.command) + " to start it.";
-      $("update").hidden = true; $("check").disabled = false;
-      return;
-    }
-    restartingFrom = current;
-    $("update-text").textContent = pendingText({ version: result.version, waitingFor: result.waitingFor || null });
+    $("update").hidden = true;
+    $("update-text").textContent = updateText({ phase: "installing", version: result.version });
   } catch (error) {
     $("update-text").textContent = "Update failed.";
     $("update-error").hidden = false; $("update-error").textContent = error.message;
