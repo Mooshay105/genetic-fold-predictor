@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Job, JobStatus } from "../../utils/fold-server-api";
 import { LogLine } from "./log";
-import { UpdateCheck } from "./update";
+import { Emergency, UpdateCheck } from "./update";
 
 /** One job as the status page shows it. */
 export type UiJob = {
@@ -58,6 +58,8 @@ export type UiState = {
 	log: LogLine[];
 	/** Whether this binary can update itself. */
 	canUpdate: boolean;
+	/** Whether the server installs emergency releases by itself. */
+	emergencyUpdates: boolean;
 	/** The update started from the status page, or null when none has been started. */
 	update: UpdateStatus | null;
 };
@@ -78,6 +80,8 @@ export type UpdateStatus = {
 	command?: string;
 	/** What went wrong, in the `failed` phase. */
 	error?: string;
+	/** Emergency level of the update: 1 or 2 when the server started it by itself, 0 when someone asked for it. */
+	emergency?: Emergency;
 };
 
 /** What the status page handler needs. */
@@ -279,6 +283,7 @@ pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overf
 <h2>Updates</h2>
 <div class="row"><span id="update-text" class="muted">Not checked yet.</span><span style="flex:1"></span><button id="check">Check for updates</button><button class="primary" id="update" hidden>Update and restart</button></div>
 <p class="error" id="update-error" hidden></p>
+<p class="muted" id="emergency-text" hidden></p>
 </section>
 
 <section>
@@ -319,6 +324,12 @@ function duration(start, end) {
 }
 
 function updateText(update) {
+  const prefix = update.emergency ? "Level " + update.emergency + " emergency update. " : "";
+  return prefix + phaseText(update);
+}
+
+function phaseText(update) {
+  if (update.phase === "waiting" && update.emergency === 1) return "v" + update.version + " is installed. Stopping the running job; it goes back in the queue.";
   if (update.phase === "installing") return "Downloading and checking v" + update.version + ". This can take a few minutes on a slow connection.";
   if (update.phase === "waiting" && update.waitingFor) return "v" + update.version + " is installed. The server restarts into it when " + JSON.stringify(update.waitingFor) + " finishes; queued jobs wait and then continue.";
   if (update.phase === "manual") return "Installed v" + update.version + ". Run " + JSON.stringify(update.command) + " to start it.";
@@ -359,6 +370,8 @@ function render(state) {
   $("link").textContent = state.link;
   $("check").hidden = !state.canUpdate;
   if (!state.canUpdate) $("update-text").textContent = "Updates only work for the installed binary, not when running from source.";
+  $("emergency-text").hidden = !state.canUpdate;
+  $("emergency-text").textContent = state.emergencyUpdates ? "Emergency releases install by themselves: level 1 stops running jobs and updates at once, level 2 waits for the running job." : "Emergency updates are off (--no-emergency-updates).";
   if (state.update && (state.update.phase === "waiting" || state.update.phase === "restarting")) restartingFrom = state.version;
   const updateKey = JSON.stringify(state.update);
   if (updateKey !== shownUpdate) { shownUpdate = updateKey; showUpdate(state.update); }

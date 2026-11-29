@@ -11,7 +11,17 @@ import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 import { MainService, mainService } from "./restart";
 import { UpdateStatus, createUiHandler, isLoopback, toUiJob } from "./ui";
-import { Release, checkForUpdate, compareVersions, installRelease, isCompiledBinary, latestRelease } from "./update";
+import {
+	Emergency,
+	Release,
+	checkForUpdate,
+	compareVersions,
+	installRelease,
+	isCompiledBinary,
+	latestRelease,
+	mostUrgent,
+	pendingUpdate,
+} from "./update";
 import packageJson from "../package.json";
 
 /** Version baked in by the release build, or the package version when run from source. */
@@ -19,6 +29,9 @@ const VERSION = process.env.FOLD_SERVER_VERSION || packageJson.version;
 
 /** Exit code that tells systemd (with `Restart=on-failure`) to start the updated binary. */
 const RESTART_EXIT_CODE = 75;
+
+/** How often a running server looks for emergency releases: every 15 minutes. */
+const EMERGENCY_CHECK_MS = 15 * 60 * 1000;
 
 const HELP = `fold-server ${VERSION}
 Runs Boltz-2 on this machine for Genetic Fold Predictor. Jobs too big for
@@ -29,6 +42,7 @@ Usage:
   fold-server link [options]    Print the link again
   fold-server jobs [options]    List jobs
   fold-server update            Install the latest release (restart the server afterwards)
+                                A running server installs emergency releases by itself
   fold-server token --rotate    Make a new token (old links stop working)
 
 Options:
@@ -37,6 +51,8 @@ Options:
   --ui-port <n>       Port for the status page (default 8766)
   --ui-host <addr>    Address for the status page (default 127.0.0.1; any other address needs the token)
   --no-ui             Do not serve the status page
+  --no-emergency-updates
+                      Do not install emergency releases automatically
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
@@ -85,6 +101,7 @@ const { values, positionals } = (() => {
 				"ui-port": { type: "string", default: "8766" },
 				"ui-host": { type: "string", default: "127.0.0.1" },
 				"no-ui": { type: "boolean", default: false },
+				"no-emergency-updates": { type: "boolean", default: false },
 				"public-url": { type: "string" },
 				origin: { type: "string", multiple: true, default: [] },
 				"data-dir": { type: "string" },
@@ -107,6 +124,7 @@ const command = positionals[0] ?? "help";
 const dir = dataDir(values["data-dir"]);
 const port = readPort(values.port, "--port");
 const uiPort = readPort(values["ui-port"], "--ui-port");
+const emergencyUpdates = !values["no-emergency-updates"];
 const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
 
 function apiBase(publicUrl: string | undefined): string {
@@ -202,14 +220,88 @@ async function start() {
 		process.exit(0);
 	}
 
+	const canUpdate = isCompiledBinary(bun.main);
+	let update: UpdateStatus | null = null;
+	const updating = () => update !== null && ["installing", "waiting", "restarting"].includes(update.phase);
+	const runningName = () => {
+		const id = queue.runningId();
+		return id ? (store.get(id)?.name ?? id) : null;
+	};
+
+	async function stopRunningJob() {
+		const name = runningName();
+		if (name) log.info(`Stopping "${name}" for the level 1 emergency update; it goes back in the queue and runs again after the restart.`);
+		await queue.close();
+	}
+
+	async function install(release: Release, emergency: Emergency) {
+		log.info(emergency ? `Level ${emergency} emergency update to fold-server ${release.version}...` : `Updating to fold-server ${release.version}...`);
+		try {
+			const version = await installRelease(release, process.execPath);
+			log.info(`Installed fold-server ${version}.`);
+			const urgency = mostUrgent([emergency, update?.emergency ?? 0]);
+			const service = mainService();
+			if (service && !service.restarts) {
+				const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;
+				log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
+				update = { phase: "manual", version, command, emergency: urgency };
+				if (urgency === 1) {
+					log.info(`Shutting down so the old version stops serving; run "${command}" to start ${version}.`);
+					await stop();
+					process.exit(0);
+				}
+				return;
+			}
+			if (urgency === 1) await stopRunningJob();
+			const waitingFor = runningName();
+			update = { phase: waitingFor ? "waiting" : "restarting", version, emergency: urgency };
+			if (waitingFor) log.info(`Restarting into ${version} once "${waitingFor}" finishes; queued jobs wait until then.`);
+			await queue.finishCurrent();
+			update = { phase: "restarting", version, emergency: update?.emergency ?? urgency };
+			setTimeout(() => void restart(service), 500);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			log.info(`Update failed: ${message}`);
+			update = { phase: "failed", version: release.version, error: message, emergency };
+		}
+	}
+
+	let announced = false;
+	let lastCheckError = "";
+
+	async function checkForEmergency() {
+		if (!canUpdate || stopping) return;
+		const { release, emergency } = await pendingUpdate(VERSION);
+		lastCheckError = "";
+		if (!release) return;
+		if (!emergency || !emergencyUpdates) {
+			if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
+			announced = true;
+			return;
+		}
+		if (update && updating()) {
+			if (emergency === 1 && update.emergency !== 1) {
+				log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
+				update = { ...update, emergency: 1 };
+				if (update.phase === "waiting") await stopRunningJob();
+			}
+			return;
+		}
+		if (update?.phase === "manual" && update.version === release.version) return;
+		update = { phase: "installing", version: release.version, emergency };
+		await install(release, emergency);
+	}
+
+	function watchForEmergencies() {
+		checkForEmergency().catch((error: unknown) => {
+			const message = error instanceof Error ? error.message : String(error);
+			if (message !== lastCheckError) log.info(`Could not check for emergency updates: ${message}`);
+			lastCheckError = message;
+		});
+	}
+
 	if (!values["no-ui"]) {
 		const startedAt = new Date().toISOString();
-		const canUpdate = isCompiledBinary(bun.main);
-		let update: UpdateStatus | null = null;
-		const runningName = () => {
-			const id = queue.runningId();
-			return id ? (store.get(id)?.name ?? id) : null;
-		};
 		const uiHandler = createUiHandler({
 			token,
 			requireToken: !isLoopback(values["ui-host"]),
@@ -229,43 +321,20 @@ async function start() {
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),
 				canUpdate,
+				emergencyUpdates: canUpdate && emergencyUpdates,
 				update: update?.phase === "waiting" ? { ...update, waitingFor: runningName() } : update,
 			}),
 			checkUpdate: () => checkForUpdate(VERSION),
 			update: async () => {
 				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
-				if (update && ["installing", "waiting", "restarting"].includes(update.phase)) throw new Error("An update is already running.");
+				if (updating()) throw new Error("An update is already running.");
 				const release = await latestRelease();
 				if (compareVersions(release.version, VERSION) <= 0) throw new Error(`fold-server ${VERSION} is already up to date.`);
-				update = { phase: "installing", version: release.version };
-				void install(release);
+				update = { phase: "installing", version: release.version, emergency: 0 };
+				void install(release, 0);
 				return { version: release.version };
 			},
 		});
-		async function install(release: Release) {
-			log.info(`Updating to fold-server ${release.version}...`);
-			try {
-				const version = await installRelease(release, process.execPath);
-				log.info(`Installed fold-server ${version}.`);
-				const service = mainService();
-				if (service && !service.restarts) {
-					const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;
-					log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
-					update = { phase: "manual", version, command };
-					return;
-				}
-				const waitingFor = runningName();
-				update = { phase: waitingFor ? "waiting" : "restarting", version };
-				if (waitingFor) log.info(`Restarting into ${version} once "${waitingFor}" finishes; queued jobs wait until then.`);
-				await queue.finishCurrent();
-				update = { phase: "restarting", version };
-				setTimeout(() => void restart(service), 500);
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				log.info(`Update failed: ${message}`);
-				update = { phase: "failed", version: release.version, error: message };
-			}
-		}
 		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
 		ui = uiServer;
 		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];
@@ -274,13 +343,10 @@ async function start() {
 
 	queue.wake();
 
-	if (isCompiledBinary(bun.main)) {
-		checkForUpdate(VERSION).then(
-			(check) => {
-				if (check.available) log.info(`fold-server ${check.latest} is available. Update from the status page or run "fold-server update".`);
-			},
-			() => {},
-		);
+	if (canUpdate) {
+		if (!emergencyUpdates) log.info("Emergency updates are off (--no-emergency-updates).");
+		watchForEmergencies();
+		setInterval(watchForEmergencies, EMERGENCY_CHECK_MS);
 	}
 
 	const shutdown = async () => {

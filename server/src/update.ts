@@ -8,6 +8,20 @@ export const RELEASE_REPO = "Mooshay105/genetic-fold-predictor";
 /** Where release metadata comes from; `FOLD_SERVER_RELEASE_API` overrides it for testing. */
 export const RELEASE_API = `https://api.github.com/repos/${RELEASE_REPO}/releases/latest`;
 
+/** Where the list of recent releases comes from; `FOLD_SERVER_RELEASES_API` overrides it for testing. */
+export const RELEASES_API = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`;
+
+/**
+ * How urgent a release is. 0 is a normal release, installed when someone asks.
+ * 1 stops running jobs (they go back in the queue) and updates at once, for
+ * remote code execution and other security holes. 2 updates as soon as the
+ * running job finishes, for bugs such as the server failing half its requests.
+ */
+export type Emergency = 0 | 1 | 2;
+
+/** Matches the line the release workflow writes into an emergency release's notes. */
+export const EMERGENCY_NOTE = /^Emergency update: level ([12])\b/m;
+
 /** Name of the checksum file attached to every release. */
 export const CHECKSUM_ASSET = "SHA256SUMS";
 
@@ -33,6 +47,14 @@ export type UpdateCheck = {
 	available: boolean;
 	/** Release page URL. */
 	url: string;
+};
+
+/** The newest release above the running version, and how urgently it must be installed. */
+export type PendingUpdate = {
+	/** The newest release, or null when the running version is the latest. */
+	release: Release | null;
+	/** The most urgent emergency level of every release newer than the running version. */
+	emergency: Emergency;
 };
 
 /** Function used to make HTTP requests, so tests can stub it. */
@@ -82,6 +104,33 @@ export function checksumFor(sums: string, name: string): string | undefined {
 	return undefined;
 }
 
+/** A release as GitHub's API returns it. */
+type ReleaseJson = {
+	tag_name?: string;
+	html_url?: string;
+	body?: string | null;
+	draft?: boolean;
+	prerelease?: boolean;
+	assets?: { name?: string; browser_download_url?: string }[];
+};
+
+function toRelease(data: ReleaseJson): Release | null {
+	const tag = data.tag_name ?? "";
+	const version = tag.replace(/^fold-server-v/, "").replace(/^v/, "");
+	if (version === "") return null;
+	const assets: Record<string, string> = {};
+	for (const asset of data.assets ?? []) {
+		if (asset.name && asset.browser_download_url) assets[asset.name] = asset.browser_download_url;
+	}
+	return { version, tag, url: data.html_url ?? "", assets };
+}
+
+async function getJson(fetcher: Fetch, api: string): Promise<unknown> {
+	const response = await fetcher(api, { headers: { Accept: "application/vnd.github+json", "User-Agent": "fold-server" } });
+	if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} when checking for updates.`);
+	return response.json();
+}
+
 /**
  * Fetches the latest release from GitHub.
  * @param fetcher The fetch function.
@@ -90,21 +139,69 @@ export function checksumFor(sums: string, name: string): string | undefined {
  * @throws Error when GitHub cannot be reached or answers with an error.
  */
 export async function latestRelease(fetcher: Fetch = fetch, api = process.env.FOLD_SERVER_RELEASE_API || RELEASE_API): Promise<Release> {
-	const response = await fetcher(api, { headers: { Accept: "application/vnd.github+json", "User-Agent": "fold-server" } });
-	if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} when checking for updates.`);
-	const data = (await response.json()) as {
-		tag_name?: string;
-		html_url?: string;
-		assets?: { name?: string; browser_download_url?: string }[];
-	};
-	const tag = data.tag_name ?? "";
-	const version = tag.replace(/^fold-server-v/, "").replace(/^v/, "");
-	if (version === "") throw new Error("The latest release has no version tag.");
-	const assets: Record<string, string> = {};
-	for (const asset of data.assets ?? []) {
-		if (asset.name && asset.browser_download_url) assets[asset.name] = asset.browser_download_url;
+	const release = toRelease((await getJson(fetcher, api)) as ReleaseJson);
+	if (!release) throw new Error("The latest release has no version tag.");
+	return release;
+}
+
+/**
+ * Reads the emergency level from a release's notes.
+ * @param notes The release notes, if any.
+ * @returns 1 or 2 for an emergency release, otherwise 0.
+ */
+export function emergencyFromNotes(notes: string | null | undefined): Emergency {
+	const match = notes?.match(EMERGENCY_NOTE);
+	return match ? (Number(match[1]) as Emergency) : 0;
+}
+
+/**
+ * Writes the line that marks a release as an emergency update in its notes,
+ * which `emergencyFromNotes` reads back.
+ * @param level The emergency level.
+ * @returns The line, or an empty string for a normal release.
+ */
+export function emergencyNote(level: Emergency): string {
+	if (level === 1) return "Emergency update: level 1. Running servers stop their jobs (they go back in the queue) and update at once.";
+	if (level === 2) return "Emergency update: level 2. Running servers update as soon as the running job finishes.";
+	return "";
+}
+
+/**
+ * Picks the most urgent of several emergency levels: 1 beats 2, and both beat 0.
+ * @param levels The levels.
+ * @returns The most urgent level, or 0 when there are none.
+ */
+export function mostUrgent(levels: Emergency[]): Emergency {
+	const urgent = levels.filter((level) => level !== 0);
+	return urgent.length === 0 ? 0 : (Math.min(...urgent) as Emergency);
+}
+
+/**
+ * Looks through recent releases for ones newer than the running version. An
+ * emergency release counts even when a normal release has come out after it,
+ * so a server that missed it still updates.
+ * @param current The running version.
+ * @param fetcher The fetch function.
+ * @param api The release list API URL.
+ * @returns The newest newer release and the most urgent emergency level among the newer releases.
+ * @throws Error when GitHub cannot be reached or answers with an error.
+ */
+export async function pendingUpdate(
+	current: string,
+	fetcher: Fetch = fetch,
+	api = process.env.FOLD_SERVER_RELEASES_API || RELEASES_API,
+): Promise<PendingUpdate> {
+	const list = await getJson(fetcher, api);
+	let newest: Release | null = null;
+	const levels: Emergency[] = [];
+	for (const data of Array.isArray(list) ? (list as ReleaseJson[]) : []) {
+		if (data.draft || data.prerelease) continue;
+		const release = toRelease(data);
+		if (!release || compareVersions(release.version, current) <= 0) continue;
+		levels.push(emergencyFromNotes(data.body));
+		if (!newest || compareVersions(release.version, newest.version) > 0) newest = release;
 	}
-	return { version, tag, url: data.html_url ?? "", assets };
+	return { release: newest, emergency: mostUrgent(levels) };
 }
 
 /**

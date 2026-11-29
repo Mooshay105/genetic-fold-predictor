@@ -1,4 +1,5 @@
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
+import { Emergency, emergencyNote, mostUrgent } from "./update";
 
 /** Prefix of every fold-server release tag. */
 export const TAG_PREFIX = "fold-server-v";
@@ -76,25 +77,70 @@ export function planRelease(packageVersion: string, tags: TagRef[], commit: stri
 	};
 }
 
+/** Pull request labels that mark a merge as an emergency update, by level. */
+export const EMERGENCY_LABELS: Record<string, Emergency> = { "emergency-1": 1, "emergency-2": 2 };
+
+/**
+ * Reads how urgent a release is from the commit it is built from: an
+ * `Emergency: 1` or `Emergency: 2` line in the commit message (also
+ * `Emergency: level 1`), or an `emergency-1` or `emergency-2` label on its
+ * pull request. When several are given, the most urgent wins.
+ * @param message The commit message.
+ * @param labels Labels of the pull requests the commit came from.
+ * @returns The emergency level, 0 for a normal release.
+ */
+export function emergencyFromCommit(message: string, labels: string[]): Emergency {
+	const levels: Emergency[] = [...message.matchAll(/^emergency:\s*(?:level\s*)?([12])\s*$/gim)].map((match) => Number(match[1]) as Emergency);
+	for (const label of labels) levels.push(EMERGENCY_LABELS[label.trim().toLowerCase()] ?? 0);
+	return mostUrgent(levels);
+}
+
 /**
  * Formats a plan as lines for `$GITHUB_ENV`.
  * @param plan The plan.
- * @returns `VERSION=...`, `EXISTING_TAG=...` and `PUBLISH=...` lines.
+ * @param emergency The emergency level of the release.
+ * @returns `VERSION=...`, `EXISTING_TAG=...`, `PUBLISH=...` and `EMERGENCY=...` lines.
  */
-export function planToEnv(plan: ReleasePlan): string {
-	return `VERSION=${plan.version}\nEXISTING_TAG=${plan.existingTag ?? ""}\nPUBLISH=${plan.publish}\n`;
+export function planToEnv(plan: ReleasePlan, emergency: Emergency = 0): string {
+	return `VERSION=${plan.version}\nEXISTING_TAG=${plan.existingTag ?? ""}\nPUBLISH=${plan.publish}\nEMERGENCY=${emergency}\n`;
+}
+
+/**
+ * Writes the notes of a release.
+ * @param commit The commit it is built from.
+ * @param repo The `owner/name` repository.
+ * @param emergency The emergency level.
+ * @returns The notes, starting with the emergency line for an emergency release.
+ */
+export function releaseNotes(commit: string, repo: string, emergency: Emergency): string {
+	const body = [
+		`Built from ${commit}.`,
+		"",
+		"Install or update:",
+		"",
+		"```sh",
+		`curl -fsSL https://github.com/${repo}/releases/latest/download/install.sh | sh`,
+		"```",
+		"",
+		"Or press Update on the status page (http://localhost:8766).",
+	].join("\n");
+	const note = emergencyNote(emergency);
+	return note ? `${note}\n\n${body}\n` : `${body}\n`;
 }
 
 if ((import.meta as { main?: boolean }).main) {
-	const [tagsFile] = process.argv.slice(2);
+	const [tagsFile, notesFile] = process.argv.slice(2);
 	const commit = process.env.GITHUB_SHA;
 	const mainTip = process.env.MAIN_SHA;
 	if (!tagsFile || !commit || !mainTip) {
-		console.error("usage: GITHUB_SHA=<sha> MAIN_SHA=<sha> bun server/src/release.ts <tags.jsonl>");
+		console.error("usage: GITHUB_SHA=<sha> MAIN_SHA=<sha> [COMMIT_MESSAGE=...] [PR_LABELS=...] [GITHUB_REPOSITORY=...] bun server/src/release.ts <tags.jsonl> [notes.md]");
 		process.exit(2);
 	}
 	const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 	const plan = planRelease(packageJson.version, parseTagLines(readFileSync(tagsFile, "utf8")), commit, mainTip);
+	const emergency = emergencyFromCommit(process.env.COMMIT_MESSAGE ?? "", (process.env.PR_LABELS ?? "").split("\n"));
 	if (plan.skipReason) console.error(`Not publishing: ${plan.skipReason}.`);
-	process.stdout.write(planToEnv(plan));
+	if (emergency) console.error(`Emergency update, level ${emergency}.`);
+	if (notesFile) writeFileSync(notesFile, releaseNotes(commit, process.env.GITHUB_REPOSITORY ?? "", emergency));
+	process.stdout.write(planToEnv(plan, emergency));
 }
