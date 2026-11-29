@@ -49,6 +49,8 @@ export type UiState = {
 		accelerator: "cpu" | "gpu";
 		/** Whether the ColabFold MSA server is used. */
 		msaServer: boolean;
+		/** Most RAM one job may use, or null when there is no limit. */
+		memoryLimit: string | null;
 	};
 	/** Jobs, newest first. */
 	jobs: UiJob[];
@@ -321,7 +323,7 @@ function render(state) {
   const counts = { queued: 0, running: 0, done: 0, failed: 0 };
   for (const job of state.jobs) counts[job.status]++;
   for (const key in counts) $(key).textContent = counts[key];
-  $("details").textContent = "API on " + state.apiAddress + " · Boltz on " + state.boltz.accelerator.toUpperCase() + (state.boltz.msaServer ? " with the ColabFold MSA server" : ", single-sequence MSAs") + " · data in " + state.dataDir;
+  $("details").textContent = "API on " + state.apiAddress + " · Boltz on " + state.boltz.accelerator.toUpperCase() + (state.boltz.msaServer ? " with the ColabFold MSA server" : ", single-sequence MSAs") + (state.boltz.memoryLimit ? " · up to " + state.boltz.memoryLimit + " RAM per job" : " · no RAM limit") + " · data in " + state.dataDir;
   $("boltz-warning").hidden = state.boltz.found;
   $("boltz-warning").textContent = 'The Boltz command "' + state.boltz.command + '" was not found, so jobs will fail. Install it with "pip install boltz" or pass --boltz.';
   $("link").textContent = state.link;

@@ -10,7 +10,7 @@ const state: UiState = {
 	dataDir: "/data",
 	apiAddress: "127.0.0.1:8765",
 	link: `http://127.0.0.1:8765/?token=${TOKEN}`,
-	boltz: { command: "boltz", found: true, accelerator: "cpu", msaServer: false },
+	boltz: { command: "boltz", found: true, accelerator: "cpu", msaServer: false, memoryLimit: "75%" },
 	jobs: [],
 	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
 	canUpdate: true,
