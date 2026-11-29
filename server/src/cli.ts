@@ -3,7 +3,7 @@ import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { serverLink } from "../../utils/fold-server-api";
-import { boltzRunner } from "./boltz";
+import { boltzRunner, canLimitMemory, parseMemoryLimit } from "./boltz";
 import { canRun, dataDir, loadConfig, saveConfig } from "./config";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer } from "./log";
@@ -42,6 +42,8 @@ Options:
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
   --boltz <cmd>       The boltz command (default "boltz")
   --cpu               Run Boltz on the CPU instead of a GPU (much slower)
+  --max-memory <size> Most RAM one Boltz job may use, as a percentage of RAM or a size like 6G
+                      (default 75%; "off" for no limit). A job over it is stopped, not the server. Linux only
   --msa-server        Build MSAs with the public ColabFold server (sends sequences off this machine)
   -h, --help          Show this help
   -v, --version       Show the version
@@ -89,6 +91,7 @@ const { values, positionals } = (() => {
 				boltz: { type: "string", default: "boltz" },
 				cpu: { type: "boolean", default: false },
 				"msa-server": { type: "boolean", default: false },
+				"max-memory": { type: "string", default: "75%" },
 				rotate: { type: "boolean", default: false },
 				help: { type: "boolean", short: "h", default: false },
 				version: { type: "boolean", short: "v", default: false },
@@ -148,11 +151,26 @@ async function start() {
 		log.info(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
 	}
 
+	const requestedLimit = (() => {
+		try {
+			return parseMemoryLimit(values["max-memory"]);
+		} catch (error) {
+			fail(error instanceof Error ? error.message : String(error));
+		}
+	})();
+	const memoryLimit = requestedLimit && canLimitMemory() ? requestedLimit : undefined;
+	if (requestedLimit && !memoryLimit && process.platform === "linux") {
+		log.info(`Warning: could not start a systemd user scope, so Boltz runs without the ${requestedLimit} memory limit. A job that uses too much RAM can get fold-server killed.`);
+	} else if (memoryLimit) {
+		log.info(`Each Boltz job may use up to ${memoryLimit} of RAM; a job over that is stopped and fold-server keeps running.`);
+	}
+
 	const store = new JobStore(dir);
 	const runner = boltzRunner({
 		command: values.boltz,
 		accelerator: values.cpu ? "cpu" : "gpu",
 		msaServer: values["msa-server"],
+		memoryLimit,
 		workDir: join(dir, "work"),
 		onOutput: (id, chunk) => log.output(`boltz ${id}`, chunk),
 		onExit: (id) => log.end(`boltz ${id}`),
@@ -207,6 +225,7 @@ async function start() {
 					found: boltzFound,
 					accelerator: values.cpu ? "cpu" : "gpu",
 					msaServer: values["msa-server"],
+					memoryLimit: memoryLimit ?? null,
 				},
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),

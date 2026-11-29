@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
-import { BoltzOptions, boltzRunner, findModel, shebangInterpreter } from "./boltz";
+import { BoltzOptions, boltzRunner, canLimitMemory, findModel, limitMemory, parseMemoryLimit, shebangInterpreter } from "./boltz";
 
 const protein: JobChain = { id: "A", type: "protein", sequence: "MGREE" };
 
@@ -98,26 +98,29 @@ test("reports a missing boltz command", async () => {
 	expect(error.message).toContain("pip install boltz");
 });
 
-test("aborting kills boltz and the processes it started", async () => {
-	const pids = join(dir, "pids");
-	const command = fakeBoltz(`sleep 30 &
-echo $! > "${pids}"
-wait`);
-	const controller = new AbortController();
-	const run = boltzRunner(options(command));
-	const pending = run("job5", [protein], controller.signal).catch((caught) => caught as Error);
-	for (let i = 0; i < 100 && !(existsSync(pids) && readFileSync(pids, "utf8").trim()); i++) await Bun.sleep(20);
-	const child = Number(readFileSync(pids, "utf8"));
-	expect(child).toBeGreaterThan(0);
-	expect(alive(child)).toBe(true);
+for (const memoryLimit of [undefined, "1G"]) {
+	test(`aborting kills boltz and the processes it started (memory limit ${memoryLimit ?? "off"})`, async () => {
+		if (memoryLimit && !canLimitMemory()) return;
+		const pids = join(dir, "pids");
+		const command = fakeBoltz(`sleep 30 &
+	echo $! > "${pids}"
+	wait`);
+		const controller = new AbortController();
+		const run = boltzRunner(options(command, { memoryLimit }));
+		const pending = run("job5", [protein], controller.signal).catch((caught) => caught as Error);
+		for (let i = 0; i < 100 && !(existsSync(pids) && readFileSync(pids, "utf8").trim()); i++) await Bun.sleep(20);
+		const child = Number(readFileSync(pids, "utf8"));
+		expect(child).toBeGreaterThan(0);
+		expect(alive(child)).toBe(true);
 
-	controller.abort();
-	const error = await pending;
+		controller.abort();
+		const error = await pending;
 
-	expect(error.message).toBe("aborted");
-	for (let i = 0; i < 50 && alive(child); i++) await Bun.sleep(20);
-	expect(alive(child)).toBe(false);
-});
+		expect(error.message).toBe("aborted");
+		for (let i = 0; i < 50 && alive(child); i++) await Bun.sleep(20);
+		expect(alive(child)).toBe(false);
+	});
+}
 
 test("reports an unreadable model instead of hanging", async () => {
 	if (process.getuid?.() === 0) return;
@@ -146,4 +149,66 @@ test("reads the interpreter from a script's first line", () => {
 	writeFileSync(script, "print(1)\n");
 	expect(shebangInterpreter(script)).toBeUndefined();
 	expect(shebangInterpreter(join(dir, "missing"))).toBeUndefined();
+});
+
+test("reports a boltz killed by a signal as running out of memory", async () => {
+	for (const body of ["kill -9 $$", "kill -15 $$", "exit 137"]) {
+		const run = boltzRunner(options(fakeBoltz(body)));
+
+		const error = await run("job7", [protein], new AbortController().signal).catch((caught) => caught as Error);
+
+		expect(error.message).toContain("running out of memory");
+		expect(error.message).not.toContain("the limit is");
+	}
+});
+
+test("reads --max-memory values", () => {
+	expect(parseMemoryLimit("75%")).toBe("75%");
+	expect(parseMemoryLimit(" 100% ")).toBe("100%");
+	expect(parseMemoryLimit("6g")).toBe("6G");
+	expect(parseMemoryLimit("1.5G")).toBe("1.5G");
+	expect(parseMemoryLimit("8192M")).toBe("8192M");
+	expect(parseMemoryLimit("OFF")).toBeUndefined();
+	for (const bad of ["", "0%", "101%", "6", "0G", "6GB", "-1G", "lots"]) {
+		expect(() => parseMemoryLimit(bad)).toThrow("--max-memory");
+	}
+});
+
+test("wraps a command in a memory-limited systemd scope only when there is a limit", () => {
+	expect(limitMemory("boltz", ["predict", "x"], undefined)).toEqual(["boltz", ["predict", "x"]]);
+	expect(limitMemory("boltz", ["predict", "x"], "6G")).toEqual([
+		"systemd-run",
+		["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "--", "boltz", "predict", "x"],
+	]);
+});
+
+test("checks whether systemd scopes can be made", () => {
+	const calls: string[][] = [];
+	const works = canLimitMemory((command, args) => {
+		calls.push([command, ...args]);
+		return 0;
+	});
+	expect(works).toBe(process.platform === "linux");
+	if (process.platform !== "linux") return;
+	expect(calls[0].slice(0, 3)).toEqual(["systemd-run", "--user", "--scope"]);
+	expect(calls[0].at(-1)).toBe("true");
+	expect(canLimitMemory(() => 1)).toBe(false);
+	expect(canLimitMemory(() => null)).toBe(false);
+	expect(
+		canLimitMemory(() => {
+			throw new Error("spawn failed");
+		}),
+	).toBe(false);
+});
+
+test("a job over the memory limit is stopped and the caller keeps running", async () => {
+	if (!canLimitMemory()) return;
+	const command = fakeBoltz(`head -c 400000000 /dev/zero | tail > /dev/null`);
+	const run = boltzRunner(options(command, { memoryLimit: "64M" }));
+
+	const error = await run("job8", [protein], new AbortController().signal).catch((caught) => caught as Error);
+
+	expect(error.message).toContain("running out of memory (the limit is 64M)");
+	expect(alive(process.pid)).toBe(true);
+	expect(existsSync(join(dir, "work", "job8"))).toBe(false);
 });

@@ -111,10 +111,17 @@ devices. Allow it in the site's permissions.
 | `--data-dir`       | `~/.local/share/fold-server`  | Where jobs, results and the token are kept                |
 | `--boltz`          | `boltz`                       | The Boltz command                                         |
 | `--cpu`            | off                           | Run Boltz on the CPU                                      |
+| `--max-memory`     | `75%`                         | Most RAM one Boltz job may use (a percentage or a size like `6G`; `off` for none). Linux only |
 | `--msa-server`     | off                           | Build MSAs with the public ColabFold server. More accurate, but it sends your sequences to a third party |
 
 Chains can be protein, DNA or RNA. Without `--msa-server`, protein chains are
 folded in single-sequence mode, which matches what the site sends to NVIDIA.
+
+On Linux, each Boltz job runs in its own systemd user scope capped at
+`--max-memory`. A job that needs more RAM is stopped and marked failed, and
+fold-server keeps running, instead of Ubuntu's out-of-memory killer taking
+the whole service down. Without a systemd user session the cap is skipped
+with a warning in the log.
 
 Stopping the server with Ctrl+C puts a running job back in the queue, and jobs
 survive restarts.

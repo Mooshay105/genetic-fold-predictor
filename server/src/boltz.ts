@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
@@ -13,6 +13,12 @@ export type BoltzOptions = {
 	msaServer: boolean;
 	/** Folder that holds each job's temporary input and output. */
 	workDir: string;
+	/**
+	 * Most memory one job may use, as a systemd size such as `75%` or `6G`.
+	 * When set, Boltz runs in its own systemd scope, so going over the limit
+	 * kills only that job, never fold-server itself.
+	 */
+	memoryLimit?: string;
 	/** Receives Boltz's console output as it arrives, tagged with the job ID. */
 	onOutput?: (id: string, chunk: string) => void;
 	/** Called once Boltz exits, so a partial output line can be flushed. */
@@ -88,6 +94,47 @@ export function missingBoltzMessage(command: string): string {
 }
 
 /**
+ * Checks a `--max-memory` value.
+ * @param value What the user passed.
+ * @returns The systemd size (such as `75%` or `6G`), or undefined for `off`; throws when the value is not a size.
+ */
+export function parseMemoryLimit(value: string): string | undefined {
+	const trimmed = value.trim();
+	if (trimmed.toLowerCase() === "off") return undefined;
+	const percent = /^(\d+)%$/.exec(trimmed);
+	if (percent && Number(percent[1]) >= 1 && Number(percent[1]) <= 100) return trimmed;
+	if (/^\d+(\.\d+)?[KMGT]$/i.test(trimmed) && Number.parseFloat(trimmed) > 0) return trimmed.toUpperCase();
+	throw new Error(`--max-memory must be a percentage of RAM (like 75%), a size (like 6G or 8192M) or "off", not "${value}"`);
+}
+
+/**
+ * Wraps a command so it runs in a new systemd user scope with a memory limit.
+ * @param command The command to run.
+ * @param args Its arguments.
+ * @param limit The `MemoryMax` value, or undefined to run the command as is.
+ * @returns The command and arguments to spawn.
+ */
+export function limitMemory(command: string, args: string[], limit: string | undefined): [string, string[]] {
+	if (!limit) return [command, args];
+	return ["systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "--", command, ...args]];
+}
+
+/**
+ * Checks that `systemd-run --user --scope` works here, which needs systemd and
+ * a user session bus.
+ * @param run Runs a command and returns its exit status; defaults to running it for real.
+ * @returns True when memory-limited scopes can be made.
+ */
+export function canLimitMemory(run: (command: string, args: string[]) => number | null = (command, args) => spawnSync(command, args, { stdio: "ignore", timeout: 10000 }).status): boolean {
+	if (process.platform !== "linux") return false;
+	try {
+		return run("systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=64M", "--", "true"]) === 0;
+	} catch {
+		return false;
+	}
+}
+
+/**
  * Builds the arguments for `boltz predict`.
  * @param input Path to the YAML input file.
  * @param outDir Folder Boltz writes into.
@@ -128,7 +175,8 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			writeFileSync(input, toBoltzYaml(chains, options.msaServer));
 
 			let log = "";
-			const child = spawn(options.command, boltzArgs(input, join(dir, "out"), options), {
+			const [program, args] = limitMemory(options.command, boltzArgs(input, join(dir, "out"), options), options.memoryLimit);
+			const child = spawn(program, args, {
 				stdio: ["ignore", "pipe", "pipe"],
 				detached: true,
 			});
@@ -164,9 +212,13 @@ export function boltzRunner(options: BoltzOptions): Runner {
 					finish(error);
 				}
 			});
-			child.on("close", (code) => {
+			child.on("close", (code, exitSignal) => {
 				signal.removeEventListener("abort", kill);
 				if (signal.aborted) return finish(new Error("aborted"));
+				if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
+					const limit = options.memoryLimit ? ` (the limit is ${options.memoryLimit})` : "";
+					return finish(new Error(`Boltz was killed, most likely for running out of memory${limit}. Try fewer or shorter chains, or change --max-memory.`));
+				}
 				try {
 					const model = code === 0 ? findModel(join(dir, "out")) : undefined;
 					if (!model) {
