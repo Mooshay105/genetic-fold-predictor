@@ -59,7 +59,7 @@ Options:
   --boltz <cmd>       The boltz command (default "boltz")
   --cpu               Run Boltz on the CPU instead of a GPU (much slower)
   --max-memory <size> Most RAM one Boltz job may use, as a percentage of RAM or a size like 6G
-                      (default 75%; "off" for no limit). A job over it is stopped, not the server. Linux only
+                      (default 75%; "off" for no limit). Memory over it goes to swap. Linux only
   --msa-server        Build MSAs with the public ColabFold server (sends sequences off this machine)
   -h, --help          Show this help
   -v, --version       Show the version
@@ -180,7 +180,7 @@ async function start() {
 	if (requestedLimit && !memoryLimit && process.platform === "linux") {
 		log.info(`Warning: could not start a systemd user scope, so Boltz runs without the ${requestedLimit} memory limit. A job that uses too much RAM can get fold-server killed.`);
 	} else if (memoryLimit) {
-		log.info(`Each Boltz job may use up to ${memoryLimit} of RAM; a job over that is stopped and fold-server keeps running.`);
+		log.info(`Each Boltz job may use up to ${memoryLimit} of RAM; memory over that goes to swap, so a big job slows down instead of stopping.`);
 	}
 
 	const store = new JobStore(dir);

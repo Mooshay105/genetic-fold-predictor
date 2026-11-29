@@ -14,9 +14,10 @@ export type BoltzOptions = {
 	/** Folder that holds each job's temporary input and output. */
 	workDir: string;
 	/**
-	 * Most memory one job may use, as a systemd size such as `75%` or `6G`.
-	 * When set, Boltz runs in its own systemd scope, so going over the limit
-	 * kills only that job, never fold-server itself.
+	 * Most RAM one job may use, as a systemd size such as `75%` or `6G`.
+	 * When set, Boltz runs in its own systemd scope: memory over the limit is
+	 * moved to swap, and only when swap is full or missing is that job killed,
+	 * never fold-server itself.
 	 */
 	memoryLimit?: string;
 	/** Receives Boltz's console output as it arrives, tagged with the job ID. */
@@ -108,7 +109,8 @@ export function parseMemoryLimit(value: string): string | undefined {
 }
 
 /**
- * Wraps a command so it runs in a new systemd user scope with a memory limit.
+ * Wraps a command so it runs in a new systemd user scope with a RAM limit;
+ * memory over it is moved to swap instead of killing the command.
  * @param command The command to run.
  * @param args Its arguments.
  * @param limit The `MemoryMax` value, or undefined to run the command as is.
@@ -116,7 +118,7 @@ export function parseMemoryLimit(value: string): string | undefined {
  */
 export function limitMemory(command: string, args: string[], limit: string | undefined): [string, string[]] {
 	if (!limit) return [command, args];
-	return ["systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${limit}`, "-p", "MemorySwapMax=0", "--", command, ...args]];
+	return ["systemd-run", ["--user", "--scope", "--quiet", "--collect", "-p", `MemoryMax=${limit}`, "--", command, ...args]];
 }
 
 /**
@@ -216,8 +218,8 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				signal.removeEventListener("abort", kill);
 				if (signal.aborted) return finish(new Error("aborted"));
 				if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
-					const limit = options.memoryLimit ? ` (the limit is ${options.memoryLimit})` : "";
-					return finish(new Error(`Boltz was killed, most likely for running out of memory${limit}. Try fewer or shorter chains, or change --max-memory.`));
+					const limit = options.memoryLimit ? ` (the RAM limit is ${options.memoryLimit})` : "";
+					return finish(new Error(`Boltz was killed, most likely for running out of memory and swap${limit}. Add more swap, try fewer or shorter chains, or change --max-memory.`));
 				}
 				try {
 					const model = code === 0 ? findModel(join(dir, "out")) : undefined;

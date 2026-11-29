@@ -158,8 +158,12 @@ test("reports a boltz killed by a signal as running out of memory", async () => 
 		const error = await run("job7", [protein], new AbortController().signal).catch((caught) => caught as Error);
 
 		expect(error.message).toContain("running out of memory");
-		expect(error.message).not.toContain("the limit is");
+		expect(error.message).not.toContain("limit is");
 	}
+	if (!canLimitMemory()) return;
+	const limited = boltzRunner(options(fakeBoltz("kill -9 $$"), { memoryLimit: "6G" }));
+	const error = await limited("job7", [protein], new AbortController().signal).catch((caught) => caught as Error);
+	expect(error.message).toContain("the RAM limit is 6G");
 });
 
 test("reads --max-memory values", () => {
@@ -178,7 +182,7 @@ test("wraps a command in a memory-limited systemd scope only when there is a lim
 	expect(limitMemory("boltz", ["predict", "x"], undefined)).toEqual(["boltz", ["predict", "x"]]);
 	expect(limitMemory("boltz", ["predict", "x"], "6G")).toEqual([
 		"systemd-run",
-		["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=6G", "-p", "MemorySwapMax=0", "--", "boltz", "predict", "x"],
+		["--user", "--scope", "--quiet", "--collect", "-p", "MemoryMax=6G", "--", "boltz", "predict", "x"],
 	]);
 });
 
@@ -201,14 +205,25 @@ test("checks whether systemd scopes can be made", () => {
 	).toBe(false);
 });
 
-test("a job over the memory limit is stopped and the caller keeps running", async () => {
-	if (!canLimitMemory()) return;
-	const command = fakeBoltz(`head -c 400000000 /dev/zero | tail > /dev/null`);
+function swapFreeBytes(): number {
+	try {
+		const match = /^SwapFree:\s+(\d+) kB$/m.exec(readFileSync("/proc/meminfo", "utf8"));
+		return match ? Number(match[1]) * 1024 : 0;
+	} catch {
+		return 0;
+	}
+}
+
+test("a job over the memory limit is moved to swap and still finishes", async () => {
+	if (!canLimitMemory() || swapFreeBytes() < 1024 ** 3) return;
+	const command = fakeBoltz(`head -c 200000000 /dev/zero | tail > /dev/null || exit 1
+mkdir -p "$out/boltz_results_$name/predictions/$name"
+cp "$input" "$out/boltz_results_$name/predictions/$name/\${name}_model_0.cif"`);
 	const run = boltzRunner(options(command, { memoryLimit: "64M" }));
 
-	const error = await run("job8", [protein], new AbortController().signal).catch((caught) => caught as Error);
+	const text = await run("job8", [protein], new AbortController().signal);
 
-	expect(error.message).toContain("running out of memory (the limit is 64M)");
+	expect(text).toContain("sequence: MGREE");
 	expect(alive(process.pid)).toBe(true);
 	expect(existsSync(join(dir, "work", "job8"))).toBe(false);
-});
+}, 60000);
