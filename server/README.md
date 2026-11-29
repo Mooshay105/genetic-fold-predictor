@@ -11,19 +11,42 @@ been predicted. Editing a running job restarts it with the new chains.
 
 ## Install
 
-You need [Bun](https://bun.sh) and Boltz:
-
 ```sh
-pip install boltz            # needs Python 3.10+; a CUDA GPU is strongly recommended
+curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh
 ```
 
-Then build the CLI from this folder and put it on your `PATH`:
+This downloads the latest release for Linux or macOS (x64 or arm64), checks its
+SHA-256 and puts `fold-server` in `~/.local/bin`. A new release is published on
+every push to `main`. To install it as a systemd user service that starts at
+boot, pass `--service` and the server options in `FOLD_SERVER_ARGS`:
 
 ```sh
-cd server
-bun run build                # writes dist/fold-server, a single executable
-install -m 755 dist/fold-server ~/.local/bin/
+curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \
+  | FOLD_SERVER_ARGS="--cpu --boltz $HOME/boltz-env/bin/boltz" sh -s -- --service
 ```
+
+fold-server needs Boltz to fold anything:
+
+```sh
+python3 -m venv ~/boltz-env && ~/boltz-env/bin/pip install boltz
+```
+
+Boltz can lag behind new Python releases; if `pip install boltz` fails, make
+the venv with Python 3.12 (for example `uv venv --python 3.12 ~/boltz-env`). Use
+a CUDA GPU if you can: on a CPU (`--cpu`), small proteins take minutes and long
+ones take hours.
+
+## Update
+
+Open the status page and press **Update and restart**, or run
+`fold-server update` and then restart the server. Running the install script
+again also updates, and it restarts the service if one is running. Updates
+check the download against the release's `SHA256SUMS` and only replace the
+binary once the new one runs.
+
+As a systemd service, the server restarts itself after an update by exiting
+with code 75, so the unit needs `Restart=on-failure` or `Restart=always`
+(`--service` sets this). Started by hand, it starts the new version in its place.
 
 ## Run
 
@@ -36,19 +59,32 @@ It prints a link like `http://127.0.0.1:8765/?token=...`. On the site, open
 token, so treat it like a password. `fold-server token --rotate` makes a new one
 and invalidates old links.
 
+### Status page
+
+While the server runs, http://localhost:8766 shows the queue, each job's
+status and run time, the link for the site, Boltz's live output, and the
+update button. Change the port with `--ui-port`, or turn it off with `--no-ui`.
+
+It listens on `127.0.0.1` and needs no sign-in there. To open it from another
+machine, pass `--ui-host 0.0.0.0` (or put it behind a tunnel); it then asks for
+the access token.
+
 ### Using it from another device
 
 The site is served over https, so browsers only allow plain `http://` for
 `localhost`. To use a fold-server on another machine (or from your phone), put it
 behind an https tunnel and tell fold-server the public URL so the printed link
-uses it:
+uses it. fold-server remembers the URL for `fold-server link` and later starts.
 
 ```sh
-tailscale funnel 8765        # or: cloudflared tunnel --url http://localhost:8765
+tailscale serve --bg 8765    # private to your tailnet; or: tailscale funnel --bg 8765 for the public internet
 fold-server start --public-url https://my-machine.my-tailnet.ts.net
 ```
 
-Keep the default `--host 127.0.0.1`. The tunnel connects to localhost.
+Keep the default `--host 127.0.0.1`. The tunnel connects to localhost. Every
+device that opens the site needs Tailscale running (for `serve`), and some
+browsers (Firefox, Zen) also ask you to allow the site to reach local network
+devices. Allow it in the site's permissions.
 
 ## Commands and options
 
@@ -57,21 +93,25 @@ Keep the default `--host 127.0.0.1`. The tunnel connects to localhost.
 | `fold-server start`         | Start the server and print the link        |
 | `fold-server link`          | Print the link again                       |
 | `fold-server jobs`          | List jobs and their status in the terminal |
+| `fold-server update`        | Install the latest release                 |
 | `fold-server token --rotate`| Make a new access token                    |
 
 | Option             | Default                       | Meaning                                                   |
 | ------------------ | ----------------------------- | --------------------------------------------------------- |
-| `--port`           | `8765`                        | Port to listen on                                         |
-| `--host`           | `127.0.0.1`                   | Address to listen on                                      |
-| `--public-url`     |                               | https URL a tunnel gives the server, used in the link     |
+| `--port`           | `8765`                        | Port for the API the site talks to                        |
+| `--host`           | `127.0.0.1`                   | Address for the API                                       |
+| `--ui-port`        | `8766`                        | Port for the status page                                  |
+| `--ui-host`        | `127.0.0.1`                   | Address for the status page; anything but loopback needs the token |
+| `--no-ui`          | off                           | Do not serve the status page                              |
+| `--public-url`     |                               | https URL a tunnel gives the server, used in the link and remembered |
 | `--origin`         |                               | Extra site origin allowed by CORS (repeatable)            |
 | `--data-dir`       | `~/.local/share/fold-server`  | Where jobs, results and the token are kept                |
 | `--boltz`          | `boltz`                       | The Boltz command                                         |
 | `--cpu`            | off                           | Run Boltz on the CPU                                      |
 | `--msa-server`     | off                           | Build MSAs with the public ColabFold server. More accurate, but it sends your sequences to a third party |
 
-Without `--msa-server`, protein chains are folded in single-sequence mode,
-which matches what the site sends to NVIDIA.
+Chains can be protein, DNA or RNA. Without `--msa-server`, protein chains are
+folded in single-sequence mode, which matches what the site sends to NVIDIA.
 
 Stopping the server with Ctrl+C puts a running job back in the queue, and jobs
 survive restarts.
@@ -96,3 +136,11 @@ The code lives in `server/src` and shares its request types and validation with
 the site through `utils/fold-server-api.ts`. Its tests run with the rest of the
 project (`bun run test` at the repo root) and use a fake runner, so they never
 start Boltz.
+
+To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
+`bun run build` writes `dist/fold-server` for this machine. Releases come from
+`.github/workflows/release.yml`, which builds every platform with the version
+`<major>.<minor>.<run number>` (major and minor from `package.json`). x64
+builds use Bun's baseline target, so they run on CPUs without AVX2. The
+`FOLD_SERVER_BASE_URL` (install script) and `FOLD_SERVER_RELEASE_API`
+(updater) variables point them at a different release, for testing.

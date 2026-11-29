@@ -1,0 +1,92 @@
+import { expect, test } from "bun:test";
+import { UiOptions, UiState, createUiHandler, isLoopback } from "./ui";
+
+const TOKEN = "ui-token-0123456789";
+
+const state: UiState = {
+	version: "0.2.0",
+	startedAt: "2026-11-29T00:00:00.000Z",
+	dataDir: "/data",
+	apiAddress: "127.0.0.1:8765",
+	link: `http://127.0.0.1:8765/?token=${TOKEN}`,
+	boltz: { command: "boltz", found: true, accelerator: "cpu", msaServer: false },
+	jobs: [],
+	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
+	canUpdate: true,
+};
+
+function handler(overrides: Partial<UiOptions> = {}) {
+	let updates = 0;
+	const handle = createUiHandler({
+		state: () => state,
+		token: TOKEN,
+		requireToken: false,
+		checkUpdate: async () => ({ current: "0.2.0", latest: "0.2.1", available: true, url: "" }),
+		update: async () => {
+			updates++;
+			return { version: "0.2.1", restarting: true };
+		},
+		...overrides,
+	});
+	return { handle, updates: () => updates };
+}
+
+function request(path: string, init: { method?: string; host?: string; headers?: Record<string, string> } = {}) {
+	return new Request(`http://localhost:8766${path}`, {
+		method: init.method ?? "GET",
+		headers: { Host: init.host ?? "localhost:8766", ...init.headers },
+	});
+}
+
+test("knows which listen addresses are loopback", () => {
+	expect(isLoopback("127.0.0.1")).toBe(true);
+	expect(isLoopback("localhost")).toBe(true);
+	expect(isLoopback("::1")).toBe(true);
+	expect(isLoopback("0.0.0.0")).toBe(false);
+	expect(isLoopback("192.168.1.5")).toBe(false);
+});
+
+test("serves the page and state on loopback without a token", async () => {
+	const { handle } = handler();
+	const page = await handle(request("/"));
+	expect(page.status).toBe(200);
+	expect(await page.text()).toContain("<title>fold-server</title>");
+	const body = await (await handle(request("/ui/state"))).json();
+	expect(body.link).toBe(state.link);
+});
+
+test("refuses other Host headers on loopback, which blocks DNS rebinding", async () => {
+	const { handle } = handler();
+	expect((await handle(request("/ui/state", { host: "evil.example:8766" }))).status).toBe(421);
+	expect((await handle(request("/ui/state", { host: "127.0.0.1:8766" }))).status).toBe(200);
+});
+
+test("needs the token when the UI is reachable from other machines", async () => {
+	const { handle } = handler({ requireToken: true });
+	expect((await handle(request("/", { host: "imac:8766" }))).status).toBe(200);
+	expect((await handle(request("/ui/state", { host: "imac:8766" }))).status).toBe(401);
+	const ok = await handle(request("/ui/state", { host: "imac:8766", headers: { Authorization: `Bearer ${TOKEN}` } }));
+	expect(ok.status).toBe(200);
+});
+
+test("update actions need the page's custom header", async () => {
+	const { handle, updates } = handler();
+	expect((await handle(request("/ui/update", { method: "POST" }))).status).toBe(403);
+	expect(updates()).toBe(0);
+	const check = await handle(request("/ui/update/check", { method: "POST", headers: { "X-Fold-Server": "1" } }));
+	expect((await check.json()).available).toBe(true);
+	const update = await handle(request("/ui/update", { method: "POST", headers: { "X-Fold-Server": "1" } }));
+	expect(update.status).toBe(202);
+	expect(updates()).toBe(1);
+});
+
+test("reports update failures", async () => {
+	const { handle } = handler({
+		update: async () => {
+			throw new Error("no network");
+		},
+	});
+	const response = await handle(request("/ui/update", { method: "POST", headers: { "X-Fold-Server": "1" } }));
+	expect(response.status).toBe(502);
+	expect((await response.json()).error).toBe("no network");
+});

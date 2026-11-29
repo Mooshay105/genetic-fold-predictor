@@ -22,6 +22,7 @@ test("cleanSequence strips whitespace and upper-cases", () => {
 
 test("invalidResidues reports letters not allowed for the type", () => {
 	expect(invalidResidues("dna", "ACGTU")).toEqual(["U"]);
+	expect(invalidResidues("rna", "ACGUT")).toEqual(["T"]);
 	expect(invalidResidues("protein", "MGRE1E!")).toEqual(["!", "1"]);
 	expect(invalidResidues("protein", "MGREE")).toEqual([]);
 });
@@ -60,4 +61,9 @@ test("appendPreset adds every chain of a multi-chain preset", () => {
 test("fileSafeName replaces path characters and falls back when empty", () => {
 	expect(fileSafeName("Homo Sapiens: C1QA")).toBe("Homo Sapiens_ C1QA");
 	expect(fileSafeName("   ")).toBe("protein");
+});
+
+test("RNA chains get no MSA and count as nucleotides", () => {
+	const chains = appendChain(appendChain([], "protein", "MGR"), "rna", "ACGU");
+	expect(chains[1]).toEqual({ type: "rna", sequence: "ACGU", id: "B", output_format: "pdb" });
 });

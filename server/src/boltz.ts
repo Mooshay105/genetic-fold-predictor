@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
 
@@ -13,6 +13,10 @@ export type BoltzOptions = {
 	msaServer: boolean;
 	/** Folder that holds each job's temporary input and output. */
 	workDir: string;
+	/** Receives Boltz's console output as it arrives, tagged with the job ID. */
+	onOutput?: (id: string, chunk: string) => void;
+	/** Called once Boltz exits, so a partial output line can be flushed. */
+	onExit?: (id: string) => void;
 };
 
 /** Folds a job's chains and returns the mmCIF text; rejects when aborted or when Boltz fails. */
@@ -49,6 +53,37 @@ export function findModel(dir: string): string | undefined {
 		}
 	}
 	return undefined;
+}
+
+/**
+ * Reads the interpreter a script names on its first line, such as the venv
+ * Python in a pip-installed `boltz`.
+ * @param path Path to the script.
+ * @returns The interpreter path, or undefined when there is no `#!` line.
+ */
+export function shebangInterpreter(path: string): string | undefined {
+	try {
+		const first = readFileSync(path, "utf8").slice(0, 300).split("\n")[0];
+		if (!first.startsWith("#!")) return undefined;
+		return first.slice(2).trim().split(/\s+/)[0] || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Explains why the `boltz` command could not be started.
+ * @param command The command fold-server tried to run.
+ * @returns A message saying what is missing and how to fix it.
+ */
+export function missingBoltzMessage(command: string): string {
+	if (command.includes("/") && existsSync(command)) {
+		const interpreter = shebangInterpreter(command);
+		if (interpreter && !existsSync(interpreter)) {
+			return `"${command}" exists, but the Python it starts (${interpreter}) does not. This happens when a venv is moved or renamed; recreate the venv where it now lives.`;
+		}
+	}
+	return `Could not find "${command}". Install Boltz with "pip install boltz" or pass --boltz.`;
 }
 
 /**
@@ -104,7 +139,9 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			if (signal.aborted) kill();
 			signal.addEventListener("abort", kill, { once: true });
 			const collect = (chunk: Buffer) => {
-				log = (log + chunk.toString()).slice(-LOG_TAIL);
+				const text = chunk.toString();
+				log = (log + text).slice(-LOG_TAIL);
+				options.onOutput?.(id, text);
 			};
 			child.stdout.on("data", collect);
 			child.stderr.on("data", collect);
@@ -113,6 +150,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			const finish = (error?: Error, text?: string) => {
 				if (settled) return;
 				settled = true;
+				options.onExit?.(id);
 				rmSync(dir, { recursive: true, force: true });
 				if (error) reject(error);
 				else resolve(text ?? "");
@@ -120,7 +158,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 
 			child.on("error", (error: NodeJS.ErrnoException) => {
 				if (error.code === "ENOENT") {
-					finish(new Error(`Could not find "${options.command}". Install Boltz with "pip install boltz" or pass --boltz.`));
+					finish(new Error(missingBoltzMessage(options.command)));
 				} else {
 					finish(error);
 				}
@@ -130,7 +168,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				if (signal.aborted) return finish(new Error("aborted"));
 				const model = code === 0 ? findModel(join(dir, "out")) : undefined;
 				if (!model) {
-					const tail = log.trim().split("\n").slice(-5).join("\n");
+					const tail = log.trim().split(/\r\n|\n|\r/).slice(-5).join("\n");
 					return finish(new Error(`Boltz exited with code ${code}. ${tail}`.trim()));
 				}
 				finish(undefined, readFileSync(model, "utf8"));

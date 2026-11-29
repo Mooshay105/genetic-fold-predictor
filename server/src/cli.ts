@@ -1,15 +1,26 @@
 #!/usr/bin/env bun
+import { spawn } from "node:child_process";
 import { join } from "node:path";
 import { parseArgs } from "node:util";
 import { serverLink } from "../../utils/fold-server-api";
 import { boltzRunner } from "./boltz";
-import { canRun, dataDir, loadConfig } from "./config";
+import { canRun, dataDir, loadConfig, saveConfig } from "./config";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
+import { LogBuffer } from "./log";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
+import { MainService, mainService } from "./restart";
+import { createUiHandler, isLoopback, toUiJob } from "./ui";
+import { checkForUpdate, compareVersions, installRelease, isCompiledBinary, latestRelease } from "./update";
 import packageJson from "../package.json";
 
-const HELP = `fold-server ${packageJson.version}
+/** Version baked in by the release build, or the package version when run from source. */
+const VERSION = process.env.FOLD_SERVER_VERSION || packageJson.version;
+
+/** Exit code that tells systemd (with `Restart=on-failure`) to start the updated binary. */
+const RESTART_EXIT_CODE = 75;
+
+const HELP = `fold-server ${VERSION}
 Runs Boltz-2 on this machine for Genetic Fold Predictor. Jobs too big for
 NVIDIA's hosted API are queued here, and you can check and edit them on the site.
 
@@ -17,12 +28,16 @@ Usage:
   fold-server start [options]   Start the server and print the link to paste into the site
   fold-server link [options]    Print the link again
   fold-server jobs [options]    List jobs
+  fold-server update            Install the latest release (restart the server afterwards)
   fold-server token --rotate    Make a new token (old links stop working)
 
 Options:
-  --port <n>          Port to listen on (default 8765)
-  --host <addr>       Address to listen on (default 127.0.0.1; 0.0.0.0 for every interface)
-  --public-url <url>  The https:// URL a tunnel gives this server, used in the printed link
+  --port <n>          Port for the API the site talks to (default 8765)
+  --host <addr>       Address for the API (default 127.0.0.1; 0.0.0.0 for every interface)
+  --ui-port <n>       Port for the status page (default 8766)
+  --ui-host <addr>    Address for the status page (default 127.0.0.1; any other address needs the token)
+  --no-ui             Do not serve the status page
+  --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
   --boltz <cmd>       The boltz command (default "boltz")
@@ -40,9 +55,22 @@ type BunServe = (options: {
 	fetch: (request: Request) => Promise<Response>;
 }) => { port: number; stop: () => void };
 
+/** The parts of the `Bun` global this file uses. */
+type BunGlobal = { serve: BunServe; main: string };
+
 function fail(message: string): never {
 	console.error(`fold-server: ${message}`);
 	process.exit(1);
+}
+
+function readPort(value: string, flag: string): number {
+	const port = Number(value);
+	if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`${flag} must be a number from 1 to 65535`);
+	return port;
+}
+
+function bracket(host: string): string {
+	return host.includes(":") ? `[${host}]` : host;
 }
 
 const { values, positionals } = (() => {
@@ -52,6 +80,9 @@ const { values, positionals } = (() => {
 			options: {
 				port: { type: "string", default: "8765" },
 				host: { type: "string", default: "127.0.0.1" },
+				"ui-port": { type: "string", default: "8766" },
+				"ui-host": { type: "string", default: "127.0.0.1" },
+				"no-ui": { type: "boolean", default: false },
 				"public-url": { type: "string" },
 				origin: { type: "string", multiple: true, default: [] },
 				"data-dir": { type: "string" },
@@ -68,30 +99,179 @@ const { values, positionals } = (() => {
 	}
 })();
 
+const bun = (globalThis as unknown as { Bun?: BunGlobal }).Bun;
 const command = positionals[0] ?? "help";
 const dir = dataDir(values["data-dir"]);
-const port = Number(values.port);
-if (!Number.isInteger(port) || port < 1 || port > 65535) fail("--port must be a number from 1 to 65535");
+const port = readPort(values.port, "--port");
+const uiPort = readPort(values["ui-port"], "--ui-port");
+const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
 
-function printLink(token: string) {
-	const shownHost = values.host === "0.0.0.0" || values.host === "::" ? "localhost" : values.host;
-	const base = values["public-url"] ?? `http://${shownHost.includes(":") ? `[${shownHost}]` : shownHost}:${port}`;
-	console.log(`\nPaste this link into Genetic Fold Predictor (My server):\n\n  ${serverLink(base, token)}\n`);
-	if (!values["public-url"]) {
+function apiBase(publicUrl: string | undefined): string {
+	if (publicUrl) return publicUrl;
+	const shown = values.host === "0.0.0.0" || values.host === "::" ? "localhost" : values.host;
+	return `http://${bracket(shown)}:${port}`;
+}
+
+function printLink(token: string, publicUrl: string | undefined) {
+	console.log(`\nPaste this link into Genetic Fold Predictor (My server):\n\n  ${serverLink(apiBase(publicUrl), token)}\n`);
+	if (!publicUrl) {
 		console.log("Using the site from another device? Put this server behind an https:// tunnel");
-		console.log("(for example Tailscale Funnel or a Cloudflare tunnel) and pass --public-url.\n");
+		console.log("(for example Tailscale or a Cloudflare tunnel) and pass --public-url.\n");
 	}
 }
 
+async function runUpdate() {
+	if (!isCompiledBinary(bun?.main)) fail("updates only work for the installed binary; use git pull when running from source");
+	const release = await latestRelease();
+	if (compareVersions(release.version, VERSION) <= 0) {
+		console.log(`fold-server ${VERSION} is up to date.`);
+		return;
+	}
+	console.log(`Installing fold-server ${release.version} over ${process.execPath}...`);
+	await installRelease(release, process.execPath);
+	console.log(`Installed ${release.version}. Restart the server to use it (systemctl --user restart fold-server if it runs as a service).`);
+}
+
+async function start() {
+	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
+	const log = new LogBuffer();
+	const config = loadConfig(dir);
+	if (publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "")) {
+		if (publicUrlFlag) config.publicUrl = publicUrlFlag;
+		else delete config.publicUrl;
+		saveConfig(dir, config);
+	}
+	const { token } = config;
+	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
+	const boltzFound = canRun(values.boltz);
+	if (!boltzFound) {
+		log.info(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
+	}
+
+	const store = new JobStore(dir);
+	const runner = boltzRunner({
+		command: values.boltz,
+		accelerator: values.cpu ? "cpu" : "gpu",
+		msaServer: values["msa-server"],
+		workDir: join(dir, "work"),
+		onOutput: (id, chunk) => log.output(`boltz ${id}`, chunk),
+		onExit: (id) => log.end(`boltz ${id}`),
+	});
+	const queue = new JobQueue(store, runner, (message) => log.info(message));
+	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
+	const handler = createHandler({ store, queue, token, origins, version: VERSION });
+
+	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
+	log.info(`fold-server ${VERSION} API listening on ${bracket(values.host)}:${api.port}, data in ${dir}`);
+	printLink(token, publicUrl);
+
+	let stopping = false;
+	let ui: { stop: () => void } | null = null;
+
+	async function stop() {
+		stopping = true;
+		api.stop();
+		ui?.stop();
+		await queue.close();
+	}
+
+	async function restart(service: MainService | null) {
+		log.info("Restarting into the new version; a running job goes back in the queue.");
+		await stop();
+		if (service) process.exit(RESTART_EXIT_CODE);
+		const child = spawn(process.execPath, process.argv.slice(2), { detached: true, stdio: "inherit" });
+		child.unref();
+		process.exit(0);
+	}
+
+	if (!values["no-ui"]) {
+		const startedAt = new Date().toISOString();
+		const canUpdate = isCompiledBinary(bun.main);
+		let updating = false;
+		const uiHandler = createUiHandler({
+			token,
+			requireToken: !isLoopback(values["ui-host"]),
+			state: () => ({
+				version: VERSION,
+				startedAt,
+				dataDir: dir,
+				apiAddress: `${bracket(values.host)}:${api.port}`,
+				link: serverLink(apiBase(publicUrl), token),
+				boltz: {
+					command: values.boltz,
+					found: boltzFound,
+					accelerator: values.cpu ? "cpu" : "gpu",
+					msaServer: values["msa-server"],
+				},
+				jobs: store.list().map(toUiJob),
+				log: log.recent(),
+				canUpdate,
+			}),
+			checkUpdate: () => checkForUpdate(VERSION),
+			update: async () => {
+				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
+				if (updating) throw new Error("An update is already running.");
+				updating = true;
+				try {
+					const release = await latestRelease();
+					if (compareVersions(release.version, VERSION) <= 0) throw new Error(`fold-server ${VERSION} is already up to date.`);
+					log.info(`Updating to fold-server ${release.version}...`);
+					const version = await installRelease(release, process.execPath);
+					log.info(`Installed fold-server ${version}.`);
+					const service = mainService();
+					if (service && !service.restarts) {
+						updating = false;
+						const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;
+						log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
+						return { version, restarting: false, command };
+					}
+					setTimeout(() => void restart(service), 500);
+					return { version, restarting: true };
+				} catch (error) {
+					updating = false;
+					log.info(`Update failed: ${error instanceof Error ? error.message : String(error)}`);
+					throw error;
+				}
+			},
+		});
+		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
+		ui = uiServer;
+		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];
+		log.info(`Status page: http://${bracket(uiShown)}:${uiServer.port}`);
+	}
+
+	queue.wake();
+
+	if (isCompiledBinary(bun.main)) {
+		checkForUpdate(VERSION).then(
+			(check) => {
+				if (check.available) log.info(`fold-server ${check.latest} is available. Update from the status page or run "fold-server update".`);
+			},
+			() => {},
+		);
+	}
+
+	const shutdown = async () => {
+		if (stopping) process.exit(1);
+		log.info("Stopping; a running job goes back in the queue.");
+		await stop();
+		process.exit(0);
+	};
+	process.on("SIGINT", shutdown);
+	process.on("SIGTERM", shutdown);
+}
+
 if (values.version) {
-	console.log(packageJson.version);
+	console.log(VERSION);
 } else if (values.help || command === "help") {
 	console.log(HELP);
 } else if (command === "token") {
 	if (!values.rotate) fail("use 'fold-server token --rotate' to make a new token, or 'fold-server link' to see the link");
-	printLink(loadConfig(dir, true).token);
+	const config = loadConfig(dir, true);
+	printLink(config.token, publicUrlFlag ?? config.publicUrl);
 } else if (command === "link") {
-	printLink(loadConfig(dir).token);
+	const config = loadConfig(dir);
+	printLink(config.token, publicUrlFlag ?? config.publicUrl);
 } else if (command === "jobs") {
 	const jobs = new JobStore(dir).list();
 	if (jobs.length === 0) console.log("No jobs.");
@@ -101,40 +281,10 @@ if (values.version) {
 		console.log(`${job.id}  ${job.status.padEnd(7)}${where}  ${job.name}  ${job.chains.length} chains, ${residues} residues`);
 		if (job.error) console.log(`    ${job.error}`);
 	}
+} else if (command === "update") {
+	runUpdate().catch((error) => fail(error instanceof Error ? error.message : String(error)));
 } else if (command === "start") {
-	const serve = (globalThis as unknown as { Bun?: { serve: BunServe } }).Bun?.serve;
-	if (!serve) fail("run fold-server with Bun (https://bun.sh)");
-	if (!canRun(values.boltz)) {
-		console.warn(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
-	}
-	const { token } = loadConfig(dir);
-	const store = new JobStore(dir);
-	const runner = boltzRunner({
-		command: values.boltz,
-		accelerator: values.cpu ? "cpu" : "gpu",
-		msaServer: values["msa-server"],
-		workDir: join(dir, "work"),
-	});
-	const queue = new JobQueue(store, runner, (message) => console.log(`[${new Date().toISOString()}] ${message}`));
-	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
-	const handler = createHandler({ store, queue, token, origins, version: packageJson.version });
-
-	const server = serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
-	console.log(`fold-server ${packageJson.version} listening on ${values.host}:${server.port}, data in ${dir}`);
-	printLink(token);
-	queue.wake();
-
-	let stopping = false;
-	const shutdown = async () => {
-		if (stopping) process.exit(1);
-		stopping = true;
-		console.log("Stopping; a running job goes back in the queue.");
-		server.stop();
-		await queue.close();
-		process.exit(0);
-	};
-	process.on("SIGINT", shutdown);
-	process.on("SIGTERM", shutdown);
+	start().catch((error) => fail(error instanceof Error ? error.message : String(error)));
 } else {
 	fail(`unknown command "${command}". Run 'fold-server help'.`);
 }

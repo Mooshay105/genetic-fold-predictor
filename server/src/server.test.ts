@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Job, JobChain } from "../../utils/fold-server-api";
-import { boltzArgs, findModel, toBoltzYaml } from "./boltz";
+import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
 import { createHandler } from "./http";
 import { JobQueue } from "./queue";
@@ -55,6 +55,19 @@ test("writes Boltz YAML with single-sequence MSAs for proteins", () => {
 		"version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: MGREEPLNHV\n      msa: empty\n  - dna:\n      id: B\n      sequence: ACGT\n",
 	);
 	expect(toBoltzYaml([protein], true)).not.toContain("msa: empty");
+});
+
+test("writes RNA chains without an MSA", () => {
+	const rna: JobChain = { id: "C", type: "rna", sequence: "ACGU" };
+	expect(toBoltzYaml([rna], false)).toBe("version: 1\nsequences:\n  - rna:\n      id: C\n      sequence: ACGU\n");
+});
+
+test("explains a boltz script whose venv Python is gone", () => {
+	const script = join(dir, "boltz");
+	writeFileSync(script, `#!${join(dir, "moved-env", "bin", "python")}\nimport boltz\n`);
+	expect(missingBoltzMessage(script)).toContain("does not");
+	expect(missingBoltzMessage(script)).toContain("moved-env");
+	expect(missingBoltzMessage(join(dir, "nowhere"))).toContain("Could not find");
 });
 
 test("passes the accelerator and MSA server flags to boltz", () => {

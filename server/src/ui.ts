@@ -1,0 +1,396 @@
+import { timingSafeEqual } from "node:crypto";
+import { Job, JobStatus } from "../../utils/fold-server-api";
+import { LogLine } from "./log";
+import { UpdateCheck } from "./update";
+
+/** One job as the status page shows it. */
+export type UiJob = {
+	/** Job ID. */
+	id: string;
+	/** Job name. */
+	name: string;
+	/** Current status. */
+	status: JobStatus;
+	/** Jobs ahead of it, for queued jobs. */
+	position?: number;
+	/** Number of chains. */
+	chains: number;
+	/** Total residues. */
+	residues: number;
+	/** When it was created. */
+	createdAt: string;
+	/** When the current or last run started. */
+	startedAt?: string;
+	/** When the last run finished. */
+	finishedAt?: string;
+	/** Why the last run failed. */
+	error?: string;
+};
+
+/** Everything the status page shows. */
+export type UiState = {
+	/** Running version. */
+	version: string;
+	/** When the server started, as an ISO timestamp. */
+	startedAt: string;
+	/** Where jobs and the token live. */
+	dataDir: string;
+	/** Address the API listens on. */
+	apiAddress: string;
+	/** Link to paste into the site. */
+	link: string;
+	/** How Boltz is run. */
+	boltz: {
+		/** The command. */
+		command: string;
+		/** Whether the command was found. */
+		found: boolean;
+		/** CPU or GPU. */
+		accelerator: "cpu" | "gpu";
+		/** Whether the ColabFold MSA server is used. */
+		msaServer: boolean;
+	};
+	/** Jobs, newest first. */
+	jobs: UiJob[];
+	/** Recent log lines, oldest first. */
+	log: LogLine[];
+	/** Whether this binary can update itself. */
+	canUpdate: boolean;
+};
+
+/** What the status page handler needs. */
+export type UiOptions = {
+	/** Builds the current state. */
+	state: () => UiState;
+	/** Access token. */
+	token: string;
+	/** Whether requests must carry the token; false only when the UI listens on loopback. */
+	requireToken: boolean;
+	/** Looks up the latest release. */
+	checkUpdate: () => Promise<UpdateCheck>;
+	/** Installs the latest release and restarts into it when it can; otherwise `command` is what the user runs to restart. */
+	update: () => Promise<{ version: string; restarting: boolean; command?: string }>;
+};
+
+/** Host names allowed in the `Host` header when the UI needs no token, which blocks DNS rebinding. */
+const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
+
+/** Header the page sends with every request; browsers will not add it cross-site without a CORS preflight the UI never allows. */
+const UI_HEADER = "X-Fold-Server";
+
+/**
+ * Turns a job into the summary the status page shows.
+ * @param job The job.
+ * @returns The summary.
+ */
+export function toUiJob(job: Job): UiJob {
+	return {
+		id: job.id,
+		name: job.name,
+		status: job.status,
+		position: job.position,
+		chains: job.chains.length,
+		residues: job.chains.reduce((sum, chain) => sum + chain.sequence.length, 0),
+		createdAt: job.createdAt,
+		startedAt: job.startedAt,
+		finishedAt: job.finishedAt,
+		error: job.error,
+	};
+}
+
+/**
+ * Tells whether a listen address only accepts connections from this machine.
+ * @param host The `--ui-host` value.
+ * @returns True for loopback addresses.
+ */
+export function isLoopback(host: string): boolean {
+	return host === "localhost" || host === "::1" || host.startsWith("127.");
+}
+
+function json(status: number, body: unknown): Response {
+	return new Response(JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json", "Cache-Control": "no-store" },
+	});
+}
+
+function sameToken(given: string, expected: string): boolean {
+	const a = Buffer.from(given);
+	const b = Buffer.from(expected);
+	return a.length === b.length && timingSafeEqual(a, b);
+}
+
+function hostName(header: string | null): string {
+	if (!header) return "";
+	const host = header.toLowerCase();
+	if (host.startsWith("[")) return host.slice(0, host.indexOf("]") + 1);
+	return host.split(":")[0];
+}
+
+/**
+ * Builds the fetch-style handler for the status page.
+ * @param options State, token rules and update hooks.
+ * @returns A function from request to response.
+ */
+export function createUiHandler(options: UiOptions): (request: Request) => Promise<Response> {
+	return async (request) => {
+		const url = new URL(request.url);
+		const headers = { "X-Frame-Options": "DENY", "Referrer-Policy": "no-referrer" };
+
+		if (!options.requireToken && !LOOPBACK_HOSTS.has(hostName(request.headers.get("Host")))) {
+			return new Response("Open the status page at http://localhost instead.\n", { status: 421 });
+		}
+
+		if (url.pathname === "/" && request.method === "GET") {
+			return new Response(PAGE, {
+				headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+			});
+		}
+		if (!url.pathname.startsWith("/ui/")) return json(404, { error: "not found" });
+
+		if (options.requireToken) {
+			const auth = request.headers.get("Authorization") ?? "";
+			if (!sameToken(auth.startsWith("Bearer ") ? auth.slice(7) : "", options.token)) {
+				return json(401, { error: "missing or wrong token" });
+			}
+		}
+
+		if (url.pathname === "/ui/state" && request.method === "GET") return json(200, options.state());
+
+		if (request.method === "POST" && request.headers.get(UI_HEADER) !== "1") {
+			return json(403, { error: "missing X-Fold-Server header" });
+		}
+		try {
+			if (url.pathname === "/ui/update/check" && request.method === "POST") {
+				return json(200, await options.checkUpdate());
+			}
+			if (url.pathname === "/ui/update" && request.method === "POST") {
+				return json(202, await options.update());
+			}
+		} catch (error) {
+			return json(502, { error: error instanceof Error ? error.message : String(error) });
+		}
+		return json(404, { error: "not found" });
+	};
+}
+
+/** The status page: one self-contained HTML document that polls `/ui/state`. */
+const PAGE = `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>fold-server</title>
+<style>
+:root { --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #dddcd6; --ok: #1f7a3d; --bad: #b3261e; --run: #2457c5; --accent: #1d1d1b; color-scheme: light; }
+@media (prefers-color-scheme: dark) { :root { --bg: #111110; --panel: #1b1b19; --text: #ececea; --muted: #9a9a94; --line: #2e2e2b; --ok: #5cc97f; --bad: #ff7b72; --run: #7aa2ff; --accent: #ececea; color-scheme: dark; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, sans-serif; }
+main { max-width: 960px; margin: 0 auto; padding: 24px 16px 48px; display: grid; gap: 16px; }
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px 16px; }
+h1 { font-size: 22px; margin: 0; }
+h2 { font-size: 15px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 16px; }
+.muted { color: var(--muted); }
+.grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
+.stat b { display: block; font-size: 22px; }
+.row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+code, pre, .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; }
+.link { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 6px 8px; border: 1px solid var(--line); border-radius: 6px; }
+button, input { font: inherit; color: inherit; }
+button { border: 1px solid var(--accent); background: transparent; border-radius: 6px; padding: 5px 12px; cursor: pointer; }
+button.primary { background: var(--accent); color: var(--bg); }
+button:disabled { opacity: .4; cursor: not-allowed; }
+input { border: 1px solid var(--line); background: var(--bg); border-radius: 6px; padding: 5px 8px; flex: 1; min-width: 0; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 500; font-size: 13px; }
+.table { overflow-x: auto; }
+.done { color: var(--ok); } .failed { color: var(--bad); } .running { color: var(--run); }
+.error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--ok); }
+.dot.off { background: var(--bad); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+<header><h1>fold-server</h1><span class="muted" id="version"></span><span class="row"><span class="dot" id="dot"></span><span class="muted" id="conn">Connecting...</span></span></header>
+
+<section id="login" hidden>
+<h2>Sign in</h2>
+<p class="muted">This status page is reachable from other machines, so it needs the access token. Run <code>fold-server link</code> on the server to see it.</p>
+<form class="row" id="login-form"><input id="token" type="password" placeholder="Access token" autocomplete="off"><button class="primary">Open</button></form>
+</section>
+
+<div id="app" hidden>
+<section>
+<h2>Overview</h2>
+<div class="grid">
+<div class="stat"><span class="muted">Queued</span><b id="queued">0</b></div>
+<div class="stat"><span class="muted">Running</span><b id="running">0</b></div>
+<div class="stat"><span class="muted">Done</span><b id="done">0</b></div>
+<div class="stat"><span class="muted">Failed</span><b id="failed">0</b></div>
+</div>
+<p class="muted" id="details"></p>
+<p class="error" id="boltz-warning" hidden></p>
+</section>
+
+<section>
+<h2>Link for the site</h2>
+<div class="row"><span class="link mono" id="link"></span><button id="copy">Copy</button></div>
+<p class="muted">Paste this into My server on Genetic Fold Predictor. Treat it like a password.</p>
+</section>
+
+<section>
+<h2>Jobs</h2>
+<div class="table"><table><thead><tr><th>Name</th><th>Status</th><th>Size</th><th>Created</th><th>Time</th></tr></thead><tbody id="jobs"></tbody></table></div>
+<p class="muted" id="no-jobs">No jobs yet.</p>
+</section>
+
+<section>
+<h2>Updates</h2>
+<div class="row"><span id="update-text" class="muted">Not checked yet.</span><span style="flex:1"></span><button id="check">Check for updates</button><button class="primary" id="update" hidden>Update and restart</button></div>
+<p class="error" id="update-error" hidden></p>
+</section>
+
+<section>
+<h2>Log</h2>
+<pre id="log"></pre>
+</section>
+</div>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let token = "";
+try { token = sessionStorage.getItem("fold-server-token") || ""; } catch {}
+let restartingFrom = null;
+
+function headers() {
+  const h = { "X-Fold-Server": "1" };
+  if (token) h.Authorization = "Bearer " + token;
+  return h;
+}
+
+async function call(path, method) {
+  const response = await fetch(path, { method: method || "GET", headers: headers() });
+  const body = await response.json().catch(() => ({}));
+  if (response.status === 401) { showLogin(); throw new Error("unauthorised"); }
+  if (!response.ok) throw new Error(body.error || "HTTP " + response.status);
+  return body;
+}
+
+function showLogin() { $("login").hidden = false; $("app").hidden = true; $("conn").textContent = "Needs token"; $("dot").classList.add("off"); }
+
+function duration(start, end) {
+  if (!start) return "";
+  const ms = (end ? Date.parse(end) : Date.now()) - Date.parse(start);
+  const s = Math.max(0, Math.round(ms / 1000));
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? h + " h " + m + " min" : m ? m + " min " + (s % 60) + " s" : s + " s";
+}
+
+function statusText(job) {
+  if (job.status === "queued") return job.position ? "Queued, #" + (job.position + 1) + " in line" : "Queued, next up";
+  if (job.status === "running") return "Predicting";
+  return job.status === "done" ? "Done" : "Failed";
+}
+
+function cell(row, text, cls) { const td = document.createElement("td"); td.textContent = text; if (cls) td.className = cls; row.appendChild(td); return td; }
+
+function render(state) {
+  $("login").hidden = true; $("app").hidden = false;
+  $("dot").classList.remove("off");
+  $("conn").textContent = "Up " + duration(state.startedAt);
+  $("version").textContent = "v" + state.version;
+  if (restartingFrom && state.version !== restartingFrom) { restartingFrom = null; $("update-text").textContent = "Updated to v" + state.version + "."; $("update").hidden = true; $("check").disabled = false; }
+  const counts = { queued: 0, running: 0, done: 0, failed: 0 };
+  for (const job of state.jobs) counts[job.status]++;
+  for (const key in counts) $(key).textContent = counts[key];
+  $("details").textContent = "API on " + state.apiAddress + " · Boltz on " + state.boltz.accelerator.toUpperCase() + (state.boltz.msaServer ? " with the ColabFold MSA server" : ", single-sequence MSAs") + " · data in " + state.dataDir;
+  $("boltz-warning").hidden = state.boltz.found;
+  $("boltz-warning").textContent = 'The Boltz command "' + state.boltz.command + '" was not found, so jobs will fail. Install it with "pip install boltz" or pass --boltz.';
+  $("link").textContent = state.link;
+  $("check").hidden = !state.canUpdate;
+  if (!state.canUpdate) $("update-text").textContent = "Updates only work for the installed binary, not when running from source.";
+  const body = $("jobs");
+  body.textContent = "";
+  for (const job of state.jobs) {
+    const row = document.createElement("tr");
+    const name = cell(row, job.name);
+    if (job.error) { const e = document.createElement("div"); e.className = "error"; e.textContent = job.error; name.appendChild(e); }
+    cell(row, statusText(job), job.status);
+    cell(row, job.chains + (job.chains === 1 ? " chain, " : " chains, ") + job.residues + " res");
+    cell(row, new Date(job.createdAt).toLocaleString());
+    cell(row, job.status === "queued" ? "" : duration(job.startedAt, job.finishedAt));
+    body.appendChild(row);
+  }
+  $("no-jobs").hidden = state.jobs.length > 0;
+  const log = $("log");
+  const atBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+  log.textContent = state.log.map((line) => new Date(line.at).toLocaleTimeString() + "  " + line.text).join("\\n") || "Nothing yet.";
+  if (atBottom) log.scrollTop = log.scrollHeight;
+}
+
+async function refresh() {
+  try { render(await call("/ui/state")); }
+  catch (error) {
+    if (error.message === "unauthorised") return;
+    $("dot").classList.add("off");
+    $("conn").textContent = restartingFrom ? "Restarting..." : "Server not responding";
+  }
+}
+
+async function check() {
+  $("update-error").hidden = true;
+  $("check").disabled = true;
+  $("update-text").textContent = "Checking...";
+  try {
+    const result = await call("/ui/update/check", "POST");
+    $("update-text").textContent = result.available ? "v" + result.latest + " is available (you have v" + result.current + ")." : "Up to date (v" + result.current + ").";
+    $("update").hidden = !result.available;
+  } catch (error) {
+    $("update-text").textContent = "Could not check.";
+    $("update-error").hidden = false; $("update-error").textContent = error.message;
+  } finally { $("check").disabled = false; }
+}
+
+async function update() {
+  $("update-error").hidden = true;
+  $("update").disabled = true; $("check").disabled = true;
+  $("update-text").textContent = "Downloading and checking the new version...";
+  try {
+    const current = $("version").textContent.slice(1);
+    const result = await call("/ui/update", "POST");
+    if (!result.restarting) {
+      $("update-text").textContent = "Installed v" + result.version + ". Run \"" + result.command + "\" to start it.";
+      $("update").hidden = true; $("check").disabled = false;
+      return;
+    }
+    restartingFrom = current;
+    $("update-text").textContent = "Installed v" + result.version + ". Restarting; a running job goes back in the queue...";
+  } catch (error) {
+    $("update-text").textContent = "Update failed.";
+    $("update-error").hidden = false; $("update-error").textContent = error.message;
+    $("check").disabled = false;
+  } finally { $("update").disabled = false; }
+}
+
+$("login-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  token = $("token").value.trim();
+  try { sessionStorage.setItem("fold-server-token", token); } catch {}
+  refresh();
+});
+$("copy").addEventListener("click", async () => {
+  try { await navigator.clipboard.writeText($("link").textContent); $("copy").textContent = "Copied"; setTimeout(() => { $("copy").textContent = "Copy"; }, 1500); } catch {}
+});
+$("check").addEventListener("click", check);
+$("update").addEventListener("click", update);
+refresh();
+setInterval(refresh, 3000);
+</script>
+</body>
+</html>
+`;

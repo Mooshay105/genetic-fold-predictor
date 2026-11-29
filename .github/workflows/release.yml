@@ -1,0 +1,65 @@
+name: release
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  release:
+    name: release
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
+        with:
+          bun-version: 1.4.2
+      - run: bun install --frozen-lockfile
+      - run: bun test
+      - name: Pick the version
+        run: echo "VERSION=$(jq -r .version server/package.json | cut -d. -f1-2).${{ github.run_number }}" >> "$GITHUB_ENV"
+      - name: Build binaries
+        run: |
+          mkdir -p dist
+          for pair in linux-x64-baseline:linux-x64 linux-arm64:linux-arm64 darwin-x64-baseline:darwin-x64 darwin-arm64:darwin-arm64; do
+            bun build --compile --target="bun-${pair%%:*}" \
+              --define "process.env.FOLD_SERVER_VERSION=\"$VERSION\"" \
+              server/src/cli.ts --outfile "dist/fold-server-${pair##*:}"
+          done
+          cp server/install.sh dist/install.sh
+          (cd dist && sha256sum fold-server-* install.sh > SHA256SUMS)
+          cat dist/SHA256SUMS
+          test "$(./dist/fold-server-linux-x64 --version)" = "$VERSION"
+      - name: Publish the release
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "fold-server-v$VERSION" >/dev/null 2>&1; then
+            echo "fold-server-v$VERSION already exists (re-run); nothing to publish."
+            exit 0
+          fi
+          gh release create "fold-server-v$VERSION" dist/* \
+            --target "$GITHUB_SHA" \
+            --title "fold-server $VERSION" \
+            --latest \
+            --notes "Built from ${GITHUB_SHA}.
+
+          Install or update:
+
+          \`\`\`sh
+          curl -fsSL https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/install.sh | sh
+          \`\`\`
+
+          Or press Update on the status page (http://localhost:8766)."

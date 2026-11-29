@@ -175,8 +175,8 @@ export function readChains(value: unknown): { ok: true; chains: JobChain[] } | {
 		if (typeof id !== "string" || !/^[A-Za-z]$/.test(id) || ids.has(id)) {
 			return { ok: false, message: "each chain needs a unique one-letter id" };
 		}
-		if (type !== "protein" && type !== "dna") {
-			return { ok: false, message: `chain ${id} must be protein or dna` };
+		if (type !== "protein" && type !== "dna" && type !== "rna") {
+			return { ok: false, message: `chain ${id} must be protein, dna or rna` };
 		}
 		if (typeof sequence !== "string" || sequence.length < MIN_SEQUENCE_LENGTH) {
 			return { ok: false, message: `chain ${id} needs at least ${MIN_SEQUENCE_LENGTH} letters` };
