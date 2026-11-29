@@ -19,8 +19,10 @@ must never start a real Boltz process.
 
 `.github/workflows/release.yml` builds fold-server for Linux and macOS and, on
 every push to `main`, publishes a GitHub release tagged
-`fold-server-v<major>.<minor>.<run number>` with `install.sh` and
-`SHA256SUMS`. On pull requests it only builds (a dry run). `server/install.sh`
+`fold-server-v<major>.<minor>.<n>` with `install.sh` and `SHA256SUMS`, where
+`n` is one more than the last release for that `major.minor`
+(`server/src/release.ts`), so numbers never skip; a commit that already has a
+release is not published again. On pull requests it only builds (a dry run). `server/install.sh`
 and `fold-server update` download from the latest release, so a merge ships a
 new fold-server to everyone who updates. The status page (`server/src/ui.ts`)
 is served on its own port (`--ui-port`, default 8766).
