@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TagRef, parseTagLines, planRelease, planToEnv } from "./release";
+import { TagRef, emergencyFromCommit, parseTagLines, planRelease, planToEnv, releaseNotes } from "./release";
+import { emergencyFromNotes } from "./update";
 
 const tag = (version: string, sha: string): TagRef => ({ ref: `refs/tags/fold-server-v${version}`, sha });
 
@@ -67,24 +68,54 @@ test("reads one tag per line and rejects anything else", () => {
 });
 
 test("writes GITHUB_ENV lines", () => {
-	expect(planToEnv({ version: "0.2.5", existingTag: null, publish: true, skipReason: "" })).toBe("VERSION=0.2.5\nEXISTING_TAG=\nPUBLISH=true\n");
-	expect(planToEnv({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false, skipReason: "x" })).toBe(
-		"VERSION=0.2.4\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\n",
+	expect(planToEnv({ version: "0.2.5", existingTag: null, publish: true, skipReason: "" })).toBe(
+		"VERSION=0.2.5\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n",
 	);
+	expect(planToEnv({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false, skipReason: "x" }, 1)).toBe(
+		"VERSION=0.2.4\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\nEMERGENCY=1\n",
+	);
+});
+
+test("reads the emergency level from a commit trailer or a pull request label", () => {
+	expect(emergencyFromCommit("fix: close a hole (#12)\n\nEmergency: 1\n", [])).toBe(1);
+	expect(emergencyFromCommit("fix: x\n\nemergency: level 2", [])).toBe(2);
+	expect(emergencyFromCommit("fix: x", ["bug", "emergency-2"])).toBe(2);
+	expect(emergencyFromCommit("fix: x\n\nEmergency: 2", ["Emergency-1"])).toBe(1);
+	expect(emergencyFromCommit("fix: x\n\nThis is not an emergency: 1 thing", [""])).toBe(0);
+	expect(emergencyFromCommit("fix: x\n\nEmergency: 3", ["emergency-3"])).toBe(0);
+});
+
+test("writes release notes that mark emergency releases", () => {
+	const normal = releaseNotes("abc", "o/r", 0);
+	expect(normal).toStartWith("Built from abc.");
+	expect(normal).toContain("https://github.com/o/r/releases/latest/download/install.sh");
+	expect(emergencyFromNotes(normal)).toBe(0);
+	const urgent = releaseNotes("abc", "o/r", 1);
+	expect(emergencyFromNotes(urgent)).toBe(1);
+	expect(urgent).toContain("Built from abc.");
 });
 
 test("runs as a script the way the release workflow calls it", () => {
 	const tags = join(dir, "tags.jsonl");
 	writeFileSync(tags, '{"ref":"refs/tags/fold-server-v0.2.2","sha":"aaa"}\n{"ref":"refs/tags/fold-server-v0.2.4","sha":"bbb"}\n');
 	const script = join(import.meta.dir, "release.ts");
-	const run = (commit: string, tip: string, args = [script, tags]) =>
-		spawnSync(process.execPath, args, { encoding: "utf8", env: { ...process.env, GITHUB_SHA: commit, MAIN_SHA: tip } });
+	const run = (commit: string, tip: string, args = [script, tags], extra: Record<string, string> = {}) =>
+		spawnSync(process.execPath, args, {
+			encoding: "utf8",
+			env: { ...process.env, COMMIT_MESSAGE: "", PR_LABELS: "", GITHUB_SHA: commit, MAIN_SHA: tip, ...extra },
+		});
 	const fresh = run("ccc", "ccc");
 	expect(fresh.status).toBe(0);
-	expect(fresh.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+\nEXISTING_TAG=\nPUBLISH=true\n$/);
+	expect(fresh.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n$/);
 	expect(fresh.stderr).toBe("");
+	const notes = join(dir, "notes.md");
+	const urgent = run("ccc", "ccc", [script, tags, notes], { PR_LABELS: "bug\nemergency-1", GITHUB_REPOSITORY: "o/r" });
+	expect(urgent.stdout).toContain("EMERGENCY=1");
+	expect(urgent.stderr).toContain("Emergency update, level 1");
+	expect(emergencyFromNotes(readFileSync(notes, "utf8"))).toBe(1);
+	expect(readFileSync(notes, "utf8")).toContain("github.com/o/r/");
 	const rerun = run("bbb", "ccc");
-	expect(rerun.stdout).toBe("VERSION=0.2.4\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\n");
+	expect(rerun.stdout).toBe("VERSION=0.2.4\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\nEMERGENCY=0\n");
 	expect(rerun.stderr).toContain("already released");
 	const stale = run("old", "ccc");
 	expect(stale.stdout).toContain("PUBLISH=false");

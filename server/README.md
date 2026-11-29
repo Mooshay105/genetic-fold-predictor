@@ -47,6 +47,29 @@ again also updates, and it restarts the service if one is running. Updates
 check the download against the release's `SHA256SUMS` and only replace the
 binary once the new one runs.
 
+### Emergency updates
+
+A running server checks GitHub every 15 minutes (and when it starts) for
+emergency releases, and installs them without anyone pressing a button:
+
+| Level | For                                                  | What the server does                                   |
+| ----- | ---------------------------------------------------- | ------------------------------------------------------ |
+| 1     | Remote code execution and other security holes       | Stops the running job (it goes back in the queue), updates and restarts at once |
+| 2     | Bad bugs, such as the server failing half its requests | Updates, lets the running job finish, then restarts   |
+
+An emergency counts even if a normal release came out after it, so a server
+that was off when it shipped still updates. If the service cannot restart
+itself (no `Restart=on-failure`), a level 1 update shuts the old version down
+and logs the command that starts the new one; a level 2 update waits for you
+to run it. Pass `--no-emergency-updates` to turn this off; the status page
+still says when an update is out.
+
+To ship an emergency release, merge the fix to `main` with an `emergency-1`
+or `emergency-2` label on its pull request, or with an `Emergency: 1` or
+`Emergency: 2` line in the squash commit message. The release workflow then
+starts the release notes with `Emergency update: level <n>.`, which is what
+servers look for.
+
 As a systemd service, the server restarts itself after an update by exiting
 with code 75, so the unit needs `Restart=on-failure` or `Restart=always`
 (`--service` sets this). Started by hand, it starts the new version in its place.
@@ -106,6 +129,7 @@ devices. Allow it in the site's permissions.
 | `--ui-port`        | `8766`                        | Port for the status page                                  |
 | `--ui-host`        | `127.0.0.1`                   | Address for the status page; anything but loopback needs the token |
 | `--no-ui`          | off                           | Do not serve the status page                              |
+| `--no-emergency-updates` | off                     | Do not install emergency releases by themselves           |
 | `--public-url`     |                               | https URL a tunnel gives the server, used in the link and remembered |
 | `--origin`         |                               | Extra site origin allowed by CORS (repeatable)            |
 | `--data-dir`       | `~/.local/share/fold-server`  | Where jobs, results and the token are kept                |
@@ -153,5 +177,6 @@ To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
 `<major>.<minor>.<n>`: major and minor from `package.json`, and `n` one more
 than the last release (see `src/release.ts`), so versions never skip. x64
 builds use Bun's baseline target, so they run on CPUs without AVX2. The
-`FOLD_SERVER_BASE_URL` (install script) and `FOLD_SERVER_RELEASE_API`
-(updater) variables point them at a different release, for testing.
+`FOLD_SERVER_BASE_URL` (install script), `FOLD_SERVER_RELEASE_API` and
+`FOLD_SERVER_RELEASES_API` (updater, latest release and release list)
+variables point them at different releases, for testing.

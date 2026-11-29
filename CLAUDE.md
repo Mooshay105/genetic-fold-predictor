@@ -25,7 +25,11 @@ every push to `main`, publishes a GitHub release tagged
 release is not published again, and only the current tip of `main` is ever
 published (a re-run of an old commit builds but does not release). On pull requests it only builds (a dry run). `server/install.sh`
 and `fold-server update` download from the latest release, so a merge ships a
-new fold-server to everyone who updates. The status page (`server/src/ui.ts`)
+new fold-server to everyone who updates. A PR labelled `emergency-1` or
+`emergency-2` (or an `Emergency: 1`/`Emergency: 2` line in the squash commit)
+makes an emergency release that running servers install by themselves within
+15 minutes: level 1 stops running jobs and restarts at once (security holes),
+level 2 waits for the running job (bad bugs). The status page (`server/src/ui.ts`)
 is served on its own port (`--ui-port`, default 8766).
 
 ## Full send
