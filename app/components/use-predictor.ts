@@ -11,6 +11,7 @@ import {
 	invalidResidues,
 	MIN_SEQUENCE_LENGTH,
 	makeInput,
+	moleculeName,
 	relabelChains,
 } from "@/utils/chains";
 import {
@@ -59,9 +60,9 @@ function jobName(name: string): string {
 }
 
 function checkChains(inputs: PredictionInput[]): string | null {
-	if (inputs.length === 0) return "Add at least one protein or DNA sequence first.";
+	if (inputs.length === 0) return "Add at least one protein, DNA or RNA sequence first.";
 	const bad = inputs.find((input) => invalidResidues(input.type, input.sequence).length > 0);
-	if (bad) return `Chain ${bad.id} has letters that are not valid ${bad.type === "dna" ? "DNA" : "protein"}.`;
+	if (bad) return `Chain ${bad.id} has letters that are not valid ${moleculeName(bad.type)}.`;
 	const short = inputs.find((input) => input.sequence.length < MIN_SEQUENCE_LENGTH);
 	if (short) return `Chain ${short.id} is too short. It needs at least ${MIN_SEQUENCE_LENGTH} letters.`;
 	return null;

@@ -7,7 +7,7 @@ import "./styles.css";
 
 export const metadata: Metadata = {
 	title: "Genetic Fold Predictor",
-	description: "Predict and view the 3D structure of proteins and DNA with OpenFold3.",
+	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 or OpenFold3.",
 };
 
 export default async function RootLayout({

@@ -7,6 +7,8 @@ import { delimiter, join } from "node:path";
 export type SavedConfig = {
 	/** Access token clients must send. */
 	token: string;
+	/** The https URL a tunnel gives the server, remembered from the last `--public-url`. */
+	publicUrl?: string;
 };
 
 /**
@@ -38,15 +40,26 @@ export function newToken(): string {
 export function loadConfig(dir: string, rotate = false): SavedConfig {
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const file = join(dir, "config.json");
-	if (!rotate) {
-		try {
-			const saved = JSON.parse(readFileSync(file, "utf8"));
-			if (typeof saved.token === "string" && saved.token.length >= 16) return saved;
-		} catch {}
-	}
-	const config: SavedConfig = { token: newToken() };
-	writeFileSync(file, JSON.stringify(config, null, "\t"), { mode: 0o600 });
+	let saved: Partial<SavedConfig> = {};
+	try {
+		saved = JSON.parse(readFileSync(file, "utf8")) ?? {};
+	} catch {}
+	if (!rotate && typeof saved.token === "string" && saved.token.length >= 16) return saved as SavedConfig;
+	const config: SavedConfig = {
+		token: newToken(),
+		...(typeof saved.publicUrl === "string" ? { publicUrl: saved.publicUrl } : {}),
+	};
+	saveConfig(dir, config);
 	return config;
+}
+
+/**
+ * Writes `config.json`, readable only by the current user.
+ * @param dir The data directory.
+ * @param config The config to save.
+ */
+export function saveConfig(dir: string, config: SavedConfig) {
+	writeFileSync(join(dir, "config.json"), JSON.stringify(config, null, "\t"), { mode: 0o600 });
 }
 
 /**

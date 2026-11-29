@@ -1,7 +1,7 @@
 # Genetic Fold Predictor
 
 Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
-sequences to NVIDIA's hosted Boltz-2 (default, returns mmCIF) or OpenFold3
+sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 (default, returns mmCIF) or OpenFold3
 (returns PDB) API (`utils/actions.ts`, a server action, polling NVCF while a
 job is queued; `app/page.tsx` sets `maxDuration = 300` for it) and renders the
 result with 3Dmol.js in the browser. The UI has two themes, Modern and
@@ -16,6 +16,14 @@ shared types and validation. Server code uses only `node:*` APIs plus
 `Bun.serve` (typed locally in `server/src/cli.ts`), so the root typecheck and
 tests cover it. Build it with `bun run build` inside `server/`; its tests
 must never start a real Boltz process.
+
+`.github/workflows/release.yml` builds fold-server for Linux and macOS and, on
+every push to `main`, publishes a GitHub release tagged
+`fold-server-v<major>.<minor>.<run number>` with `install.sh` and
+`SHA256SUMS`. On pull requests it only builds (a dry run). `server/install.sh`
+and `fold-server update` download from the latest release, so a merge ships a
+new fold-server to everyone who updates. The status page (`server/src/ui.ts`)
+is served on its own port (`--ui-port`, default 8766).
 
 ## Full send
 
@@ -53,7 +61,8 @@ request fails and the page shows its "Oops!" error message, which is expected.
 
 Merging to `main` triggers a Vercel **production** deploy to
 https://genetic-fold-predictor.malcolmjh.com through the Vercel GitHub
-integration (there is no deploy workflow or `vercel.json` in the repo).
+integration (there is no deploy workflow or `vercel.json` in the repo), and
+publishes a new fold-server release (see above).
 
 The owner (Mooshay105) has approved this for full send: agents may merge their
 own PRs to `main` once the merge gate passes (proof covers the diff, `ci` is

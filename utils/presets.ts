@@ -1,5 +1,5 @@
 import presetData from "../public/protein-presets.json";
-import { Preset, presetSequences } from "./chains";
+import { MOLECULE_UNITS, Preset, presetSequences, toMoleculeType } from "./chains";
 
 /** Every bundled preset. */
 export const PRESETS: Preset[] = presetData;
@@ -25,6 +25,6 @@ export function searchPresets(query: string): Preset[] {
 export function presetSummary(preset: Preset): string {
 	const sequences = presetSequences(preset);
 	const length = sequences.reduce((sum, sequence) => sum + sequence.length, 0);
-	const unit = preset.type === "dna" ? "nt" : "aa";
+	const unit = MOLECULE_UNITS[toMoleculeType(preset.type)];
 	return sequences.length > 1 ? `${sequences.length} chains, ${length} ${unit}` : `${length} ${unit}`;
 }

@@ -1,6 +1,6 @@
 import { MoleculeType, PredictionInput } from "./types";
 
-/** A protein or DNA preset as stored in `public/protein-presets.json`. */
+/** A protein, DNA or RNA preset as stored in `public/protein-presets.json`. */
 export type Preset = {
 	/** Display name, also used as the default download file name. */
 	name: string;
@@ -22,7 +22,47 @@ export type Preset = {
 export const VALID_RESIDUES: Record<MoleculeType, RegExp> = {
 	protein: /^[ACDEFGHIKLMNPQRSTVWYUOBZXJ]*$/,
 	dna: /^[ACGTN]*$/,
+	rna: /^[ACGUN]*$/,
 };
+
+/** Display name of each molecule type. */
+export const MOLECULE_LABELS: Record<MoleculeType, string> = {
+	protein: "Protein",
+	dna: "DNA",
+	rna: "RNA",
+};
+
+/** Unit shown after a chain's length: amino acids or nucleotides. */
+export const MOLECULE_UNITS: Record<MoleculeType, string> = {
+	protein: "aa",
+	dna: "nt",
+	rna: "nt",
+};
+
+/** Example text shown in an empty sequence box for each molecule type. */
+export const SEQUENCE_PLACEHOLDERS: Record<MoleculeType, string> = {
+	protein: "MGREE...",
+	dna: "ACGT...",
+	rna: "ACGU...",
+};
+
+/**
+ * Names a molecule type for messages such as "not valid DNA".
+ * @param type The molecule type.
+ * @returns "protein", "DNA" or "RNA".
+ */
+export function moleculeName(type: MoleculeType): string {
+	return type === "protein" ? "protein" : MOLECULE_LABELS[type];
+}
+
+/**
+ * Reads a molecule type from untrusted text, such as a preset's `type` field.
+ * @param value The text.
+ * @returns The molecule type, or protein for anything unknown.
+ */
+export function toMoleculeType(value: unknown): MoleculeType {
+	return value === "dna" || value === "rna" ? value : "protein";
+}
 
 /**
  * Returns the chain ID that follows `id`, wrapping `Z` to `A` and `z` to `a`.
@@ -63,14 +103,14 @@ export const MIN_SEQUENCE_LENGTH = 2;
 
 /**
  * Builds one OpenFold3 molecule input. Protein chains get a single-sequence MSA;
- * DNA chains get none, because OpenFold3 only takes MSAs for protein and RNA.
+ * DNA and RNA chains get none; OpenFold3 treats an RNA MSA as optional.
  * @param type The molecule type.
  * @param sequence The cleaned sequence.
  * @param id The chain ID.
  * @returns The prediction input.
  */
 export function makeInput(type: MoleculeType, sequence: string, id: string): PredictionInput {
-	if (type === "dna") {
+	if (type !== "protein") {
 		return { type, sequence, id, output_format: "pdb" };
 	}
 	return {
@@ -137,7 +177,7 @@ export function presetSequences(preset: Preset): string[] {
  * @returns The inputs with the preset's chains added.
  */
 export function appendPreset(inputs: PredictionInput[], preset: Preset): PredictionInput[] {
-	const type: MoleculeType = preset.type === "dna" ? "dna" : "protein";
+	const type = toMoleculeType(preset.type);
 	return presetSequences(preset).reduce(
 		(acc, sequence) => appendChain(acc, type, sequence),
 		inputs,

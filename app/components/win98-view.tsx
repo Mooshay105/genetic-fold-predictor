@@ -16,7 +16,7 @@ import {
 	MenuBar,
 	TitleBar,
 } from "./win98";
-import { Preset, invalidResidues } from "@/utils/chains";
+import { MOLECULE_LABELS, Preset, SEQUENCE_PLACEHOLDERS, invalidResidues, moleculeName } from "@/utils/chains";
 import { presetSummary, searchPresets } from "@/utils/presets";
 import { Model } from "@/utils/actions";
 import { Job, SERVER_GUIDE_URL, describeJob, jobResidues } from "@/utils/fold-server-api";
@@ -50,8 +50,11 @@ function TypeSelect({
 			onChange={(event) => onChange(event.target.value as MoleculeType)}
 			className="w98-field w-22 shrink-0"
 		>
-			<option value="protein">Protein</option>
-			<option value="dna">DNA</option>
+			{(Object.entries(MOLECULE_LABELS) as [MoleculeType, string][]).map(([value, label]) => (
+				<option key={value} value={value}>
+					{label}
+				</option>
+			))}
 		</select>
 	);
 }
@@ -500,7 +503,7 @@ export function Win98View({ p }: { p: Predictor }) {
 											<input
 												aria-label={`Chain ${input.id} sequence`}
 												aria-invalid={bad.length > 0}
-												title={bad.length > 0 ? `Not valid ${input.type === "dna" ? "DNA" : "protein"}: ${bad.join(" ")}` : undefined}
+												title={bad.length > 0 ? `Not valid ${moleculeName(input.type)}: ${bad.join(" ")}` : undefined}
 												type="text"
 												value={input.sequence}
 												disabled={busy}
@@ -537,7 +540,7 @@ export function Win98View({ p }: { p: Predictor }) {
 								value={p.draft.sequence}
 								disabled={busy}
 								onChange={(event) => p.setDraft({ ...p.draft, sequence: event.target.value })}
-								placeholder={p.draft.type === "dna" ? "ACGT..." : "MGREE..."}
+								placeholder={SEQUENCE_PLACEHOLDERS[p.draft.type]}
 								className="w98-field flex-1 min-w-0 font-mono"
 							/>
 							<button type="submit" className="w98-btn !min-w-0" disabled={busy || p.draft.sequence.trim() === "" || p.draftInvalid.length > 0}>
@@ -545,7 +548,7 @@ export function Win98View({ p }: { p: Predictor }) {
 							</button>
 						</form>
 						{p.draftInvalid.length > 0 && (
-							<p className="text-[#a00000] pt-1">Not valid {p.draft.type === "dna" ? "DNA" : "protein"}: {p.draftInvalid.join(" ")}</p>
+							<p className="text-[#a00000] pt-1">Not valid {moleculeName(p.draft.type)}: {p.draftInvalid.join(" ")}</p>
 						)}
 					</fieldset>
 

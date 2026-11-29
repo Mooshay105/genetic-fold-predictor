@@ -37,6 +37,8 @@ test("validates chains from a request body", () => {
 	});
 	expect(readChains([{ id: "A", type: "protein", sequence: "MG" }, { id: "A", type: "dna", sequence: "AC" }]).ok).toBe(false);
 	expect(readChains([{ id: "AB", type: "protein", sequence: "MG" }]).ok).toBe(false);
-	expect(readChains([{ id: "A", type: "rna", sequence: "AC" }]).ok).toBe(false);
+	expect(readChains([{ id: "A", type: "rna", sequence: "ACGU" }]).ok).toBe(true);
+	expect(readChains([{ id: "A", type: "rna", sequence: "ACGT" }]).ok).toBe(false);
+	expect(readChains([{ id: "A", type: "lipid", sequence: "AC" }]).ok).toBe(false);
 	expect(readChains("nope").ok).toBe(false);
 });

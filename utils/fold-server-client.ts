@@ -42,7 +42,10 @@ export async function serverRequest<T>(
 			body: init.body === undefined ? undefined : JSON.stringify(init.body),
 		});
 	} catch {
-		throw new FoldServerError(0, "Could not reach your fold server. Check that it is running and the link is right.");
+		throw new FoldServerError(
+			0,
+			"Could not reach your fold server. Check that it is running and the link is right. If it opens in a new tab but not here, allow this site to access local network devices in your browser's site permissions.",
+		);
 	}
 	const text = await response.text();
 	if (!response.ok) {

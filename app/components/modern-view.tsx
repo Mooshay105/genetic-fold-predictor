@@ -6,7 +6,13 @@ import { MoleculeViewer } from "./molecule-viewer";
 import { useModal } from "./use-modal";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { useTheme } from "./theme";
-import { invalidResidues } from "@/utils/chains";
+import {
+	MOLECULE_LABELS,
+	MOLECULE_UNITS,
+	SEQUENCE_PLACEHOLDERS,
+	invalidResidues,
+	moleculeName,
+} from "@/utils/chains";
 import { presetSummary, searchPresets } from "@/utils/presets";
 import { Model } from "@/utils/actions";
 import { SERVER_GUIDE_URL, describeJob, jobResidues } from "@/utils/fold-server-api";
@@ -22,10 +28,6 @@ import {
 const control =
 	"border border-line rounded px-2 py-1 bg-background disabled:opacity-40 disabled:cursor-not-allowed";
 const button = `${control} hover:bg-line/10 active:bg-line/20 whitespace-nowrap cursor-pointer`;
-
-function unit(type: MoleculeType) {
-	return type === "dna" ? "nt" : "aa";
-}
 
 function CrossIcon() {
 	return (
@@ -80,8 +82,11 @@ function TypeSelect({
 			onChange={(event) => onChange(event.target.value as MoleculeType)}
 			className={`${control} w-24 shrink-0`}
 		>
-			<option value="protein">Protein</option>
-			<option value="dna">DNA</option>
+			{(Object.entries(MOLECULE_LABELS) as [MoleculeType, string][]).map(([value, label]) => (
+				<option key={value} value={value}>
+					{label}
+				</option>
+			))}
 		</select>
 	);
 }
@@ -277,7 +282,7 @@ export function ModernView({ p }: { p: Predictor }) {
 		<main className="flex flex-col md:flex-row md:h-dvh">
 			<aside className="md:w-1/3 md:min-w-80 md:max-w-xl flex flex-col border-t-2 md:border-r-2 border-line rounded-tr-2xl md:min-h-0 order-2 md:order-1">
 				<div className="flex flex-row items-baseline justify-between gap-2 px-3 pt-2">
-					<h1 className="text-2xl font-bold">Proteins and DNA</h1>
+					<h1 className="text-2xl font-bold">Proteins, DNA and RNA</h1>
 					{p.inputs.length > 0 && (
 						<button
 							onClick={p.clearChains}
@@ -337,11 +342,11 @@ export function ModernView({ p }: { p: Predictor }) {
 									</button>
 								</div>
 								<p className="text-xs text-secondary-font-color pl-9">
-									{input.sequence.length} {unit(input.type)}
+									{input.sequence.length} {MOLECULE_UNITS[input.type]}
 									{bad.length > 0 && (
 										<span className="text-red-400">
 											{" "}
-											· not valid {input.type === "dna" ? "DNA" : "protein"}:{" "}
+											· not valid {moleculeName(input.type)}:{" "}
 											{bad.join(" ")}
 										</span>
 									)}
@@ -406,7 +411,7 @@ export function ModernView({ p }: { p: Predictor }) {
 							onChange={(event) =>
 								p.setDraft({ ...p.draft, sequence: event.target.value })
 							}
-							placeholder={p.draft.type === "dna" ? "ACGT..." : "MGREE..."}
+							placeholder={SEQUENCE_PLACEHOLDERS[p.draft.type]}
 							className={`${control} w-full min-w-0 ${p.draftInvalid.length > 0 ? "border-red-400" : ""}`}
 						/>
 						<button
@@ -422,7 +427,7 @@ export function ModernView({ p }: { p: Predictor }) {
 					</form>
 					{p.draftInvalid.length > 0 && (
 						<p className="text-xs text-red-400">
-							Not valid {p.draft.type === "dna" ? "DNA" : "protein"}:{" "}
+							Not valid {moleculeName(p.draft.type)}:{" "}
 							{p.draftInvalid.join(" ")}
 						</p>
 					)}

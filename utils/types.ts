@@ -1,5 +1,5 @@
-/** Molecule types OpenFold3 accepts from this app. */
-export type MoleculeType = "protein" | "dna";
+/** Molecule types the app can fold. */
+export type MoleculeType = "protein" | "dna" | "rna";
 
 /** One molecule in an OpenFold3 prediction request. */
 export type PredictionInput = {
