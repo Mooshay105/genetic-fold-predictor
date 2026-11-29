@@ -188,7 +188,11 @@ async function start() {
 		const startedAt = new Date().toISOString();
 		const canUpdate = isCompiledBinary(bun.main);
 		let updating = false;
-		let pendingUpdate: { version: string; waitingFor: string | null } | null = null;
+		let pendingVersion: string | null = null;
+		const runningName = () => {
+			const id = queue.runningId();
+			return id ? (store.get(id)?.name ?? id) : null;
+		};
 		const uiHandler = createUiHandler({
 			token,
 			requireToken: !isLoopback(values["ui-host"]),
@@ -207,7 +211,7 @@ async function start() {
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),
 				canUpdate,
-				pendingUpdate,
+				pendingUpdate: pendingVersion ? { version: pendingVersion, waitingFor: runningName() } : null,
 			}),
 			checkUpdate: () => checkForUpdate(VERSION),
 			update: async () => {
@@ -227,9 +231,8 @@ async function start() {
 						log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
 						return { version, restarting: false, command };
 					}
-					const runningId = queue.runningId();
-					const waitingFor = runningId ? (store.get(runningId)?.name ?? runningId) : null;
-					pendingUpdate = { version, waitingFor };
+					const waitingFor = runningName();
+					pendingVersion = version;
 					if (waitingFor) log.info(`Restarting into ${version} once "${waitingFor}" finishes; queued jobs wait until then.`);
 					void queue.finishCurrent().then(() => setTimeout(() => void restart(service), 500));
 					return { version, restarting: true, waitingFor };
