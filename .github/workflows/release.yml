@@ -28,7 +28,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun test
       - name: Pick the version
-        run: echo "VERSION=$(jq -r .version server/package.json | cut -d. -f1-2).${{ github.run_number }}" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/fold-server-v" --paginate \
+            --jq '.[] | {ref, sha: .object.sha}' > "$RUNNER_TEMP/tags.jsonl"
+          bun server/src/release.ts "$RUNNER_TEMP/tags.jsonl" | tee -a "$GITHUB_ENV"
       - name: Build binaries
         run: |
           mkdir -p dist
@@ -42,14 +47,10 @@ jobs:
           cat dist/SHA256SUMS
           test "$(./dist/fold-server-linux-x64 --version)" = "$VERSION"
       - name: Publish the release
-        if: github.event_name != 'pull_request'
+        if: github.event_name != 'pull_request' && env.EXISTING_TAG == ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if gh release view "fold-server-v$VERSION" >/dev/null 2>&1; then
-            echo "fold-server-v$VERSION already exists (re-run); nothing to publish."
-            exit 0
-          fi
           gh release create "fold-server-v$VERSION" dist/* \
             --target "$GITHUB_SHA" \
             --title "fold-server $VERSION" \

@@ -140,7 +140,8 @@ start Boltz.
 To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
 `bun run build` writes `dist/fold-server` for this machine. Releases come from
 `.github/workflows/release.yml`, which builds every platform with the version
-`<major>.<minor>.<run number>` (major and minor from `package.json`). x64
+`<major>.<minor>.<n>`: major and minor from `package.json`, and `n` one more
+than the last release (see `src/release.ts`), so versions never skip. x64
 builds use Bun's baseline target, so they run on CPUs without AVX2. The
 `FOLD_SERVER_BASE_URL` (install script) and `FOLD_SERVER_RELEASE_API`
 (updater) variables point them at a different release, for testing.
