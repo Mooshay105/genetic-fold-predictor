@@ -147,3 +147,101 @@ test("reports a response without a structure", async () => {
 
 	expect(result).toMatchObject({ ok: false });
 });
+
+test("sends RNA chains to Boltz-2 without an MSA", async () => {
+	const calls = stubFetch([new Response(JSON.stringify({ structures: [{ structure: "data_model" }] }))]);
+	const rna: PredictionInput = { type: "rna", sequence: "ACGU", id: "C", output_format: "pdb" };
+
+	await predictStructure("boltz2", [rna]);
+
+	expect(JSON.parse(calls[0].init?.body as string).polymers).toEqual([{ id: "C", molecule_type: "rna", sequence: "ACGU" }]);
+});
+
+test("reports a network failure as status 0", async () => {
+	globalThis.fetch = (async () => {
+		throw new TypeError("fetch failed");
+	}) as unknown as typeof fetch;
+
+	const result = await predictStructure("boltz2", [protein]);
+
+	expect(result).toEqual({ ok: false, status: 0, message: "Could not reach the NVIDIA API." });
+});
+
+test("stops polling when NVIDIA sends 202 without a request ID", async () => {
+	const calls = stubFetch([new Response(null, { status: 202 })]);
+
+	const result = await predictStructure("boltz2", [protein]);
+
+	expect(calls).toHaveLength(1);
+	expect(result).toMatchObject({ ok: false, status: 202 });
+});
+
+test("gives up with 504 once the deadline passes", async () => {
+	const realNow = Date.now;
+	let now = 1_000_000;
+	Date.now = () => now;
+	try {
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			now += 281_000;
+			return new Response(null, { status: 202, headers: { "nvcf-reqid": "slow" } });
+		}) as unknown as typeof fetch;
+
+		const result = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(1);
+		expect(result).toMatchObject({ ok: false, status: 504 });
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+test("reads every shape of error detail NVIDIA sends", async () => {
+	const cases: [string, string][] = [
+		[JSON.stringify({ detail: ["first", { msg: "second" }, { code: 3 }] }), 'first; second; {"code":3}'],
+		[JSON.stringify({ detail: { reason: "bad" } }), '{"reason":"bad"}'],
+		[JSON.stringify({ message: "from message" }), "from message"],
+		[JSON.stringify({ title: "from title" }), "from title"],
+		["  plain text body  ", "plain text body"],
+	];
+	for (const [body, expected] of cases) {
+		stubFetch([new Response(body, { status: 422 })]);
+		const result = await predictStructure("boltz2", [protein]);
+		expect(result.ok).toBe(false);
+		if (!result.ok) expect(result.message).toContain(expected);
+	}
+});
+
+test("shortens long details and explains unknown statuses", async () => {
+	stubFetch([new Response(JSON.stringify({ detail: "x".repeat(500) }), { status: 418 })]);
+
+	const result = await predictStructure("boltz2", [protein]);
+
+	expect(result.ok).toBe(false);
+	if (!result.ok) {
+		expect(result.message).toStartWith("The model returned HTTP 418.");
+		expect(result.message).toContain(`${"x".repeat(197)}...`);
+		expect(result.message).not.toContain("x".repeat(198));
+	}
+});
+
+test("does not repeat a detail that the friendly message already says", async () => {
+	stubFetch([new Response("", { status: 429 })]);
+
+	const result = await predictStructure("openfold3", [protein]);
+
+	expect(result).toEqual({
+		ok: false,
+		status: 429,
+		message: "Too many requests to NVIDIA right now. Wait a moment and try again.",
+	});
+});
+
+test("reports an OpenFold3 response with an empty structure", async () => {
+	stubFetch([new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "" }] }] }))]);
+
+	const result = await predictStructure("openfold3", [protein]);
+
+	expect(result).toMatchObject({ ok: false, status: 200 });
+});

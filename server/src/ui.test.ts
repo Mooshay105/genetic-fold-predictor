@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
-import { UiOptions, UiState, createUiHandler, isLoopback } from "./ui";
+import { Job } from "../../utils/fold-server-api";
+import { UiOptions, UiState, createUiHandler, isLoopback, toUiJob } from "./ui";
 
 const TOKEN = "ui-token-0123456789";
 
@@ -89,4 +90,34 @@ test("reports update failures", async () => {
 	const response = await handle(request("/ui/update", { method: "POST", headers: { "X-Fold-Server": "1" } }));
 	expect(response.status).toBe(502);
 	expect((await response.json()).error).toBe("no network");
+});
+
+test("summarises jobs for the status page without their sequences", () => {
+	const job: Job = {
+		id: "j1",
+		name: "complex",
+		status: "failed",
+		chains: [
+			{ id: "A", type: "protein", sequence: "MGREE" },
+			{ id: "B", type: "rna", sequence: "ACGU" },
+		],
+		createdAt: "2026-11-29T00:00:00.000Z",
+		updatedAt: "2026-11-29T00:01:00.000Z",
+		startedAt: "2026-11-29T00:00:10.000Z",
+		finishedAt: "2026-11-29T00:00:20.000Z",
+		error: "boom",
+	};
+	expect(toUiJob(job)).toEqual({
+		id: "j1",
+		name: "complex",
+		status: "failed",
+		position: undefined,
+		chains: 2,
+		residues: 9,
+		createdAt: "2026-11-29T00:00:00.000Z",
+		startedAt: "2026-11-29T00:00:10.000Z",
+		finishedAt: "2026-11-29T00:00:20.000Z",
+		error: "boom",
+	});
+	expect(JSON.stringify(toUiJob(job))).not.toContain("MGREE");
 });

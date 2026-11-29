@@ -36,6 +36,7 @@ Use bun only (npm is blocked). The bun version is pinned in `package.json`
 | Typecheck | `bun run typecheck` (runs `next typegen` then `tsc --noEmit`) |
 | Lint      | `bun run lint`                   |
 | Test      | `bun run test` (`bun test`)      |
+| Coverage  | `bun run test:coverage`          |
 | Build     | `bun run build`                  |
 | Dev       | `bun run dev`                    |
 
@@ -44,7 +45,10 @@ lint, test and build on every pull request and on push to `main`. The `ci`
 check is required by the `main` ruleset, branches must be up to date before
 merging, and PRs are squash-merged.
 
-Tests live next to the code as `*.test.ts` and use `bun:test`. They are
+Tests live next to the code as `*.test.ts` and use `bun:test`. Every
+function in `utils/` and `server/src/` has unit tests; keep it that way when
+adding helpers (`bun run test:coverage` shows gaps). The React views have no
+tests by design. They are
 excluded from `tsconfig.json` because the project has no `@types/bun`; do not
 add it without asking. Tests must never call the real NVIDIA API: stub
 `globalThis.fetch` as `utils/actions.test.ts` does.
