@@ -4,6 +4,8 @@ import { JobStore } from "./store";
 /**
  * Runs queued jobs one at a time, oldest first. Call `wake` after adding or
  * requeueing a job, and `stop` before editing or deleting the running one.
+ * `finishCurrent` lets the running job finish but starts nothing after it,
+ * for restarting into an update; `close` stops the running job instead.
  */
 export class JobQueue {
 	private current: { id: string; controller: AbortController; done: Promise<void> } | null = null;
@@ -53,6 +55,11 @@ export class JobQueue {
 		current.controller.abort();
 		this.log(`job ${id} stopped`);
 		await current.done;
+	}
+
+	async finishCurrent() {
+		this.closed = true;
+		await this.idle();
 	}
 
 	async close() {

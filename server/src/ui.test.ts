@@ -14,6 +14,7 @@ const state: UiState = {
 	jobs: [],
 	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
 	canUpdate: true,
+	pendingUpdate: null,
 };
 
 function handler(overrides: Partial<UiOptions> = {}) {
@@ -45,6 +46,14 @@ test("knows which listen addresses are loopback", () => {
 	expect(isLoopback("::1")).toBe(true);
 	expect(isLoopback("0.0.0.0")).toBe(false);
 	expect(isLoopback("192.168.1.5")).toBe(false);
+});
+
+test("the status page's script parses", async () => {
+	const { handle } = handler();
+	const html = await (await handle(request("/"))).text();
+	const script = html.match(/<script>([\s\S]*)<\/script>/)?.[1];
+	expect(script).toBeDefined();
+	expect(() => new Function(script ?? "")).not.toThrow();
 });
 
 test("serves the page and state on loopback without a token", async () => {

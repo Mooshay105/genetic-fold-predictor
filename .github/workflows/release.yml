@@ -34,6 +34,8 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/fold-server-v" --paginate \
             --jq '.[] | {ref, sha: .object.sha}' > "$RUNNER_TEMP/tags.jsonl"
+          MAIN_SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          export MAIN_SHA
           bun server/src/release.ts "$RUNNER_TEMP/tags.jsonl" | tee -a "$GITHUB_ENV"
       - name: Build binaries
         run: |
@@ -48,7 +50,7 @@ jobs:
           cat dist/SHA256SUMS
           test "$(./dist/fold-server-linux-x64 --version)" = "$VERSION"
       - name: Publish the release
-        if: github.event_name != 'pull_request' && env.EXISTING_TAG == ''
+        if: github.event_name != 'pull_request' && env.PUBLISH == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

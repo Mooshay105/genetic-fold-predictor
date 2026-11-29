@@ -56,6 +56,13 @@ export type UiState = {
 	log: LogLine[];
 	/** Whether this binary can update itself. */
 	canUpdate: boolean;
+	/** An installed update waiting for the running job to finish before the server restarts into it. */
+	pendingUpdate: {
+		/** The installed version. */
+		version: string;
+		/** Name of the job being waited for, or null when the restart is immediate. */
+		waitingFor: string | null;
+	} | null;
 };
 
 /** What the status page handler needs. */
@@ -68,8 +75,8 @@ export type UiOptions = {
 	requireToken: boolean;
 	/** Looks up the latest release. */
 	checkUpdate: () => Promise<UpdateCheck>;
-	/** Installs the latest release and restarts into it when it can; otherwise `command` is what the user runs to restart. */
-	update: () => Promise<{ version: string; restarting: boolean; command?: string }>;
+	/** Installs the latest release and restarts into it once the running job finishes; otherwise `command` is what the user runs to restart. */
+	update: () => Promise<{ version: string; restarting: boolean; waitingFor?: string | null; command?: string }>;
 };
 
 /** Host names allowed in the `Host` header when the UI needs no token, which blocks DNS rebinding. */
@@ -291,6 +298,12 @@ function duration(start, end) {
   return h ? h + " h " + m + " min" : m ? m + " min " + (s % 60) + " s" : s + " s";
 }
 
+function pendingText(pending) {
+  return pending.waitingFor
+    ? "v" + pending.version + " is installed. The server restarts into it when " + JSON.stringify(pending.waitingFor) + " finishes; queued jobs wait and then continue."
+    : "Installed v" + pending.version + ". Restarting...";
+}
+
 function statusText(job) {
   if (job.status === "queued") return job.position ? "Queued, #" + (job.position + 1) + " in line" : "Queued, next up";
   if (job.status === "running") return "Predicting";
@@ -314,6 +327,11 @@ function render(state) {
   $("link").textContent = state.link;
   $("check").hidden = !state.canUpdate;
   if (!state.canUpdate) $("update-text").textContent = "Updates only work for the installed binary, not when running from source.";
+  if (state.pendingUpdate) {
+    restartingFrom = state.version;
+    $("update").hidden = true; $("check").disabled = true;
+    $("update-text").textContent = pendingText(state.pendingUpdate);
+  }
   const body = $("jobs");
   body.textContent = "";
   for (const job of state.jobs) {
@@ -364,12 +382,12 @@ async function update() {
     const current = $("version").textContent.slice(1);
     const result = await call("/ui/update", "POST");
     if (!result.restarting) {
-      $("update-text").textContent = "Installed v" + result.version + ". Run \"" + result.command + "\" to start it.";
+      $("update-text").textContent = "Installed v" + result.version + ". Run " + JSON.stringify(result.command) + " to start it.";
       $("update").hidden = true; $("check").disabled = false;
       return;
     }
     restartingFrom = current;
-    $("update-text").textContent = "Installed v" + result.version + ". Restarting; a running job goes back in the queue...";
+    $("update-text").textContent = pendingText({ version: result.version, waitingFor: result.waitingFor || null });
   } catch (error) {
     $("update-text").textContent = "Update failed.";
     $("update-error").hidden = false; $("update-error").textContent = error.message;
