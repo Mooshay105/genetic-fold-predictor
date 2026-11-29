@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 /** Prefix of every fold-server release tag. */
 export const TAG_PREFIX = "fold-server-v";
 
-/** A git tag and the commit it points at. */
+/** A git tag and the commit it points at. Only lightweight tags (what `gh release create` makes) are matched to commits. */
 export type TagRef = {
 	/** Full ref name, such as `refs/tags/fold-server-v0.2.4`. */
 	ref: string;
