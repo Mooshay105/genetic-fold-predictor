@@ -472,7 +472,7 @@ export function ModernView({ p }: { p: Predictor }) {
 			</aside>
 
 			<section className="flex-1 flex flex-col min-w-0 order-1 md:order-2">
-				<div className="relative flex-1 h-[55vh] md:h-auto min-h-0">
+				<div className="relative h-[55vh] md:h-auto md:flex-1 md:min-h-0">
 					{p.structure !== null && (
 						<MoleculeViewer
 							structure={p.structure}
@@ -485,7 +485,10 @@ export function ModernView({ p }: { p: Predictor }) {
 					{p.structure === null && !p.loading && (
 						<div className="absolute inset-0 flex flex-col items-center justify-center text-[#3d3d3d] gap-1 text-center px-4">
 							<p className="text-2xl">Protein Will Appear Here.</p>
-							<p>Add chains on the left, then press Predict & Render.</p>
+							<p>
+								Add chains <span className="md:hidden">below</span>
+								<span className="hidden md:inline">on the left</span>, then press Predict &amp; Render.
+							</p>
 						</div>
 					)}
 					{p.loading && (
