@@ -100,3 +100,38 @@ test("does nothing when the queue is empty", async () => {
 	await queue.idle();
 	await queue.close();
 });
+
+test("finishing the current job lets it complete and starts nothing after it", async () => {
+	const { store, queue, pending } = setup();
+	const a = store.create("a", chains);
+	const b = store.create("b", chains);
+	queue.wake();
+	let finished = false;
+	const draining = queue.finishCurrent().then(() => {
+		finished = true;
+	});
+	await Bun.sleep(5);
+	expect(finished).toBe(false);
+	expect(pending[0].signal.aborted).toBe(false);
+	const c = store.create("c", chains);
+	queue.wake();
+	expect(pending).toHaveLength(1);
+
+	pending[0].resolve("data_a");
+	await draining;
+	expect(store.get(a.id)?.status).toBe("done");
+	expect(store.get(b.id)?.status).toBe("queued");
+	expect(store.get(c.id)?.status).toBe("queued");
+	expect(pending).toHaveLength(1);
+	expect(queue.runningId()).toBeUndefined();
+	await queue.close();
+	expect(store.get(b.id)?.status).toBe("queued");
+});
+
+test("finishing with nothing running resolves at once", async () => {
+	const { store, queue, pending } = setup();
+	store.create("a", chains);
+	await queue.finishCurrent();
+	queue.wake();
+	expect(pending).toHaveLength(0);
+});

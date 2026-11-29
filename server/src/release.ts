@@ -17,6 +17,10 @@ export type ReleasePlan = {
 	version: string;
 	/** Tag that already releases this commit, so nothing should be published; null for a new release. */
 	existingTag: string | null;
+	/** Whether to publish: only a commit that is the tip of `main` and has no release yet. */
+	publish: boolean;
+	/** Why nothing is published, for the workflow log; empty when publishing. */
+	skipReason: string;
 };
 
 /**
@@ -41,17 +45,20 @@ export function parseTagLines(text: string): TagRef[] {
  * Picks the next release version: one more than the highest released patch
  * for the `major.minor` in `package.json`, starting at 1, so versions never
  * skip however many pull request or failed runs happen in between. A commit
- * that already has a release keeps that version and is not published again.
+ * that already has a release keeps that version and is not published again,
+ * and neither is any commit that is no longer the tip of `main` (a re-run of
+ * an old commit would otherwise become the latest release and downgrade users).
  * @param packageVersion The version in `server/package.json`, such as `0.2.0`.
  * @param tags Existing release tags.
  * @param commit The commit being built.
- * @returns The version and any existing release tag for the commit.
+ * @param mainTip The commit `main` points at now.
+ * @returns The version, any existing release tag for the commit, and whether to publish.
  */
-export function planRelease(packageVersion: string, tags: TagRef[], commit: string): ReleasePlan {
+export function planRelease(packageVersion: string, tags: TagRef[], commit: string, mainTip: string): ReleasePlan {
 	const existing = tags.find((tag) => tag.sha === commit && tag.ref.startsWith(`refs/tags/${TAG_PREFIX}`));
 	if (existing) {
 		const tag = existing.ref.slice("refs/tags/".length);
-		return { version: tag.slice(TAG_PREFIX.length), existingTag: tag };
+		return { version: tag.slice(TAG_PREFIX.length), existingTag: tag, publish: false, skipReason: `${commit} is already released as ${tag}` };
 	}
 	const [major = "0", minor = "0"] = packageVersion.split(".");
 	const prefix = `refs/tags/${TAG_PREFIX}${major}.${minor}.`;
@@ -60,26 +67,34 @@ export function planRelease(packageVersion: string, tags: TagRef[], commit: stri
 		.filter((ref) => ref.startsWith(prefix) && /^\d+$/.test(ref.slice(prefix.length)))
 		.map((ref) => Number(ref.slice(prefix.length)));
 	const next = patches.length === 0 ? 1 : Math.max(...patches) + 1;
-	return { version: `${major}.${minor}.${next}`, existingTag: null };
+	const isTip = commit === mainTip;
+	return {
+		version: `${major}.${minor}.${next}`,
+		existingTag: null,
+		publish: isTip,
+		skipReason: isTip ? "" : `${commit} is not the tip of main (${mainTip}), so publishing it would replace a newer release`,
+	};
 }
 
 /**
  * Formats a plan as lines for `$GITHUB_ENV`.
  * @param plan The plan.
- * @returns `VERSION=...` and `EXISTING_TAG=...` lines.
+ * @returns `VERSION=...`, `EXISTING_TAG=...` and `PUBLISH=...` lines.
  */
 export function planToEnv(plan: ReleasePlan): string {
-	return `VERSION=${plan.version}\nEXISTING_TAG=${plan.existingTag ?? ""}\n`;
+	return `VERSION=${plan.version}\nEXISTING_TAG=${plan.existingTag ?? ""}\nPUBLISH=${plan.publish}\n`;
 }
 
 if ((import.meta as { main?: boolean }).main) {
 	const [tagsFile] = process.argv.slice(2);
 	const commit = process.env.GITHUB_SHA;
-	if (!tagsFile || !commit) {
-		console.error("usage: GITHUB_SHA=<sha> bun server/src/release.ts <tags.jsonl>");
+	const mainTip = process.env.MAIN_SHA;
+	if (!tagsFile || !commit || !mainTip) {
+		console.error("usage: GITHUB_SHA=<sha> MAIN_SHA=<sha> bun server/src/release.ts <tags.jsonl>");
 		process.exit(2);
 	}
 	const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-	const plan = planRelease(packageJson.version, parseTagLines(readFileSync(tagsFile, "utf8")), commit);
+	const plan = planRelease(packageJson.version, parseTagLines(readFileSync(tagsFile, "utf8")), commit, mainTip);
+	if (plan.skipReason) console.error(`Not publishing: ${plan.skipReason}.`);
 	process.stdout.write(planToEnv(plan));
 }

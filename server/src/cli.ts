@@ -176,7 +176,7 @@ async function start() {
 	}
 
 	async function restart(service: MainService | null) {
-		log.info("Restarting into the new version; a running job goes back in the queue.");
+		log.info("Restarting into the new version.");
 		await stop();
 		if (service) process.exit(RESTART_EXIT_CODE);
 		const child = spawn(process.execPath, process.argv.slice(2), { detached: true, stdio: "inherit" });
@@ -188,6 +188,7 @@ async function start() {
 		const startedAt = new Date().toISOString();
 		const canUpdate = isCompiledBinary(bun.main);
 		let updating = false;
+		let pendingUpdate: { version: string; waitingFor: string | null } | null = null;
 		const uiHandler = createUiHandler({
 			token,
 			requireToken: !isLoopback(values["ui-host"]),
@@ -206,6 +207,7 @@ async function start() {
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),
 				canUpdate,
+				pendingUpdate,
 			}),
 			checkUpdate: () => checkForUpdate(VERSION),
 			update: async () => {
@@ -225,8 +227,12 @@ async function start() {
 						log.info(`${service.unit} has no Restart=on-failure, so fold-server cannot restart itself. Run "${command}" to use ${version}.`);
 						return { version, restarting: false, command };
 					}
-					setTimeout(() => void restart(service), 500);
-					return { version, restarting: true };
+					const runningId = queue.runningId();
+					const waitingFor = runningId ? (store.get(runningId)?.name ?? runningId) : null;
+					pendingUpdate = { version, waitingFor };
+					if (waitingFor) log.info(`Restarting into ${version} once "${waitingFor}" finishes; queued jobs wait until then.`);
+					void queue.finishCurrent().then(() => setTimeout(() => void restart(service), 500));
+					return { version, restarting: true, waitingFor };
 				} catch (error) {
 					updating = false;
 					log.info(`Update failed: ${error instanceof Error ? error.message : String(error)}`);

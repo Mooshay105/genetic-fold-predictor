@@ -38,8 +38,11 @@ ones take hours.
 
 ## Update
 
-Open the status page and press **Update and restart**, or run
-`fold-server update` and then restart the server. Running the install script
+Open the status page and press **Update and restart**. It installs the new
+version straight away; if a job is running, it lets that job finish, starts
+nothing new, then restarts into the new version and carries on with the
+queue. Or run `fold-server update` and then restart the server yourself
+(a manual restart puts a running job back in the queue). Running the install script
 again also updates, and it restarts the service if one is running. Updates
 check the download against the release's `SHA256SUMS` and only replace the
 binary once the new one runs.
