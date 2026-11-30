@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
@@ -10,6 +10,12 @@ export const RELEASES_API = `https://api.github.com/repos/${RELEASE_REPO}/releas
 
 /** How many pages of releases to read at most when looking for updates. */
 export const MAX_RELEASE_PAGES = 5;
+
+/** Timeout for release-list API requests, in milliseconds. */
+const RELEASE_LIST_TIMEOUT_MS = 30_000;
+
+/** Timeout for binary and checksum downloads, in milliseconds. */
+const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
  * Which builds a server follows. `stable` gets full releases built from the
@@ -81,7 +87,7 @@ export type PendingUpdate = {
 };
 
 /** Function used to make HTTP requests, so tests can stub it. */
-export type Fetch = (url: string, init?: { headers?: Record<string, string> }) => Promise<Response>;
+export type Fetch = (url: string, init?: { headers?: Record<string, string>; signal?: AbortSignal }) => Promise<Response>;
 
 /**
  * Names the release file that runs on a platform. x64 builds use Bun's
@@ -171,7 +177,10 @@ function toRelease(data: ReleaseJson): Release | null {
 }
 
 async function getJson(fetcher: Fetch, api: string): Promise<unknown> {
-	const response = await fetcher(api, { headers: { Accept: "application/vnd.github+json", "User-Agent": "fold-server" } });
+	const response = await fetcher(api, {
+		headers: { Accept: "application/vnd.github+json", "User-Agent": "fold-server" },
+		signal: AbortSignal.timeout(RELEASE_LIST_TIMEOUT_MS),
+	});
 	if (!response.ok) throw new Error(`GitHub answered HTTP ${response.status} when checking for updates.`);
 	return response.json();
 }
@@ -299,7 +308,10 @@ export async function newestRelease(channel: Channel, fetcher: Fetch = fetch, ap
 }
 
 async function download(fetcher: Fetch, url: string): Promise<Buffer> {
-	const response = await fetcher(url, { headers: { "User-Agent": "fold-server" } });
+	const response = await fetcher(url, {
+		headers: { "User-Agent": "fold-server" },
+		signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS),
+	});
 	if (!response.ok) throw new Error(`Download failed with HTTP ${response.status}: ${url}`);
 	return Buffer.from(await response.arrayBuffer());
 }
@@ -335,9 +347,9 @@ export async function installRelease(
 	const actual = createHash("sha256").update(binary).digest("hex");
 	if (actual !== expected) throw new Error(`The downloaded ${name} is corrupt (checksum mismatch).`);
 
-	const staged = `${target}.new`;
+	const staged = `${target}.new.${process.pid}.${randomBytes(8).toString("hex")}`;
 	try {
-		writeFileSync(staged, binary);
+		writeFileSync(staged, binary, { flag: "wx", mode: 0o755 });
 		chmodSync(staged, 0o755);
 		const probe = spawnSync(staged, ["--version"], { encoding: "utf8", timeout: 30_000 });
 		const reported = (probe.stdout ?? "").trim();
@@ -345,8 +357,9 @@ export async function installRelease(
 			throw new Error(`The new binary did not run (reported "${reported || probe.error?.message || "nothing"}").`);
 		}
 		renameSync(staged, target);
-	} finally {
-		rmSync(staged, { force: true });
+	} catch (error) {
+		if ((error as NodeJS.ErrnoException)?.code !== "EEXIST") rmSync(staged, { force: true });
+		throw error;
 	}
 	return release.version;
 }

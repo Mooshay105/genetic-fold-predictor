@@ -60,7 +60,7 @@ cp "$input" "$out/boltz_results_$name/predictions/$name/\${name}_model_0.cif"`);
 
 	const text = await run("job1", [protein], new AbortController().signal);
 
-	expect(text).toContain("sequence: MGREE");
+	expect(text).toContain('sequence: "MGREE"');
 	expect(text).toContain("msa: empty");
 	expect(output.join("")).toContain("job1:Checking input data.");
 	expect(output.join("")).toContain("Predicting 50%");
@@ -223,7 +223,29 @@ cp "$input" "$out/boltz_results_$name/predictions/$name/\${name}_model_0.cif"`);
 
 	const text = await run("job8", [protein], new AbortController().signal);
 
-	expect(text).toContain("sequence: MGREE");
+	expect(text).toContain('sequence: "MGREE"');
 	expect(alive(process.pid)).toBe(true);
 	expect(existsSync(join(dir, "work", "job8"))).toBe(false);
 }, 60000);
+
+test("escalates to SIGKILL when an aborted boltz process ignores SIGTERM", async () => {
+	const pids = join(dir, "stubborn-pids");
+	const command = fakeBoltz(`trap '' TERM
+sleep 30 &
+echo $! > "${pids}"
+wait`);
+	const controller = new AbortController();
+	const run = boltzRunner(options(command, { abortKillMs: 100 }));
+	const pending = run("job9", [protein], controller.signal).catch((caught) => caught as Error);
+	for (let i = 0; i < 100 && !(existsSync(pids) && readFileSync(pids, "utf8").trim()); i++) await Bun.sleep(20);
+	const child = Number(readFileSync(pids, "utf8"));
+	expect(child).toBeGreaterThan(0);
+	expect(alive(child)).toBe(true);
+
+	controller.abort();
+	const error = await pending;
+
+	expect(error.message).toBe("aborted");
+	for (let i = 0; i < 50 && alive(child); i++) await Bun.sleep(20);
+	expect(alive(child)).toBe(false);
+});

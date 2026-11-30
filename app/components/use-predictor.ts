@@ -96,9 +96,10 @@ export function usePredictor() {
 	const [notice, setNotice] = useState("");
 	const [serverOpen, setServerOpen] = useState(false);
 	const [serverBusy, setServerBusy] = useState(false);
-	const [editingJob, setEditingJob] = useState<Job | null>(null);
+	const [editing, setEditing] = useState<{ job: Job; serverUrl: string } | null>(null);
 	const connection = server.connection;
 	const refreshServer = server.refresh;
+	const editingJob = editing && editing.serverUrl === connection?.url ? editing.job : null;
 
 	const totalResidues = useMemo(
 		() => inputs.reduce((sum, input) => sum + input.sequence.length, 0),
@@ -147,6 +148,16 @@ export function usePredictor() {
 		setError("");
 	}, []);
 
+	const readyChains = useCallback(() => {
+		const chains = inputs.filter((input) => input.sequence !== "");
+		const problem = checkChains(chains);
+		if (problem) {
+			setError(problem);
+			return null;
+		}
+		return chains;
+	}, [inputs]);
+
 	const queueChains = useCallback(
 		async (chains: PredictionInput[], reason: string) => {
 			if (!connection) return false;
@@ -167,80 +178,70 @@ export function usePredictor() {
 	);
 
 	const predict = useCallback(async () => {
-		const chains = inputs.filter((input) => input.sequence !== "");
-		const problem = checkChains(chains);
-		if (problem) {
-			setError(problem);
-			return;
-		}
+		const chains = readyChains();
+		if (!chains) return;
 		setError("");
 		setNotice("");
 		setLoading(true);
 		const started = performance.now();
+		const fallBack = async (reason: string, noServerError: string) => {
+			if (connection) await queueChains(chains, reason);
+			else setError(noServerError);
+		};
 		try {
 			if (exceedsApiLimits(chains)) {
 				const reason = `This is too big for NVIDIA's API (at most ${API_MAX_CHAINS} chains of ${API_MAX_CHAIN_LENGTH} residues). `;
-				if (!(await queueChains(chains, reason))) {
-					if (!connection) setError(`${reason}Connect your own fold server (My server) to queue it there.`);
-				}
+				await fallBack(reason, `${reason}Connect your own fold server (My server) to queue it there.`);
 				return;
 			}
 			const result = await predictStructure(model, relabelChains(chains));
 			if (result.ok) {
 				setStructure(result.structure);
 				setLastRun({ durationMs: performance.now() - started, chains: chains.length, model });
-			} else if (connection) {
-				await queueChains(chains, `NVIDIA's API could not predict it: ${result.message} `);
 			} else {
-				setError(`Oops! The structure could not be predicted. ${result.message}`);
-			}
-		} catch {
-			if (!connection || !(await queueChains(chains, "NVIDIA's API did not answer. "))) {
-				setError(
-					"Oops! The service could not predict the structure. It might be too long or invalid, or it could be a one off error, so please try again.",
+				await fallBack(
+					`NVIDIA's API could not predict it: ${result.message} `,
+					`Oops! The structure could not be predicted. ${result.message}`,
 				);
 			}
+		} catch {
+			await fallBack(
+				"NVIDIA's API did not answer. ",
+				"Oops! The service could not predict the structure. It might be too long or invalid, or it could be a one off error, so please try again.",
+			);
 		} finally {
 			setLoading(false);
 		}
-	}, [inputs, model, connection, queueChains]);
+	}, [readyChains, model, connection, queueChains]);
 
 	const queueCurrent = useCallback(async () => {
-		const chains = inputs.filter((input) => input.sequence !== "");
-		const problem = checkChains(chains);
-		if (problem) {
-			setError(problem);
-			return;
-		}
+		const chains = readyChains();
+		if (!chains) return;
 		setServerBusy(true);
 		setNotice("");
 		await queueChains(chains, "");
 		setServerBusy(false);
-	}, [inputs, queueChains]);
+	}, [readyChains, queueChains]);
 
 	const editJob = useCallback((job: Job) => {
 		setInputs(relabelChains(job.chains.map((chain) => makeInput(chain.type, chain.sequence, chain.id))));
 		setName(job.name);
-		setEditingJob(job);
+		if (connection) setEditing({ job, serverUrl: connection.url });
 		setServerOpen(false);
 		setError("");
 		setNotice("");
-	}, []);
+	}, [connection]);
 
-	const cancelEdit = useCallback(() => setEditingJob(null), []);
+	const cancelEdit = useCallback(() => setEditing(null), []);
 
 	const saveJob = useCallback(async () => {
 		if (!connection || !editingJob) return;
-		const chains = inputs.filter((input) => input.sequence !== "");
-		const problem = checkChains(chains);
-		if (problem) {
-			setError(problem);
-			return;
-		}
+		const chains = readyChains();
+		if (!chains) return;
 		setServerBusy(true);
 		try {
 			const job = await updateJob(connection, editingJob.id, { name: jobName(name), chains: toJobChains(chains) });
-			setEditingJob(null);
+			setEditing(null);
 			setNotice(`Saved your changes to "${job.name}". ${job.status === "queued" ? "It is back in the queue." : ""}`.trim());
 			refreshServer();
 		} catch (error) {
@@ -248,7 +249,7 @@ export function usePredictor() {
 		} finally {
 			setServerBusy(false);
 		}
-	}, [connection, editingJob, inputs, name, refreshServer]);
+	}, [connection, editingJob, readyChains, name, refreshServer]);
 
 	const openJob = useCallback(
 		async (job: Job) => {
@@ -277,7 +278,7 @@ export function usePredictor() {
 			setServerBusy(true);
 			try {
 				await deleteJob(connection, job.id);
-				setEditingJob((current) => (current?.id === job.id ? null : current));
+				setEditing((current) => (current?.job.id === job.id ? null : current));
 				await refreshServer();
 			} catch (error) {
 				setError(`Oops! Could not delete the job. ${errorMessage(error)}`);

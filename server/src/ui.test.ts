@@ -12,7 +12,7 @@ const state: UiState = {
 	startedAt: "2026-11-29T00:00:00.000Z",
 	dataDir: "/data",
 	apiAddress: "127.0.0.1:8765",
-	link: `http://127.0.0.1:8765/?token=${TOKEN}`,
+	link: `http://127.0.0.1:8765/#token=${TOKEN}`,
 	boltz: { command: "boltz", found: true, accelerator: "cpu", msaServer: false, memoryLimit: "75%" },
 	system: {
 		cores: 4,
@@ -57,6 +57,9 @@ test("knows which listen addresses are loopback", () => {
 	expect(isLoopback("127.0.0.1")).toBe(true);
 	expect(isLoopback("localhost")).toBe(true);
 	expect(isLoopback("::1")).toBe(true);
+	expect(isLoopback("127.0.0.2")).toBe(false);
+	expect(isLoopback("127.evil.com")).toBe(false);
+	expect(isLoopback("127.0.0.1.evil.com")).toBe(false);
 	expect(isLoopback("0.0.0.0")).toBe(false);
 	expect(isLoopback("192.168.1.5")).toBe(false);
 });

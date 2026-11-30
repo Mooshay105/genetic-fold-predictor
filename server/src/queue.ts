@@ -1,5 +1,9 @@
 import { Runner } from "./boltz";
 import { JobStore } from "./store";
+import { errorText } from "./log";
+
+/** How long to wait before trying to start a job again after its status could not be saved, in milliseconds. */
+const START_RETRY_MS = 30_000;
 
 /**
  * Runs queued jobs one at a time, oldest first. Call `wake` after adding or
@@ -15,6 +19,7 @@ export class JobQueue {
 		private readonly store: JobStore,
 		private readonly runner: Runner,
 		private readonly log: (message: string) => void = () => {},
+		private readonly retryMs: number = START_RETRY_MS,
 	) {}
 
 	wake() {
@@ -22,22 +27,31 @@ export class JobQueue {
 		const job = this.store.nextQueued();
 		if (!job) return;
 		const controller = new AbortController();
-		this.store.update(job.id, { status: "running", startedAt: new Date().toISOString(), error: undefined, finishedAt: undefined });
+		try {
+			this.store.update(job.id, { status: "running", startedAt: new Date().toISOString(), error: undefined, finishedAt: undefined });
+		} catch (error) {
+			this.log(`job ${job.id} failed to start: ${errorText(error)}; trying again in ${Math.round(this.retryMs / 1000)} s`);
+			setTimeout(() => this.wake(), this.retryMs).unref?.();
+			return;
+		}
 		this.log(`job ${job.id} (${job.name}) started`);
-		const done = this.runner(job.id, job.chains, controller.signal).then(
-			(text) => {
-				if (controller.signal.aborted) return;
+		const done = this.runner(job.id, job.chains, controller.signal)
+			.then((text) => {
+				if (controller.signal.aborted || !this.store.get(job.id)) return;
 				this.store.writeResult(job.id, text);
 				this.store.update(job.id, { status: "done", finishedAt: new Date().toISOString() });
 				this.log(`job ${job.id} done`);
-			},
-			(error: unknown) => {
+			})
+			.catch((error: unknown) => {
 				if (controller.signal.aborted) return;
-				const message = error instanceof Error ? error.message : String(error);
-				this.store.update(job.id, { status: "failed", finishedAt: new Date().toISOString(), error: message });
+				const message = errorText(error);
+				try {
+					this.store.update(job.id, { status: "failed", finishedAt: new Date().toISOString(), error: message });
+				} catch (updateError) {
+					this.log(`job ${job.id} failed to save error: ${errorText(updateError)}`);
+				}
 				this.log(`job ${job.id} failed: ${message}`);
-			},
-		);
+			});
 		this.current = { id: job.id, controller, done };
 		done.finally(() => {
 			this.current = null;
@@ -68,7 +82,9 @@ export class JobQueue {
 		if (!current) return;
 		current.controller.abort();
 		await current.done;
-		this.store.update(current.id, { status: "queued", startedAt: undefined });
+		if (this.store.get(current.id)?.status === "running") {
+			this.store.update(current.id, { status: "queued", startedAt: undefined });
+		}
 	}
 
 	idle(): Promise<void> {

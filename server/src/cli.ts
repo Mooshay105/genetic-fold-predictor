@@ -5,8 +5,8 @@ import { parseArgs } from "node:util";
 import { serverLink } from "../../utils/fold-server-api";
 import { boltzRunner, canLimitMemory, parseMemoryLimit } from "./boltz";
 import { canRun, dataDir, loadConfig, saveConfig } from "./config";
-import { DEFAULT_ORIGINS, createHandler } from "./http";
-import { LogBuffer } from "./log";
+import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
+import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 import { createStatsSampler } from "./system";
@@ -80,6 +80,7 @@ type BunServe = (options: {
 	port: number;
 	hostname: string;
 	idleTimeout: number;
+	maxRequestBodySize?: number;
 	fetch: (request: Request) => Promise<Response>;
 }) => { port: number; stop: () => void };
 
@@ -126,7 +127,7 @@ const { values, positionals } = (() => {
 			},
 		});
 	} catch (error) {
-		fail(error instanceof Error ? error.message : String(error));
+		fail(errorText(error));
 	}
 })();
 
@@ -140,10 +141,12 @@ const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
 const channelFlag = values.channel as Channel | undefined;
 if (channelFlag !== undefined && !CHANNELS.includes(channelFlag)) fail(`--channel must be ${CHANNELS.join(" or ")}`);
 
+function shownHost(host: string): string {
+	return host === "0.0.0.0" || host === "::" ? "localhost" : host;
+}
+
 function apiBase(publicUrl: string | undefined): string {
-	if (publicUrl) return publicUrl;
-	const shown = values.host === "0.0.0.0" || values.host === "::" ? "localhost" : values.host;
-	return `http://${bracket(shown)}:${port}`;
+	return publicUrl || `http://${bracket(shownHost(values.host))}:${port}`;
 }
 
 function printLink(token: string, publicUrl: string | undefined) {
@@ -176,18 +179,16 @@ async function start() {
 	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
 	const log = new LogBuffer();
 	const config = loadConfig(dir);
-	if (publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "")) {
+	const urlChanged = publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "");
+	const channelChanged = channelFlag !== undefined && channelFlag !== config.channel;
+	if (urlChanged) {
 		if (publicUrlFlag) config.publicUrl = publicUrlFlag;
 		else delete config.publicUrl;
-		saveConfig(dir, config);
 	}
-	const { token } = config;
-	if (channelFlag && channelFlag !== config.channel) {
-		config.channel = channelFlag;
-		saveConfig(dir, config);
-	}
+	if (channelChanged) config.channel = channelFlag;
+	if (urlChanged || channelChanged) saveConfig(dir, config);
+	const { token, publicUrl } = config;
 	const channel = config.channel ?? channelOf(VERSION);
-	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const boltzFound = canRun(values.boltz);
 	if (!boltzFound) {
 		log.info(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
@@ -197,7 +198,7 @@ async function start() {
 		try {
 			return parseMemoryLimit(values["max-memory"]);
 		} catch (error) {
-			fail(error instanceof Error ? error.message : String(error));
+			fail(errorText(error));
 		}
 	})();
 	const memoryLimit = requestedLimit && canLimitMemory() ? requestedLimit : undefined;
@@ -221,7 +222,7 @@ async function start() {
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	const handler = createHandler({ store, queue, token, origins, version: VERSION });
 
-	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
+	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, maxRequestBodySize: MAX_BODY_BYTES, fetch: handler });
 	log.info(`fold-server ${VERSION} API listening on ${bracket(values.host)}:${api.port}, data in ${dir}`);
 	printLink(token, publicUrl);
 
@@ -246,6 +247,7 @@ async function start() {
 
 	const canUpdate = isCompiledBinary(bun.main);
 	let update: UpdateStatus | null = null;
+	let updateStarting = false;
 	const updating = () => update !== null && ["installing", "waiting", "restarting"].includes(update.phase);
 	const runningName = () => {
 		const id = queue.runningId();
@@ -284,7 +286,7 @@ async function start() {
 			update = { phase: "restarting", version, emergency: update?.emergency ?? urgency };
 			setTimeout(() => void restart(service), 500);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorText(error);
 			log.info(`Update failed: ${message}`);
 			update = { phase: "failed", version: release.version, error: message, emergency };
 		}
@@ -301,31 +303,38 @@ async function start() {
 	}
 
 	async function checkForEmergency() {
-		if (!canUpdate || stopping) return;
-		const { release, emergency } = await check();
-		lastCheckError = "";
-		if (!release) return;
-		if (!emergency || !emergencyUpdates) {
-			if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
-			announced = true;
-			return;
-		}
-		if (update && updating()) {
-			if (emergency === 1 && update.emergency !== 1) {
-				log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
-				update = { ...update, emergency: 1 };
-				if (update.phase === "waiting") await stopRunningJob();
+		if (!canUpdate || stopping || updateStarting) return;
+		updateStarting = true;
+		let toInstall: { release: Release; emergency: Emergency } | null = null;
+		try {
+			const { release, emergency } = await check();
+			lastCheckError = "";
+			if (!release) return;
+			if (!emergency || !emergencyUpdates) {
+				if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
+				announced = true;
+				return;
 			}
-			return;
+			if (update && updating()) {
+				if (emergency === 1 && update.emergency !== 1) {
+					log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
+					update = { ...update, emergency: 1 };
+					if (update.phase === "waiting") await stopRunningJob();
+				}
+				return;
+			}
+			if (update?.phase === "manual" && update.version === release.version) return;
+			update = { phase: "installing", version: release.version, emergency };
+			toInstall = { release, emergency };
+		} finally {
+			updateStarting = false;
 		}
-		if (update?.phase === "manual" && update.version === release.version) return;
-		update = { phase: "installing", version: release.version, emergency };
-		await install(release, emergency);
+		await install(toInstall.release, toInstall.emergency);
 	}
 
 	function watchForEmergencies() {
 		checkForEmergency().catch((error: unknown) => {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorText(error);
 			if (message !== lastCheckError) log.info(`Could not check for emergency updates: ${message}`);
 			lastCheckError = message;
 		});
@@ -365,18 +374,22 @@ async function start() {
 			},
 			update: async () => {
 				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
-				if (updating()) throw new Error("An update is already running.");
-				const { release } = await check();
-				if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
-				update = { phase: "installing", version: release.version, emergency: 0 };
-				void install(release, 0);
-				return { version: release.version };
+				if (updateStarting || updating()) throw new Error("An update is already running.");
+				updateStarting = true;
+				try {
+					const { release } = await check();
+					if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
+					update = { phase: "installing", version: release.version, emergency: 0 };
+					void install(release, 0);
+					return { version: release.version };
+				} finally {
+					updateStarting = false;
+				}
 			},
 		});
 		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
 		ui = uiServer;
-		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];
-		log.info(`Status page: http://${bracket(uiShown)}:${uiServer.port}`);
+		log.info(`Status page: http://${bracket(shownHost(values["ui-host"]))}:${uiServer.port}`);
 	}
 
 	queue.wake();
@@ -410,7 +423,7 @@ if (values.version) {
 	const config = loadConfig(dir);
 	printLink(config.token, publicUrlFlag ?? config.publicUrl);
 } else if (command === "jobs") {
-	const jobs = new JobStore(dir).list();
+	const jobs = new JobStore(dir, { readOnly: true }).list();
 	if (jobs.length === 0) console.log("No jobs.");
 	for (const job of jobs) {
 		const residues = job.chains.reduce((sum, chain) => sum + chain.sequence.length, 0);
@@ -419,9 +432,9 @@ if (values.version) {
 		if (job.error) console.log(`    ${job.error}`);
 	}
 } else if (command === "update") {
-	runUpdate().catch((error) => fail(error instanceof Error ? error.message : String(error)));
+	runUpdate().catch((error) => fail(errorText(error)));
 } else if (command === "start") {
-	start().catch((error) => fail(error instanceof Error ? error.message : String(error)));
+	start().catch((error) => fail(errorText(error)));
 } else {
 	fail(`unknown command "${command}". Run 'fold-server help'.`);
 }

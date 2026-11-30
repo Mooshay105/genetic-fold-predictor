@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -250,4 +250,62 @@ test("finds the newest release on a channel for switching to it", async () => {
 	expect((await newestRelease("stable", fetcher, "x"))?.version).toBe("0.2.14");
 	expect((await newestRelease("nightly", fetcher, "x"))?.version).toBe("0.2.15-n2");
 	expect(await newestRelease("stable", async () => Response.json([]), "x")).toBeNull();
+});
+
+test("stages installs to unique exclusive files and cleans up on failure", async () => {
+	const target = join(dir, "fold-server");
+	const unrelated = `${target}.new`;
+	writeFileSync(target, "old");
+	writeFileSync(unrelated, "keep-me");
+	const binary = fakeBinary("0.2.9");
+	const fetcher = serve({ "fold-server-linux-x64": binary, SHA256SUMS: `${sha(binary)}  fold-server-linux-x64\n` });
+
+	const [first, second] = await Promise.all([
+		installRelease(release("0.2.9"), target, fetcher, "linux", "x64"),
+		installRelease(release("0.2.9"), target, fetcher, "linux", "x64"),
+	]);
+	expect(first).toBe("0.2.9");
+	expect(second).toBe("0.2.9");
+	expect(readFileSync(unrelated, "utf8")).toBe("keep-me");
+
+	const broken = fakeBinary("0.0.1");
+	const badFetcher = serve({ "fold-server-linux-x64": broken, SHA256SUMS: `${sha(broken)}  fold-server-linux-x64\n` });
+	await expect(installRelease(release("0.2.9"), target, badFetcher, "linux", "x64")).rejects.toThrow("did not run");
+	expect(readdirSync(dir).sort()).toEqual(["fold-server", "fold-server.new"]);
+});
+
+test("passes timeout AbortSignals to release-list and download fetches", async () => {
+	const listSignals: (AbortSignal | undefined)[] = [];
+	await pendingUpdate(
+		"0.2.0",
+		"stable",
+		async (_url, init) => {
+			listSignals.push(init?.signal);
+			return Response.json([]);
+		},
+		"https://api.example.com/releases",
+	);
+	expect(listSignals).toHaveLength(1);
+	expect(listSignals[0]).toBeInstanceOf(AbortSignal);
+
+	const downloadSignals: (AbortSignal | undefined)[] = [];
+	const target = join(dir, "fold-server");
+	const binary = fakeBinary("0.2.9");
+	const files: Record<string, Buffer | string> = {
+		"fold-server-linux-x64": binary,
+		SHA256SUMS: `${sha(binary)}  fold-server-linux-x64\n`,
+	};
+	await installRelease(
+		release("0.2.9"),
+		target,
+		async (url, init) => {
+			downloadSignals.push(init?.signal);
+			const name = url.split("/").pop() ?? "";
+			return new Response(files[name]);
+		},
+		"linux",
+		"x64",
+	);
+	expect(downloadSignals).toHaveLength(2);
+	expect(downloadSignals.every((signal) => signal instanceof AbortSignal)).toBe(true);
 });

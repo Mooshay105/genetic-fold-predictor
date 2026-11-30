@@ -1,7 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Job, JobStatus } from "../../utils/fold-server-api";
+import { LogLine, errorText } from "./log";
 import { ICON } from "./icon";
-import { LogLine } from "./log";
 import { SystemStats } from "./system";
 import { Channel, Emergency, UpdateCheck } from "./update";
 
@@ -142,7 +142,7 @@ export function toUiJob(job: Job): UiJob {
  * @returns True for loopback addresses.
  */
 export function isLoopback(host: string): boolean {
-	return host === "localhost" || host === "::1" || host.startsWith("127.");
+	return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
 function json(status: number, body: unknown): Response {
@@ -211,7 +211,7 @@ export function createUiHandler(options: UiOptions): (request: Request) => Promi
 				return json(202, await options.update());
 			}
 		} catch (error) {
-			return json(502, { error: error instanceof Error ? error.message : String(error) });
+			return json(502, { error: errorText(error) });
 		}
 		return json(404, { error: "not found" });
 	};

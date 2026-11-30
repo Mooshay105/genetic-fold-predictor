@@ -197,6 +197,56 @@ test("gives up with 504 once the deadline passes", async () => {
 	}
 });
 
+test("stops polling with 504 when another poll window would pass the deadline", async () => {
+	const realNow = Date.now;
+	let now = 1_000_000;
+	Date.now = () => now;
+	try {
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			now += 60_000;
+			return new Response(null, { status: 202, headers: { "nvcf-reqid": "slow" } });
+		}) as unknown as typeof fetch;
+
+		const result = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(4);
+		expect(result).toMatchObject({ ok: false, status: 504 });
+
+		now = 1_000_000;
+		calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			if (calls === 1) {
+				now += 220_000;
+				return new Response(null, { status: 202, headers: { "nvcf-reqid": "edge" } });
+			}
+			return new Response(JSON.stringify({ structures: [{ structure: "data_model" }] }));
+		}) as unknown as typeof fetch;
+
+		const allowed = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(2);
+		expect(allowed.ok).toBe(true);
+
+		now = 1_000_000;
+		calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			now += 220_001;
+			return new Response(null, { status: 202, headers: { "nvcf-reqid": "past" } });
+		}) as unknown as typeof fetch;
+
+		const stopped = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(1);
+		expect(stopped).toMatchObject({ ok: false, status: 504 });
+	} finally {
+		Date.now = realNow;
+	}
+});
+
 test("reads every shape of error detail NVIDIA sends", async () => {
 	const cases: [string, string][] = [
 		[JSON.stringify({ detail: ["first", { msg: "second" }, { code: 3 }] }), 'first; second; {"code":3}'],
@@ -244,4 +294,83 @@ test("reports an OpenFold3 response with an empty structure", async () => {
 	const result = await predictStructure("openfold3", [protein]);
 
 	expect(result).toMatchObject({ ok: false, status: 200 });
+});
+
+test("rejects non-array or malformed prediction inputs without calling NVIDIA", async () => {
+	const calls = stubFetch([]);
+
+	for (const bad of [null, undefined, "MGREE", {}, []]) {
+		const result = await predictStructure("boltz2", bad as unknown as PredictionInput[]);
+		expect(result).toMatchObject({ ok: false, status: 400 });
+	}
+	expect(calls).toHaveLength(0);
+});
+
+test("rebuilds inputs so caller-supplied msa and extra fields do not reach NVIDIA", async () => {
+	const calls = stubFetch([
+		new Response(JSON.stringify({ structures: [{ structure: "data_model" }] })),
+		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1" }] }] })),
+	]);
+	const forgedProtein = {
+		type: "protein",
+		sequence: "MGREE",
+		id: "A",
+		msa: { main_db: { csv: { alignment: "injected", format: "csv" } } },
+		output_format: "pdb",
+		extra: "drop-me",
+	} as unknown as PredictionInput;
+	const forgedDna = {
+		type: "dna",
+		sequence: "ACGT",
+		id: "B",
+		msa: { main_db: { csv: { alignment: "injected", format: "csv" } } },
+		output_format: "pdb",
+		extra: "drop-me",
+	} as unknown as PredictionInput;
+
+	const boltz = await predictStructure("boltz2", [forgedProtein, forgedDna]);
+	const openfold = await predictStructure("openfold3", [forgedProtein, forgedDna]);
+
+	expect(boltz.ok).toBe(true);
+	expect(openfold.ok).toBe(true);
+	const boltzBody = JSON.parse(calls[0].init?.body as string);
+	expect(boltzBody.polymers).toEqual([
+		{
+			id: "A",
+			molecule_type: "protein",
+			sequence: "MGREE",
+			msa: { main_db: { csv: { alignment: "key,sequence\n-1,MGREE", format: "csv" } } },
+		},
+		{ id: "B", molecule_type: "dna", sequence: "ACGT" },
+	]);
+	const openfoldBody = JSON.parse(calls[1].init?.body as string);
+	expect(openfoldBody.inputs[0].molecules).toEqual([
+		{
+			type: "protein",
+			sequence: "MGREE",
+			id: "A",
+			msa: { main_db: { csv: { alignment: "key,sequence\n-1,MGREE", format: "csv" } } },
+			output_format: "pdb",
+		},
+		{ type: "dna", sequence: "ACGT", id: "B", output_format: "pdb" },
+	]);
+});
+
+test("rejects inputs that exceed NVIDIA API limits, are too short, or have invalid residues", async () => {
+	const calls = stubFetch([]);
+	const tooMany = Array.from({ length: 13 }, (_, i) => ({
+		type: "protein" as const,
+		sequence: "MGREE",
+		id: String.fromCharCode(65 + i),
+		output_format: "pdb" as const,
+	}));
+	const tooLong: PredictionInput[] = [{ type: "protein", sequence: "A".repeat(4097), id: "A", output_format: "pdb" }];
+	const tooShort: PredictionInput[] = [{ type: "protein", sequence: "M", id: "A", output_format: "pdb" }];
+	const badResidues: PredictionInput[] = [{ type: "dna", sequence: "ACGU", id: "A", output_format: "pdb" }];
+
+	expect(await predictStructure("boltz2", tooMany)).toMatchObject({ ok: false, status: 400 });
+	expect(await predictStructure("boltz2", tooLong)).toMatchObject({ ok: false, status: 400 });
+	expect(await predictStructure("boltz2", tooShort)).toMatchObject({ ok: false, status: 400 });
+	expect(await predictStructure("openfold3", badResidues)).toMatchObject({ ok: false, status: 400 });
+	expect(calls).toHaveLength(0);
 });

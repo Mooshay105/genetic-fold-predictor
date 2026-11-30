@@ -87,8 +87,19 @@ jobs:
             exit 0
           fi
           tree() { gh api "repos/$GITHUB_REPOSITORY/commits/$1" --jq .commit.tree.sha; }
-          if [ "$(tree "$GITHUB_SHA")" != "$(tree "$head")" ]; then
+          prod_tree="$(tree "$GITHUB_SHA")"
+          head_tree="$(tree "$head")"
+          if [ -z "$prod_tree" ] || [ -z "$head_tree" ]; then
+            echo "Could not read commit trees, so prod stays as it is." >&2
+            exit 1
+          fi
+          if [ "$prod_tree" != "$head_tree" ]; then
             echo "prod has changes that $head does not, so it stays as it is."
+            exit 0
+          fi
+          prod_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/prod" --jq .sha)"
+          if [ "$prod_sha" != "$GITHUB_SHA" ]; then
+            echo "prod is already at $prod_sha, not $GITHUB_SHA, so it stays as it is."
             exit 0
           fi
           if gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/prod" -f sha="$head" -F force=true --jq .object.sha; then

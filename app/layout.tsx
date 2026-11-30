@@ -29,7 +29,12 @@ export default async function RootLayout({
 			</head>
 			<body className="text-font-color bg-background">
 				<ThemeProvider initialTheme={theme}>{children}</ThemeProvider>
-				<Script src="https://3Dmol.org/build/3Dmol-min.js" strategy="beforeInteractive" />
+				<Script
+					src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"
+					integrity="sha384-OsczYbldvrHgslr9fFp/i4GiLSeuw9l+QIlv99ITw8soOwXcoGeflFMLg+CU/X1d"
+					crossOrigin="anonymous"
+					strategy="beforeInteractive"
+				/>
 			</body>
 		</html>
 	);
