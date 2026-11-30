@@ -1,8 +1,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
-import { Emergency, emergencyNote, mostUrgent } from "./update";
+import { Channel, EMERGENCY_NOTE, Emergency, NOTICE_END, emergencyNote, mostUrgent } from "./update";
 
 /** Prefix of every fold-server release tag. */
 export const TAG_PREFIX = "fold-server-v";
+
+/** Branch that nightly builds are released from. */
+export const NIGHTLY_BRANCH = "main";
+
+/** Branch that full releases are released from. */
+export const STABLE_BRANCH = "prod";
 
 /** A git tag and the commit it points at. Only lightweight tags (what `gh release create` makes) are matched to commits. */
 export type TagRef = {
@@ -14,15 +20,35 @@ export type TagRef = {
 
 /** What the release workflow should do for a commit. */
 export type ReleasePlan = {
-	/** Version to build with. */
+	/** Version to build with, such as `0.2.14` or `0.2.14-n2`. */
 	version: string;
-	/** Tag that already releases this commit, so nothing should be published; null for a new release. */
+	/** Channel the build is for. */
+	channel: Channel;
+	/** Tag that already releases this commit on the channel, so nothing should be published; null for a new release. */
 	existingTag: string | null;
-	/** Whether to publish: only a commit that is the tip of `main` and has no release yet. */
+	/** Whether to publish: only a commit that is the tip of `main` or `prod` and has no release on the channel yet. */
 	publish: boolean;
 	/** Why nothing is published, for the workflow log; empty when publishing. */
 	skipReason: string;
 };
+
+/** The parts of a pull request the release uses. */
+export type PullRequest = {
+	/** The description, used as the update notice. */
+	body: string;
+	/** Label names. */
+	labels: string[];
+};
+
+/** A pull request as GitHub's API (or the `pull_request` event) gives it. */
+type PullRequestJson = {
+	body?: string | null;
+	base?: { ref?: string };
+	labels?: { name?: string }[];
+};
+
+/** Update notice used when the pull request has no description. */
+export const NO_NOTICE = "No update notice was written for this release.";
 
 /**
  * Reads the output of `gh api .../matching-refs/tags/... --jq '.[] | {ref, sha: .object.sha}'`,
@@ -43,37 +69,83 @@ export function parseTagLines(text: string): TagRef[] {
 }
 
 /**
- * Picks the next release version: one more than the highest released patch
- * for the `major.minor` in `package.json`, starting at 1, so versions never
- * skip however many pull request or failed runs happen in between. A commit
- * that already has a release keeps that version and is not published again,
- * and neither is any commit that is no longer the tip of `main` (a re-run of
- * an old commit would otherwise become the latest release and downgrade users).
+ * Tells which channel a branch builds for: full releases from `prod`, and
+ * nightly builds from `main` and everything else (pull requests into `main`
+ * are dry runs of the nightly build).
+ * @param branch The branch pushed to, or the base branch of a pull request.
+ * @returns The channel.
+ */
+export function channelForBranch(branch: string): Channel {
+	return branch === STABLE_BRANCH ? "stable" : "nightly";
+}
+
+function escape(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+/**
+ * Picks the version of a build. The next full version is one more than the
+ * highest released patch for the `major.minor` in `package.json`, starting at
+ * 1, so versions never skip. A full release from `prod` gets that version,
+ * such as `0.2.14`. A nightly build from `main` gets `<next full version>-n<k>`,
+ * where `k` is one more than the last nightly on the way to that version, such
+ * as `0.2.14-n2`; after `0.2.14` ships, nightlies go on with `0.2.15-n1`.
+ * A commit that already has a release on its channel keeps that version and is
+ * not published again, and neither is a commit that is no longer the tip of
+ * its branch (a re-run of an old commit would otherwise become the latest
+ * release and downgrade users), nor a build of any other branch.
  * @param packageVersion The version in `server/package.json`, such as `0.2.0`.
  * @param tags Existing release tags.
  * @param commit The commit being built.
- * @param mainTip The commit `main` points at now.
- * @returns The version, any existing release tag for the commit, and whether to publish.
+ * @param branch The branch it is built for.
+ * @param branchTip The commit that branch points at now.
+ * @returns The version, its channel, any existing release tag for the commit, and whether to publish.
  */
-export function planRelease(packageVersion: string, tags: TagRef[], commit: string, mainTip: string): ReleasePlan {
-	const existing = tags.find((tag) => tag.sha === commit && tag.ref.startsWith(`refs/tags/${TAG_PREFIX}`));
+export function planRelease(packageVersion: string, tags: TagRef[], commit: string, branch: string, branchTip: string): ReleasePlan {
+	const channel = channelForBranch(branch);
+	const shape = channel === "stable" ? /^\d+\.\d+\.\d+$/ : /^\d+\.\d+\.\d+-n\d+$/;
+	const prefix = `refs/tags/${TAG_PREFIX}`;
+	const versions = tags.filter((tag) => tag.ref.startsWith(prefix)).map((tag) => ({ sha: tag.sha, version: tag.ref.slice(prefix.length) }));
+	const existing = versions.find((tag) => tag.sha === commit && shape.test(tag.version));
 	if (existing) {
-		const tag = existing.ref.slice("refs/tags/".length);
-		return { version: tag.slice(TAG_PREFIX.length), existingTag: tag, publish: false, skipReason: `${commit} is already released as ${tag}` };
+		const tag = `${TAG_PREFIX}${existing.version}`;
+		return { version: existing.version, channel, existingTag: tag, publish: false, skipReason: `${commit} is already released as ${tag}` };
 	}
+	const highest = (pattern: RegExp) => {
+		const found = versions.flatMap((tag) => {
+			const match = tag.version.match(pattern);
+			return match ? [Number(match[1])] : [];
+		});
+		return found.length === 0 ? 0 : Math.max(...found);
+	};
 	const [major = "0", minor = "0"] = packageVersion.split(".");
-	const prefix = `refs/tags/${TAG_PREFIX}${major}.${minor}.`;
-	const patches = tags
-		.map((tag) => tag.ref)
-		.filter((ref) => ref.startsWith(prefix) && /^\d+$/.test(ref.slice(prefix.length)))
-		.map((ref) => Number(ref.slice(prefix.length)));
-	const next = patches.length === 0 ? 1 : Math.max(...patches) + 1;
-	const isTip = commit === mainTip;
+	const full = `${major}.${minor}.${highest(new RegExp(`^${escape(`${major}.${minor}.`)}(\\d+)$`)) + 1}`;
+	const version = channel === "stable" ? full : `${full}-n${highest(new RegExp(`^${escape(full)}-n(\\d+)$`)) + 1}`;
+	const skipReason =
+		branch !== NIGHTLY_BRANCH && branch !== STABLE_BRANCH
+			? `${branch} is not ${NIGHTLY_BRANCH} or ${STABLE_BRANCH}, so nothing is released from it`
+			: commit !== branchTip
+				? `${commit} is not the tip of ${branch} (${branchTip}), so publishing it would replace a newer release`
+				: "";
+	return { version, channel, existingTag: null, publish: skipReason === "", skipReason };
+}
+
+/**
+ * Picks the pull request a commit came from, out of what
+ * `gh api repos/<repo>/commits/<sha>/pulls` returns: the one merged into the
+ * branch being released, or else the first.
+ * @param text The JSON array, or an empty string when there is none.
+ * @param branch The branch being released.
+ * @returns The pull request's description and labels, or null when the commit has none.
+ */
+export function pullRequestFor(text: string, branch: string): PullRequest | null {
+	const list: unknown = text.trim() ? JSON.parse(text) : [];
+	const pulls = (Array.isArray(list) ? list : []).filter((pull): pull is PullRequestJson => typeof pull === "object" && pull !== null);
+	const pull = pulls.find((candidate) => candidate.base?.ref === branch) ?? pulls[0];
+	if (!pull) return null;
 	return {
-		version: `${major}.${minor}.${next}`,
-		existingTag: null,
-		publish: isTip,
-		skipReason: isTip ? "" : `${commit} is not the tip of main (${mainTip}), so publishing it would replace a newer release`,
+		body: typeof pull.body === "string" ? pull.body : "",
+		labels: (pull.labels ?? []).map((label) => label.name ?? "").filter(Boolean),
 	};
 }
 
@@ -86,7 +158,7 @@ export const EMERGENCY_LABELS: Record<string, Emergency> = { "emergency-1": 1, "
  * `Emergency: level 1`), or an `emergency-1` or `emergency-2` label on its
  * pull request. When several are given, the most urgent wins.
  * @param message The commit message.
- * @param labels Labels of the pull requests the commit came from.
+ * @param labels Labels of the pull request the commit came from.
  * @returns The emergency level, 0 for a normal release.
  */
 export function emergencyFromCommit(message: string, labels: string[]): Emergency {
@@ -99,48 +171,79 @@ export function emergencyFromCommit(message: string, labels: string[]): Emergenc
  * Formats a plan as lines for `$GITHUB_ENV`.
  * @param plan The plan.
  * @param emergency The emergency level of the release.
- * @returns `VERSION=...`, `EXISTING_TAG=...`, `PUBLISH=...` and `EMERGENCY=...` lines.
+ * @returns `VERSION=...`, `CHANNEL=...`, `EXISTING_TAG=...`, `PUBLISH=...` and `EMERGENCY=...` lines.
  */
 export function planToEnv(plan: ReleasePlan, emergency: Emergency = 0): string {
-	return `VERSION=${plan.version}\nEXISTING_TAG=${plan.existingTag ?? ""}\nPUBLISH=${plan.publish}\nEMERGENCY=${emergency}\n`;
+	return `VERSION=${plan.version}\nCHANNEL=${plan.channel}\nEXISTING_TAG=${plan.existingTag ?? ""}\nPUBLISH=${plan.publish}\nEMERGENCY=${emergency}\n`;
 }
 
 /**
- * Writes the notes of a release.
+ * Turns a pull request description into an update notice: line endings made
+ * plain, and any line that looks like the emergency marker or the notice end
+ * dropped, so a description cannot fake either.
+ * @param body The pull request description.
+ * @returns The notice, or `NO_NOTICE` when the description is empty.
+ */
+export function noticeFromBody(body: string): string {
+	const lines = body
+		.replace(/\r\n?/g, "\n")
+		.split("\n")
+		.filter((line) => !EMERGENCY_NOTE.test(line.trim()) && !line.includes(NOTICE_END));
+	return lines.join("\n").trim() || NO_NOTICE;
+}
+
+/**
+ * Writes the notes of a release: the emergency line for an emergency release,
+ * then the update notice (which the status page shows), then `NOTICE_END`
+ * and how to install the release.
  * @param commit The commit it is built from.
  * @param repo The `owner/name` repository.
  * @param emergency The emergency level.
- * @returns The notes, starting with the emergency line for an emergency release.
+ * @param notice The update notice, from `noticeFromBody`.
+ * @param channel The channel the release is for.
+ * @returns The notes.
  */
-export function releaseNotes(commit: string, repo: string, emergency: Emergency): string {
-	const body = [
-		`Built from ${commit}.`,
-		"",
-		"Install or update:",
-		"",
-		"```sh",
-		`curl -fsSL https://github.com/${repo}/releases/latest/download/install.sh | sh`,
-		"```",
-		"",
-		"Or press Update on the status page (http://localhost:8766).",
-	].join("\n");
-	const note = emergencyNote(emergency);
-	return note ? `${note}\n\n${body}\n` : `${body}\n`;
+export function releaseNotes(commit: string, repo: string, emergency: Emergency, notice: string = NO_NOTICE, channel: Channel = "stable"): string {
+	const install =
+		channel === "stable"
+			? [
+					"Install or update:",
+					"",
+					"```sh",
+					`curl -fsSL https://github.com/${repo}/releases/latest/download/install.sh | sh`,
+					"```",
+					"",
+					"Or press Update on the status page (http://localhost:8766).",
+				]
+			: [
+					"This is a nightly build from `main`. Servers on the nightly channel offer it on the status page; to join the channel, run:",
+					"",
+					"```sh",
+					"fold-server update --channel nightly",
+					"```",
+				];
+	const parts = [emergencyNote(emergency), notice, NOTICE_END, `Built from ${commit}.`, install.join("\n")].filter(Boolean);
+	return `${parts.join("\n\n")}\n`;
 }
 
 if ((import.meta as { main?: boolean }).main) {
-	const [tagsFile, notesFile] = process.argv.slice(2);
+	const [tagsFile, notesFile, pullsFile] = process.argv.slice(2);
 	const commit = process.env.GITHUB_SHA;
-	const mainTip = process.env.MAIN_SHA;
-	if (!tagsFile || !commit || !mainTip) {
-		console.error("usage: GITHUB_SHA=<sha> MAIN_SHA=<sha> [COMMIT_MESSAGE=...] [PR_LABELS=...] [GITHUB_REPOSITORY=...] bun server/src/release.ts <tags.jsonl> [notes.md]");
+	const branch = process.env.BRANCH;
+	const branchTip = process.env.BRANCH_SHA ?? "";
+	if (!tagsFile || !commit || !branch) {
+		console.error(
+			"usage: GITHUB_SHA=<sha> BRANCH=<branch> BRANCH_SHA=<sha> [COMMIT_MESSAGE=...] [GITHUB_REPOSITORY=...] bun server/src/release.ts <tags.jsonl> [notes.md] [pulls.json]",
+		);
 		process.exit(2);
 	}
 	const packageJson = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-	const plan = planRelease(packageJson.version, parseTagLines(readFileSync(tagsFile, "utf8")), commit, mainTip);
-	const emergency = emergencyFromCommit(process.env.COMMIT_MESSAGE ?? "", (process.env.PR_LABELS ?? "").split("\n"));
+	const plan = planRelease(packageJson.version, parseTagLines(readFileSync(tagsFile, "utf8")), commit, branch, branchTip);
+	const pull = pullsFile ? pullRequestFor(readFileSync(pullsFile, "utf8"), branch) : null;
+	const emergency = emergencyFromCommit(process.env.COMMIT_MESSAGE ?? "", pull?.labels ?? []);
 	if (plan.skipReason) console.error(`Not publishing: ${plan.skipReason}.`);
 	if (emergency) console.error(`Emergency update, level ${emergency}.`);
-	if (notesFile) writeFileSync(notesFile, releaseNotes(commit, process.env.GITHUB_REPOSITORY ?? "", emergency));
+	if (notesFile && !pull) console.error("No pull request was found for this commit, so the release has no update notice.");
+	if (notesFile) writeFileSync(notesFile, releaseNotes(commit, process.env.GITHUB_REPOSITORY ?? "", emergency, noticeFromBody(pull?.body ?? ""), plan.channel));
 	process.stdout.write(planToEnv(plan, emergency));
 }

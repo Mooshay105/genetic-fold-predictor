@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import type { Channel } from "./update";
 
 /** Settings saved in `config.json` in the data directory. */
 export type SavedConfig = {
@@ -9,6 +10,8 @@ export type SavedConfig = {
 	token: string;
 	/** The https URL a tunnel gives the server, remembered from the last `--public-url`. */
 	publicUrl?: string;
+	/** Update channel chosen with `--channel`; without one, the channel of the running version. */
+	channel?: Channel;
 };
 
 /**
@@ -48,6 +51,7 @@ export function loadConfig(dir: string, rotate = false): SavedConfig {
 	const config: SavedConfig = {
 		token: newToken(),
 		...(typeof saved.publicUrl === "string" ? { publicUrl: saved.publicUrl } : {}),
+		...(saved.channel === "stable" || saved.channel === "nightly" ? { channel: saved.channel } : {}),
 	};
 	saveConfig(dir, config);
 	return config;

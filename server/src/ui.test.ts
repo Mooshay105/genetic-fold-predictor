@@ -21,6 +21,8 @@ const state: UiState = {
 	jobs: [],
 	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
 	canUpdate: true,
+	channel: "stable",
+	available: null,
 	emergencyUpdates: true,
 	update: null,
 };
@@ -31,7 +33,7 @@ function handler(overrides: Partial<UiOptions> = {}) {
 		state: () => state,
 		token: TOKEN,
 		requireToken: false,
-		checkUpdate: async () => ({ current: "0.2.0", latest: "0.2.1", available: true, url: "" }),
+		checkUpdate: async () => ({ current: "0.2.0", latest: "0.2.1", available: true, url: "", channel: "stable", newer: [] }),
 		update: async () => {
 			updates++;
 			return { version: "0.2.1" };

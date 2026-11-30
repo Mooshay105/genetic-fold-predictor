@@ -2,7 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 import { Job, JobStatus } from "../../utils/fold-server-api";
 import { LogLine } from "./log";
 import { SystemStats } from "./system";
-import { Emergency, UpdateCheck } from "./update";
+import { Channel, Emergency, UpdateCheck } from "./update";
 
 /** One job as the status page shows it. */
 export type UiJob = {
@@ -61,6 +61,10 @@ export type UiState = {
 	log: LogLine[];
 	/** Whether this binary can update itself. */
 	canUpdate: boolean;
+	/** Update channel the server follows. */
+	channel: Channel;
+	/** What the last update check found, with the update notice of every newer release, or null before the first check. */
+	available: UpdateCheck | null;
 	/** Whether the server installs emergency releases by itself. */
 	emergencyUpdates: boolean;
 	/** The update started from the status page, or null when none has been started. */
@@ -245,6 +249,13 @@ th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .table { overflow-x: auto; }
 .done { color: var(--ok); } .failed { color: var(--bad); } .running { color: var(--run); }
 .error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+.notes { display: grid; gap: 12px; margin-top: 12px; }
+.notes article { border-top: 1px solid var(--line); padding-top: 10px; }
+.notes h3 { font-size: 15px; margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
+.notes h3 a { color: var(--muted); font-size: 13px; font-weight: 400; }
+.notice { white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; }
+.tag { font-size: 12px; font-weight: 500; border: 1px solid var(--line); border-radius: 4px; padding: 0 6px; color: var(--muted); }
+.tag.urgent { color: var(--bad); border-color: var(--bad); }
 pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
 .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; background: var(--ok); }
 .dot.off { background: var(--bad); }
@@ -299,6 +310,8 @@ pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overf
 <h2>Updates</h2>
 <div class="row"><span id="update-text" class="muted">Not checked yet.</span><span style="flex:1"></span><button id="check">Check for updates</button><button class="primary" id="update" hidden>Update and restart</button></div>
 <p class="error" id="update-error" hidden></p>
+<div class="notes" id="notes" hidden></div>
+<p class="muted" id="channel-text" hidden></p>
 <p class="muted" id="emergency-text" hidden></p>
 </section>
 
@@ -314,6 +327,8 @@ let token = "";
 try { token = sessionStorage.getItem("fold-server-token") || ""; } catch {}
 let restartingFrom = null;
 let shownUpdate = "null";
+let shownAvailable = "null";
+let checking = false;
 
 function headers() {
   const h = { "X-Fold-Server": "1" };
@@ -363,6 +378,35 @@ function showUpdate(update) {
   $("check").disabled = busy;
 }
 
+function showAvailable(result) {
+  if (!result) return;
+  $("update-text").textContent = result.available ? "v" + result.latest + " is available (you have v" + result.current + ")." : "Up to date (v" + result.current + ").";
+  $("update").hidden = !result.available;
+  const notes = $("notes");
+  notes.textContent = "";
+  for (const release of result.newer) {
+    const article = document.createElement("article");
+    const title = document.createElement("h3");
+    title.appendChild(document.createTextNode("What's new in v" + release.version));
+    if (release.version.includes("-n")) { const tag = document.createElement("span"); tag.className = "tag"; tag.textContent = "Nightly"; title.appendChild(tag); }
+    if (release.emergency) { const tag = document.createElement("span"); tag.className = "tag urgent"; tag.textContent = "Emergency level " + release.emergency; title.appendChild(tag); }
+    if (release.url.startsWith("https://github.com/")) { const link = document.createElement("a"); link.href = release.url; link.target = "_blank"; link.rel = "noopener noreferrer"; link.textContent = "Release page"; title.appendChild(link); }
+    const notice = document.createElement("p");
+    notice.className = "notice";
+    (release.notice || "This release has no update notice.").split("\\n").forEach((line, i) => {
+      if (i > 0) notice.appendChild(document.createTextNode("\\n"));
+      const heading = line.match(/^#{1,6} +(.*)$/);
+      if (!heading) { notice.appendChild(document.createTextNode(line)); return; }
+      const strong = document.createElement("strong");
+      strong.textContent = heading[1];
+      notice.appendChild(strong);
+    });
+    article.append(title, notice);
+    notes.appendChild(article);
+  }
+  notes.hidden = result.newer.length === 0;
+}
+
 function statusText(job) {
   if (job.status === "queued") return job.position ? "Queued, #" + (job.position + 1) + " in line" : "Queued, next up";
   if (job.status === "running") return "Predicting";
@@ -408,11 +452,16 @@ function render(state) {
   $("link").textContent = state.link;
   $("check").hidden = !state.canUpdate;
   if (!state.canUpdate) $("update-text").textContent = "Updates only work for the installed binary, not when running from source.";
+  $("channel-text").hidden = !state.canUpdate;
+  $("channel-text").textContent = state.channel === "nightly" ? "Update channel: nightly, which also gets builds from main. Run 'fold-server update --channel stable' to go back to full releases only." : "Update channel: stable, full releases only. Run 'fold-server update --channel nightly' to also get builds from main.";
   $("emergency-text").hidden = !state.canUpdate;
   $("emergency-text").textContent = state.emergencyUpdates ? "Emergency releases install by themselves: level 1 stops running jobs and updates at once, level 2 waits for the running job." : "Emergency updates are off (--no-emergency-updates).";
   if (state.update && (state.update.phase === "waiting" || state.update.phase === "restarting")) restartingFrom = state.version;
   const updateKey = JSON.stringify(state.update);
   if (updateKey !== shownUpdate) { shownUpdate = updateKey; showUpdate(state.update); }
+  const availableKey = JSON.stringify(state.available);
+  const busy = state.update && state.update.phase !== "failed";
+  if (state.canUpdate && !busy && !checking && !restartingFrom && availableKey !== shownAvailable) { shownAvailable = availableKey; showAvailable(state.available); }
   const body = $("jobs");
   body.textContent = "";
   for (const job of state.jobs) {
@@ -445,14 +494,15 @@ async function check() {
   $("update-error").hidden = true;
   $("check").disabled = true;
   $("update-text").textContent = "Checking...";
+  checking = true;
   try {
     const result = await call("/ui/update/check", "POST");
-    $("update-text").textContent = result.available ? "v" + result.latest + " is available (you have v" + result.current + ")." : "Up to date (v" + result.current + ").";
-    $("update").hidden = !result.available;
+    shownAvailable = JSON.stringify(result);
+    showAvailable(result);
   } catch (error) {
     $("update-text").textContent = "Could not check.";
     $("update-error").hidden = false; $("update-error").textContent = error.message;
-  } finally { $("check").disabled = false; }
+  } finally { $("check").disabled = false; checking = false; }
 }
 
 async function update() {
@@ -461,6 +511,7 @@ async function update() {
   try {
     const result = await call("/ui/update", "POST");
     $("update").hidden = true;
+    $("notes").hidden = true;
     $("update-text").textContent = updateText({ phase: "installing", version: result.version });
   } catch (error) {
     $("update-text").textContent = "Update failed.";
