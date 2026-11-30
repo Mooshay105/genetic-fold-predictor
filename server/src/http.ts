@@ -1,10 +1,15 @@
-import { timingSafeEqual } from "node:crypto";
 import {
 	Job,
 	ServerInfo,
+	ServerMsaMode,
 	readChains,
+	readConstraints,
 	readName,
+	readOptions,
+	readTemplates,
 } from "../../utils/fold-server-api";
+import { buildResultBundle } from "../../utils/zip";
+import { resolveToken } from "./config";
 import { JobQueue } from "./queue";
 import { JobPatch, JobStore } from "./store";
 
@@ -14,8 +19,8 @@ export const DEFAULT_ORIGINS = [
 	"http://localhost:3000",
 ];
 
-/** Largest request body the API reads, in bytes. */
-export const MAX_BODY_BYTES = 1_000_000;
+/** Largest request body the API reads, in bytes (10 MB to allow custom MSAs and templates). */
+export const MAX_BODY_BYTES = 10_000_000;
 
 /** What the request handler needs. */
 export type HandlerOptions = {
@@ -23,12 +28,18 @@ export type HandlerOptions = {
 	store: JobStore;
 	/** Job runner. */
 	queue: JobQueue;
-	/** Token clients must send as `Authorization: Bearer <token>`. */
+	/** Primary admin token clients must send as `Authorization: Bearer <token>`. */
 	token: string;
+	/** Optional per-user access tokens (`username -> token`). */
+	users?: Record<string, string>;
 	/** Browser origins allowed by CORS. */
 	origins: string[];
 	/** Server version reported by `/api/info`. */
 	version: string;
+	/** Configured MSA privacy posture reported by `/api/info`. */
+	msaMode?: ServerMsaMode;
+	/** Configured GPU device IDs reported by `/api/info`. */
+	gpus?: string[];
 };
 
 class HttpError extends Error {
@@ -38,12 +49,6 @@ class HttpError extends Error {
 	) {
 		super(message);
 	}
-}
-
-function sameToken(given: string, expected: string): boolean {
-	const a = Buffer.from(given);
-	const b = Buffer.from(expected);
-	return a.length === b.length && timingSafeEqual(a, b);
 }
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
@@ -65,11 +70,11 @@ function json(status: number, body: unknown): Response {
 
 /**
  * Builds the fetch-style handler for the fold server's HTTP API.
- * @param options Storage, queue, token and allowed origins.
+ * @param options Storage, queue, token(s), allowed origins, and metadata.
  * @returns A function from request to response.
  */
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
-	const { store, queue, token, origins, version } = options;
+	const { store, queue, token, users, origins, version, msaMode, gpus } = options;
 
 	function findJob(id: string): Job {
 		const job = store.get(id);
@@ -77,10 +82,19 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		return job;
 	}
 
-	async function route(request: Request, path: string[]): Promise<Response> {
+	async function route(request: Request, path: string[], identity: { role: "admin" | "user"; user: string }): Promise<Response> {
 		const method = request.method;
 		if (path.length === 1 && path[0] === "info" && method === "GET") {
-			const info: ServerInfo = { name: "fold-server", version, engine: "boltz2", ...store.counts() };
+			const info: ServerInfo = {
+				name: "fold-server",
+				version,
+				engine: "boltz2",
+				...store.counts(),
+				workers: queue.workerCount(),
+				...(gpus && gpus.length > 0 ? { gpus } : {}),
+				...(msaMode ? { msaMode } : {}),
+				...(identity.role === "user" ? { user: identity.user } : {}),
+			};
 			return json(200, info);
 		}
 		if (path[0] !== "jobs") throw new HttpError(404, "not found");
@@ -92,7 +106,19 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
 			const chains = readChains(body.chains);
 			if (!chains.ok) throw new HttpError(400, chains.message);
-			const job = store.create(name, chains.chains);
+			const jobOptions = readOptions(body.options);
+			if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
+			const constraints = readConstraints(body.constraints);
+			if (!constraints.ok) throw new HttpError(400, constraints.message);
+			const templates = readTemplates(body.templates);
+			if (!templates.ok) throw new HttpError(400, templates.message);
+
+			const job = store.create(name, chains.chains, {
+				options: jobOptions.options,
+				constraints: constraints.constraints,
+				templates: templates.templates,
+				...(identity.role === "user" ? { owner: identity.user } : {}),
+			});
 			queue.wake();
 			return json(201, store.get(job.id));
 		}
@@ -112,14 +138,40 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				if (!chains.ok) throw new HttpError(400, chains.message);
 				patch.chains = chains.chains;
 			}
+			if (body.options !== undefined) {
+				const jobOptions = readOptions(body.options);
+				if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
+				patch.options = jobOptions.options;
+			}
+			if (body.constraints !== undefined) {
+				const constraints = readConstraints(body.constraints);
+				if (!constraints.ok) throw new HttpError(400, constraints.message);
+				patch.constraints = constraints.constraints;
+			}
+			if (body.templates !== undefined) {
+				const templates = readTemplates(body.templates);
+				if (!templates.ok) throw new HttpError(400, templates.message);
+				patch.templates = templates.templates;
+			}
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
-			const requeue = job.status !== "queued" && (patch.chains !== undefined || job.status === "failed");
+			const inputsChanged =
+				patch.chains !== undefined ||
+				patch.options !== undefined ||
+				patch.constraints !== undefined ||
+				patch.templates !== undefined;
+			const requeue = job.status !== "queued" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
 			if (requeue) {
-				while (queue.runningId() === id) await queue.stop(id);
+				while (queue.isRunning(id)) await queue.stop(id);
 				const current = findJob(id);
 				if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
-				Object.assign(patch, { status: "queued", startedAt: undefined, finishedAt: undefined, error: undefined });
+				Object.assign(patch, {
+					status: "queued",
+					startedAt: undefined,
+					finishedAt: undefined,
+					error: undefined,
+					progress: undefined,
+				});
 			}
 			store.update(id, patch);
 			queue.wake();
@@ -127,16 +179,69 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		}
 		if (path.length === 2 && method === "DELETE") {
 			findJob(id);
-			while (queue.runningId() === id) await queue.stop(id);
+			while (queue.isRunning(id)) await queue.stop(id);
 			store.delete(id);
 			queue.wake();
 			return json(204, undefined);
 		}
+		if (path.length === 3 && path[2] === "cancel" && method === "POST") {
+			const job = findJob(id);
+			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
+			while (queue.isRunning(id)) await queue.stop(id);
+			const current = findJob(id);
+			if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
+			store.update(id, {
+				status: "cancelled",
+				finishedAt: new Date().toISOString(),
+				progress: undefined,
+			});
+			queue.wake();
+			return json(200, findJob(id));
+		}
+		if (path.length === 3 && path[2] === "retry" && method === "POST") {
+			const job = findJob(id);
+			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
+			if (job.status === "running" || job.status === "queued") return json(200, job);
+			store.update(id, {
+				status: "queued",
+				startedAt: undefined,
+				finishedAt: undefined,
+				error: undefined,
+				progress: undefined,
+			});
+			queue.wake();
+			return json(200, findJob(id));
+		}
 		if (path.length === 3 && path[2] === "structure" && method === "GET") {
 			const job = findJob(id);
-			const text = job.status === "done" ? store.readResult(id) : undefined;
-			if (text === undefined) throw new HttpError(409, "this job has not been predicted yet");
-			return json(200, { text, format: "cif" });
+			const bundle = job.status === "done" ? store.readBundle(id) : undefined;
+			if (bundle === undefined) throw new HttpError(409, "this job has not been predicted yet");
+			return json(200, bundle);
+		}
+		if (path.length === 3 && path[2] === "archive" && method === "GET") {
+			const job = findJob(id);
+			const bundle = job.status === "done" ? store.readBundle(id) : undefined;
+			if (bundle === undefined) throw new HttpError(409, "this job has not been predicted yet");
+			const models =
+				bundle.models && bundle.models.length > 0
+					? bundle.models
+					: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
+			const zipBytes = buildResultBundle({
+				name: job.name,
+				models,
+				yaml: bundle.yaml,
+				provenance: bundle.provenance,
+			});
+			const safe = job.name.trim().replace(/[\\/:*?"<>|\s]+/g, "_") || job.id;
+			const copy = new Uint8Array(zipBytes.byteLength);
+			copy.set(zipBytes);
+			return new Response(copy, {
+				status: 200,
+				headers: {
+					"Content-Type": "application/zip",
+					"Content-Disposition": `attachment; filename="${safe}.zip"`,
+				},
+			});
 		}
 		throw new HttpError(path.length <= 3 ? 405 : 404, "not found");
 	}
@@ -180,10 +285,11 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 
 		const auth = request.headers.get("Authorization") ?? "";
 		const given = auth.startsWith("Bearer ") ? auth.slice(7) : "";
-		if (!sameToken(given, token)) return withCors(json(401, { error: "missing or wrong token" }));
+		const identity = resolveToken(given, token, users);
+		if (!identity.ok) return withCors(json(401, { error: "missing or wrong token" }));
 
 		try {
-			return withCors(await route(request, path.slice(1)));
+			return withCors(await route(request, path.slice(1), identity));
 		} catch (error) {
 			if (error instanceof HttpError) return withCors(json(error.status, { error: error.message }));
 			console.error(error);

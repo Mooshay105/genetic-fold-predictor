@@ -58,10 +58,11 @@ cp "$input" "$out/boltz_results_$name/predictions/$name/\${name}_model_0.cif"`);
 	const exited: string[] = [];
 	const run = boltzRunner(options(command, { onOutput: (id, chunk) => output.push(`${id}:${chunk}`), onExit: (id) => exited.push(id) }));
 
-	const text = await run("job1", [protein], new AbortController().signal);
+	const result = await run("job1", [protein], new AbortController().signal);
 
-	expect(text).toContain('sequence: "MGREE"');
-	expect(text).toContain("msa: empty");
+	expect(result.text).toContain('sequence: "MGREE"');
+	expect(result.text).toContain("msa: empty");
+	expect(result.models).toHaveLength(1);
 	expect(output.join("")).toContain("job1:Checking input data.");
 	expect(output.join("")).toContain("Predicting 50%");
 	expect(exited).toEqual(["job1"]);
@@ -221,9 +222,9 @@ mkdir -p "$out/boltz_results_$name/predictions/$name"
 cp "$input" "$out/boltz_results_$name/predictions/$name/\${name}_model_0.cif"`);
 	const run = boltzRunner(options(command, { memoryLimit: "64M" }));
 
-	const text = await run("job8", [protein], new AbortController().signal);
+	const result = await run("job8", [protein], new AbortController().signal);
 
-	expect(text).toContain('sequence: "MGREE"');
+	expect(result.text).toContain('sequence: "MGREE"');
 	expect(alive(process.pid)).toBe(true);
 	expect(existsSync(join(dir, "work", "job8"))).toBe(false);
 }, 60000);

@@ -1,16 +1,19 @@
 #!/usr/bin/env bun
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { readFileSync, writeFileSync } from "node:fs";
+import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
-import { serverLink } from "../../utils/fold-server-api";
+import { parseBoltzYaml, parseFasta } from "../../utils/bio-formats";
+import { ServerMsaMode, jobResidues, serverLink } from "../../utils/fold-server-api";
+import { buildResultBundle } from "../../utils/zip";
 import { boltzRunner, canLimitMemory, parseMemoryLimit } from "./boltz";
-import { canRun, dataDir, loadConfig, saveConfig } from "./config";
-import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
+import { canRun, dataDir, loadConfig, newToken, saveConfig } from "./config";
+import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
+import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
 import { createStatsSampler } from "./system";
-import { MainService, mainService } from "./restart";
 import { UpdateStatus, createUiHandler, isLoopback, toUiJob } from "./ui";
 import {
 	CHANNELS,
@@ -39,19 +42,25 @@ const RESTART_EXIT_CODE = 75;
 const EMERGENCY_CHECK_MS = 15 * 60 * 1000;
 
 const HELP = `fold-server ${VERSION}
-Runs Boltz-2 on this machine for Genetic Fold Predictor. Jobs too big for
-NVIDIA's hosted API are queued here, and you can check and edit them on the site.
+Runs Boltz-2 on this machine for Genetic Fold Predictor. Supports multi-GPU
+workers, local MSA servers, ligands/affinity, constraints, templates, multi-user
+tokens, and reproducible ZIP bundles.
 
 Usage:
-  fold-server start [options]   Start the server and print the link to paste into the site
-  fold-server link [options]    Print the link again
-  fold-server jobs [options]    List jobs
+  fold-server start [options]       Start the server and print the link to paste into the site
+  fold-server link [options]        Print the link again
+  fold-server jobs [options]        List jobs
+  fold-server submit <file> [--name <name>]
+                                    Queue a .yaml (Boltz-2) or .fasta/.fa file into the local server
+  fold-server export <id> [out.zip] Export a completed job's full reproducibility ZIP bundle
+  fold-server cancel <id>           Cancel a queued job in the local store
+  fold-server retry <id>            Requeue a failed or cancelled job
+  fold-server user add <name>       Create a per-user access token and print their link
+  fold-server user list             List configured lab users
+  fold-server user revoke <name>    Revoke a user's access token
   fold-server update [--channel stable|nightly]
-                                Install the latest release on your channel (restart the server
-                                afterwards); --channel switches channel and is remembered.
-                                stable gets full releases, nightly also gets builds from main.
-                                A running server installs emergency releases by itself
-  fold-server token --rotate    Make a new token (old links stop working)
+                                    Install the latest release on your channel (restart afterwards)
+  fold-server token --rotate        Make a new admin token (old admin links stop working)
 
 Options:
   --port <n>          Port for the API the site talks to (default 8765)
@@ -61,16 +70,22 @@ Options:
   --no-ui             Do not serve the status page
   --no-emergency-updates
                       Do not install emergency releases automatically
-  --channel <name>    Update channel: stable (full releases) or nightly (also builds from main);
-                      remembered (default: the channel of the running version)
+  --channel <name>    Update channel: stable or nightly; remembered
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
   --boltz <cmd>       The boltz command (default "boltz")
   --cpu               Run Boltz on the CPU instead of a GPU (much slower)
+  --gpus <list>       Comma-separated GPU IDs for parallel workers (e.g. "0,1,2,3"; sets CUDA_VISIBLE_DEVICES)
+  --workers <n>       Number of concurrent worker slots when --gpus is not given (default 1)
   --max-memory <size> Most RAM one Boltz job may use, as a percentage of RAM or a size like 6G
                       (default 75%; "off" for no limit). Memory over it goes to swap. Linux only
-  --msa-server        Build MSAs with the public ColabFold server (sends sequences off this machine)
+  --msa-server        Build MSAs with an MSA server by default (public ColabFold unless --msa-server-url is set)
+  --msa-server-url <url>
+                      Custom/local MMseqs2 ColabFold server URL (implies private local MSAs when --msa-server is on)
+  --msa-pairing-strategy <greedy|complete>
+                      MSA pairing strategy for complexes (default: Boltz default)
+  --name <name>       Job name for 'fold-server submit'
   -h, --help          Show this help
   -v, --version       Show the version
 `;
@@ -80,7 +95,6 @@ type BunServe = (options: {
 	port: number;
 	hostname: string;
 	idleTimeout: number;
-	maxRequestBodySize?: number;
 	fetch: (request: Request) => Promise<Response>;
 }) => { port: number; stop: () => void };
 
@@ -118,8 +132,13 @@ const { values, positionals } = (() => {
 				"data-dir": { type: "string" },
 				boltz: { type: "string", default: "boltz" },
 				cpu: { type: "boolean", default: false },
+				gpus: { type: "string" },
+				workers: { type: "string" },
 				"msa-server": { type: "boolean", default: false },
+				"msa-server-url": { type: "string" },
+				"msa-pairing-strategy": { type: "string" },
 				"max-memory": { type: "string", default: "75%" },
+				name: { type: "string" },
 				rotate: { type: "boolean", default: false },
 				channel: { type: "string" },
 				help: { type: "boolean", short: "h", default: false },
@@ -140,21 +159,46 @@ const emergencyUpdates = !values["no-emergency-updates"];
 const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
 const channelFlag = values.channel as Channel | undefined;
 if (channelFlag !== undefined && !CHANNELS.includes(channelFlag)) fail(`--channel must be ${CHANNELS.join(" or ")}`);
-
-function shownHost(host: string): string {
-	return host === "0.0.0.0" || host === "::" ? "localhost" : host;
+const pairingFlag = values["msa-pairing-strategy"];
+if (pairingFlag !== undefined && pairingFlag !== "greedy" && pairingFlag !== "complete") {
+	fail("--msa-pairing-strategy must be greedy or complete");
 }
 
 function apiBase(publicUrl: string | undefined): string {
-	return publicUrl || `http://${bracket(shownHost(values.host))}:${port}`;
+	if (publicUrl) return publicUrl;
+	const shown = values.host === "0.0.0.0" || values.host === "::" ? "localhost" : values.host;
+	return `http://${bracket(shown)}:${port}`;
 }
 
-function printLink(token: string, publicUrl: string | undefined) {
-	console.log(`\nPaste this link into Genetic Fold Predictor (My server):\n\n  ${serverLink(apiBase(publicUrl), token)}\n`);
+function printLink(token: string, publicUrl: string | undefined, label = "Paste this link into Genetic Fold Predictor (My server):") {
+	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token)}\n`);
 	if (!publicUrl) {
 		console.log("Using the site from another device? Put this server behind an https:// tunnel");
 		console.log("(for example Tailscale or a Cloudflare tunnel) and pass --public-url.\n");
 	}
+}
+
+function resolveWorkers(): { workers: (string | undefined)[]; gpus: string[] } {
+	if (values.gpus) {
+		const gpus = values.gpus
+			.split(",")
+			.map((s) => s.trim())
+			.filter(Boolean);
+		if (gpus.length === 0) fail("--gpus must be a comma-separated list of GPU IDs such as 0,1");
+		return { workers: gpus, gpus };
+	}
+	if (values.workers) {
+		const count = Number(values.workers);
+		if (!Number.isInteger(count) || count < 1 || count > 64) fail("--workers must be an integer from 1 to 64");
+		return { workers: Array.from({ length: count }, () => undefined), gpus: [] };
+	}
+	return { workers: [undefined], gpus: [] };
+}
+
+function resolveMsaMode(): ServerMsaMode {
+	if (!values["msa-server"]) return "none";
+	if (values["msa-server-url"]) return "local";
+	return "public-colabfold";
 }
 
 async function runUpdate() {
@@ -175,24 +219,107 @@ async function runUpdate() {
 	console.log(`Installed ${release.version}. Restart the server to use it (systemctl --user restart fold-server if it runs as a service).`);
 }
 
+function runUserCommand() {
+	const sub = positionals[1];
+	const config = loadConfig(dir);
+	const users = { ...(config.users ?? {}) };
+	if (sub === "list") {
+		const names = Object.keys(users).sort();
+		if (names.length === 0) console.log("No per-user tokens configured.");
+		for (const name of names) console.log(name);
+		return;
+	}
+	if (sub === "add") {
+		const username = (positionals[2] ?? "").trim();
+		if (!/^[A-Za-z0-9._-]{1,40}$/.test(username)) {
+			fail("usage: fold-server user add <username> (letters, numbers, ., _, -)");
+		}
+		const token = newToken();
+		users[username] = token;
+		saveConfig(dir, { ...config, users });
+		printLink(token, publicUrlFlag ?? config.publicUrl, `Created link for user "${username}" (restart server to apply):`);
+		return;
+	}
+	if (sub === "revoke") {
+		const username = (positionals[2] ?? "").trim();
+		if (!username || !(username in users)) fail(`no user named "${username}"`);
+		delete users[username];
+		saveConfig(dir, { ...config, users });
+		console.log(`Revoked token for "${username}". Restart the server to apply.`);
+		return;
+	}
+	fail("usage: fold-server user <add <name>|list|revoke <name>>");
+}
+
+function runSubmit() {
+	const file = positionals[1];
+	if (!file) fail("usage: fold-server submit <file.yaml|file.fasta> [--name <name>]");
+	const text = readFileSync(file, "utf8");
+	const lower = file.toLowerCase();
+	const defaultName = values.name || basename(file).replace(/\.(yaml|yml|fasta|fa|faa|fna)$/i, "");
+	const store = new JobStore(dir);
+	if (lower.endsWith(".yaml") || lower.endsWith(".yml")) {
+		const parsed = parseBoltzYaml(text);
+		if (parsed.chains.length === 0) fail("no chains found in YAML file");
+		const job = store.create(defaultName.slice(0, 100), parsed.chains, {
+			constraints: parsed.constraints.length > 0 ? parsed.constraints : undefined,
+		});
+		console.log(`Queued ${job.id}  ${job.name}  (${job.chains.length} chains)`);
+		return;
+	}
+	const entries = parseFasta(text);
+	if (entries.length === 0) fail("no sequences found in FASTA file");
+	const chains = entries.map((e, i) => ({
+		id: String.fromCharCode(65 + i),
+		type: e.type,
+		sequence: e.sequence,
+	}));
+	const job = store.create(defaultName.slice(0, 100), chains);
+	console.log(`Queued ${job.id}  ${job.name}  (${job.chains.length} chains, ${jobResidues(job)} residues)`);
+}
+
+function runExport() {
+	const id = positionals[1];
+	if (!id) fail("usage: fold-server export <job-id> [out.zip]");
+	const store = new JobStore(dir, { readOnly: true });
+	const job = store.get(id);
+	if (!job) fail(`job "${id}" not found`);
+	if (job.status !== "done") fail(`job "${id}" is ${job.status}, not done`);
+	const bundle = store.readBundle(id);
+	if (!bundle) fail(`result for job "${id}" is missing`);
+	const models =
+		bundle.models && bundle.models.length > 0
+			? bundle.models
+			: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
+	const zip = buildResultBundle({ name: job.name, models, yaml: bundle.yaml, provenance: bundle.provenance });
+	const outPath = positionals[2] || `${job.name.replace(/[\\/:*?"<>|\s]+/g, "_") || job.id}.zip`;
+	writeFileSync(outPath, zip);
+	console.log(`Wrote ${outPath} (${zip.length} bytes, ${models.length} model${models.length === 1 ? "" : "s"})`);
+}
+
 async function start() {
 	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
 	const log = new LogBuffer();
 	const config = loadConfig(dir);
-	const urlChanged = publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "");
-	const channelChanged = channelFlag !== undefined && channelFlag !== config.channel;
-	if (urlChanged) {
+	if (publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "")) {
 		if (publicUrlFlag) config.publicUrl = publicUrlFlag;
 		else delete config.publicUrl;
+		saveConfig(dir, config);
 	}
-	if (channelChanged) config.channel = channelFlag;
-	if (urlChanged || channelChanged) saveConfig(dir, config);
-	const { token, publicUrl } = config;
+	const { token, users } = config;
+	if (channelFlag && channelFlag !== config.channel) {
+		config.channel = channelFlag;
+		saveConfig(dir, config);
+	}
 	const channel = config.channel ?? channelOf(VERSION);
+	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const boltzFound = canRun(values.boltz);
 	if (!boltzFound) {
 		log.info(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
 	}
+
+	const { workers, gpus } = resolveWorkers();
+	const msaMode = resolveMsaMode();
 
 	const requestedLimit = (() => {
 		try {
@@ -213,24 +340,42 @@ async function start() {
 		command: values.boltz,
 		accelerator: values.cpu ? "cpu" : "gpu",
 		msaServer: values["msa-server"],
+		msaServerUrl: values["msa-server-url"],
+		msaPairingStrategy: pairingFlag as "greedy" | "complete" | undefined,
 		memoryLimit,
 		workDir: join(dir, "work"),
 		onOutput: (id, chunk) => log.output(`boltz ${id}`, chunk),
 		onExit: (id) => log.end(`boltz ${id}`),
 	});
-	const queue = new JobQueue(store, runner, (message) => log.info(message));
+	const queue = new JobQueue(store, runner, (message) => log.info(message), {
+		workers,
+		defaultMsaServer: values["msa-server"],
+	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
-	const handler = createHandler({ store, queue, token, origins, version: VERSION });
+	const handler = createHandler({
+		store,
+		queue,
+		token,
+		users,
+		origins,
+		version: VERSION,
+		msaMode,
+		gpus,
+	});
 
-	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, maxRequestBodySize: MAX_BODY_BYTES, fetch: handler });
-	log.info(`fold-server ${VERSION} API listening on ${bracket(values.host)}:${api.port}, data in ${dir}`);
+	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
+	log.info(
+		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${api.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
+	);
 	printLink(token, publicUrl);
 
 	let stopping = false;
 	let ui: { stop: () => void } | null = null;
+	let emergencyTimer: ReturnType<typeof setInterval> | null = null;
 
 	async function stop() {
 		stopping = true;
+		if (emergencyTimer) clearInterval(emergencyTimer);
 		api.stop();
 		ui?.stop();
 		await queue.close();
@@ -247,7 +392,7 @@ async function start() {
 
 	const canUpdate = isCompiledBinary(bun.main);
 	let update: UpdateStatus | null = null;
-	let updateStarting = false;
+	let updateCheck: Promise<void> | null = null;
 	const updating = () => update !== null && ["installing", "waiting", "restarting"].includes(update.phase);
 	const runningName = () => {
 		const id = queue.runningId();
@@ -303,41 +448,39 @@ async function start() {
 	}
 
 	async function checkForEmergency() {
-		if (!canUpdate || stopping || updateStarting) return;
-		updateStarting = true;
-		let toInstall: { release: Release; emergency: Emergency } | null = null;
-		try {
-			const { release, emergency } = await check();
-			lastCheckError = "";
-			if (!release) return;
-			if (!emergency || !emergencyUpdates) {
-				if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
-				announced = true;
-				return;
-			}
-			if (update && updating()) {
-				if (emergency === 1 && update.emergency !== 1) {
-					log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
-					update = { ...update, emergency: 1 };
-					if (update.phase === "waiting") await stopRunningJob();
-				}
-				return;
-			}
-			if (update?.phase === "manual" && update.version === release.version) return;
-			update = { phase: "installing", version: release.version, emergency };
-			toInstall = { release, emergency };
-		} finally {
-			updateStarting = false;
+		if (!canUpdate || stopping) return;
+		const { release, emergency } = await check();
+		lastCheckError = "";
+		if (!release) return;
+		if (!emergency || !emergencyUpdates) {
+			if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
+			announced = true;
+			return;
 		}
-		await install(toInstall.release, toInstall.emergency);
+		if (update && updating()) {
+			if (emergency === 1 && update.emergency !== 1) {
+				log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
+				update = { ...update, emergency: 1 };
+				if (update.phase === "waiting") await stopRunningJob();
+			}
+			return;
+		}
+		if (update?.phase === "manual" && update.version === release.version) return;
+		update = { phase: "installing", version: release.version, emergency };
+		await install(release, emergency);
 	}
 
 	function watchForEmergencies() {
-		checkForEmergency().catch((error: unknown) => {
-			const message = errorText(error);
-			if (message !== lastCheckError) log.info(`Could not check for emergency updates: ${message}`);
-			lastCheckError = message;
-		});
+		if (updateCheck) return;
+		updateCheck = checkForEmergency()
+			.catch((error: unknown) => {
+				const message = errorText(error);
+				if (message !== lastCheckError) log.info(`Could not check for emergency updates: ${message}`);
+				lastCheckError = message;
+			})
+			.finally(() => {
+				updateCheck = null;
+			});
 	}
 
 	if (!values["no-ui"]) {
@@ -357,6 +500,9 @@ async function start() {
 					found: boltzFound,
 					accelerator: values.cpu ? "cpu" : "gpu",
 					msaServer: values["msa-server"],
+					msaMode,
+					workers: workers.length,
+					gpus,
 					memoryLimit: memoryLimit ?? null,
 				},
 				system: systemStats(),
@@ -374,22 +520,18 @@ async function start() {
 			},
 			update: async () => {
 				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
-				if (updateStarting || updating()) throw new Error("An update is already running.");
-				updateStarting = true;
-				try {
-					const { release } = await check();
-					if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
-					update = { phase: "installing", version: release.version, emergency: 0 };
-					void install(release, 0);
-					return { version: release.version };
-				} finally {
-					updateStarting = false;
-				}
+				if (updating()) throw new Error("An update is already running.");
+				const { release } = await check();
+				if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
+				update = { phase: "installing", version: release.version, emergency: 0 };
+				void install(release, 0);
+				return { version: release.version };
 			},
 		});
 		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
 		ui = uiServer;
-		log.info(`Status page: http://${bracket(shownHost(values["ui-host"]))}:${uiServer.port}`);
+		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];
+		log.info(`Status page: http://${bracket(uiShown)}:${uiServer.port}`);
 	}
 
 	queue.wake();
@@ -398,12 +540,12 @@ async function start() {
 		log.info(`Following the ${channel} update channel.`);
 		if (!emergencyUpdates) log.info("Emergency updates are off (--no-emergency-updates).");
 		watchForEmergencies();
-		setInterval(watchForEmergencies, EMERGENCY_CHECK_MS);
+		emergencyTimer = setInterval(watchForEmergencies, EMERGENCY_CHECK_MS);
 	}
 
 	const shutdown = async () => {
 		if (stopping) process.exit(1);
-		log.info("Stopping; a running job goes back in the queue.");
+		log.info("Stopping; any running jobs go back in the queue.");
 		await stop();
 		process.exit(0);
 	};
@@ -422,13 +564,39 @@ if (values.version) {
 } else if (command === "link") {
 	const config = loadConfig(dir);
 	printLink(config.token, publicUrlFlag ?? config.publicUrl);
+} else if (command === "user") {
+	runUserCommand();
+} else if (command === "submit") {
+	runSubmit();
+} else if (command === "export") {
+	runExport();
+} else if (command === "cancel") {
+	const id = positionals[1];
+	if (!id) fail("usage: fold-server cancel <job-id>");
+	const store = new JobStore(dir);
+	const job = store.get(id);
+	if (!job) fail(`job "${id}" not found`);
+	if (job.status === "done") fail(`job "${id}" is already done`);
+	store.update(id, { status: "cancelled", finishedAt: new Date().toISOString() });
+	console.log(`Cancelled ${id}`);
+} else if (command === "retry") {
+	const id = positionals[1];
+	if (!id) fail("usage: fold-server retry <job-id>");
+	const store = new JobStore(dir);
+	const job = store.get(id);
+	if (!job) fail(`job "${id}" not found`);
+	if (job.status === "done") fail(`job "${id}" is already done`);
+	store.update(id, { status: "queued", startedAt: undefined, finishedAt: undefined, error: undefined });
+	console.log(`Requeued ${id}`);
 } else if (command === "jobs") {
 	const jobs = new JobStore(dir, { readOnly: true }).list();
 	if (jobs.length === 0) console.log("No jobs.");
 	for (const job of jobs) {
-		const residues = job.chains.reduce((sum, chain) => sum + chain.sequence.length, 0);
+		const residues = jobResidues(job);
 		const where = job.position !== undefined ? ` (#${job.position + 1} in line)` : "";
-		console.log(`${job.id}  ${job.status.padEnd(7)}${where}  ${job.name}  ${job.chains.length} chains, ${residues} residues`);
+		const owner = job.owner ? ` [${job.owner}]` : "";
+		const metrics = job.summary?.ptm !== undefined ? `  pTM=${job.summary.ptm.toFixed(2)}` : "";
+		console.log(`${job.id}  ${job.status.padEnd(9)}${where}  ${job.name}${owner}  ${job.chains.length} chains, ${residues} residues${metrics}`);
 		if (job.error) console.log(`    ${job.error}`);
 	}
 } else if (command === "update") {

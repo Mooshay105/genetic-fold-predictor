@@ -1,10 +1,19 @@
 import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { Job, JobChain } from "../../utils/fold-server-api";
+import { Job, JobChain, JobStructure } from "../../utils/fold-server-api";
+import { Constraint, PredictionOptions, TemplateInput } from "../../utils/types";
 
 /** Fields a job store can change on a job. */
 export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position">>;
+
+/** Extra optional inputs when creating a job. */
+export type CreateJobExtras = {
+	options?: PredictionOptions;
+	constraints?: Constraint[];
+	templates?: TemplateInput[];
+	owner?: string;
+};
 
 /** Options for opening a job store. */
 export type JobStoreOptions = {
@@ -13,9 +22,9 @@ export type JobStoreOptions = {
 };
 
 /**
- * Keeps jobs in `jobs.json` and finished structures in `results/<id>.cif`
- * inside the data directory. Writes go through a temporary file and a rename,
- * so a crash never leaves a half-written `jobs.json`.
+ * Keeps jobs in `jobs.json` and finished structures/bundles in `results/<id>.cif`
+ * and `results/<id>.bundle.json` inside the data directory. Writes go through a
+ * temporary file and a rename, so a crash never leaves a half-written `jobs.json`.
  */
 export class JobStore {
 	private jobs = new Map<string, Job>();
@@ -40,7 +49,7 @@ export class JobStore {
 			if (Array.isArray(parsed)) saved = parsed;
 		} catch {}
 		for (const job of saved) {
-			this.jobs.set(job.id, !this.readOnly && job.status === "running" ? { ...job, status: "queued" } : job);
+			this.jobs.set(job.id, !this.readOnly && job.status === "running" ? { ...job, status: "queued", progress: undefined } : job);
 		}
 	}
 
@@ -54,7 +63,7 @@ export class JobStore {
 		return job && this.withPosition(job);
 	}
 
-	create(name: string, chains: JobChain[]): Job {
+	create(name: string, chains: JobChain[], extras: CreateJobExtras = {}): Job {
 		this.assertWritable();
 		const now = new Date().toISOString();
 		const job: Job = {
@@ -62,6 +71,10 @@ export class JobStore {
 			name,
 			status: "queued",
 			chains,
+			...(extras.options ? { options: extras.options } : {}),
+			...(extras.constraints ? { constraints: extras.constraints } : {}),
+			...(extras.templates ? { templates: extras.templates } : {}),
+			...(extras.owner ? { owner: extras.owner } : {}),
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -83,6 +96,14 @@ export class JobStore {
 		return this.withPosition(next);
 	}
 
+	/** Updates transient live progress in memory without rewriting `jobs.json` on every progress bar tick. */
+	setProgress(id: string, progress: Job["progress"]) {
+		const job = this.jobs.get(id);
+		if (!job || job.status !== "running") return;
+		if (progress) job.progress = progress;
+		else delete job.progress;
+	}
+
 	delete(id: string): boolean {
 		this.assertWritable();
 		const job = this.jobs.get(id);
@@ -90,6 +111,7 @@ export class JobStore {
 		this.jobs.delete(id);
 		this.commit(id, job);
 		rmSync(this.resultPath(id), { force: true });
+		rmSync(this.bundlePath(id), { force: true });
 		return true;
 	}
 
@@ -110,11 +132,29 @@ export class JobStore {
 		writeFileSync(this.resultPath(id), text);
 	}
 
+	writeBundle(id: string, bundle: JobStructure) {
+		this.assertWritable();
+		writeFileSync(this.resultPath(id), bundle.text);
+		const temp = `${this.bundlePath(id)}.tmp`;
+		writeFileSync(temp, JSON.stringify(bundle));
+		renameSync(temp, this.bundlePath(id));
+	}
+
 	readResult(id: string): string | undefined {
 		try {
 			return readFileSync(this.resultPath(id), "utf8");
 		} catch {
 			return undefined;
+		}
+	}
+
+	readBundle(id: string): JobStructure | undefined {
+		try {
+			return JSON.parse(readFileSync(this.bundlePath(id), "utf8")) as JobStructure;
+		} catch {
+			const text = this.readResult(id);
+			if (text === undefined) return undefined;
+			return { text, format: "cif" };
 		}
 	}
 
@@ -134,6 +174,10 @@ export class JobStore {
 
 	private resultPath(id: string) {
 		return join(this.results, `${id}.cif`);
+	}
+
+	private bundlePath(id: string) {
+		return join(this.results, `${id}.bundle.json`);
 	}
 
 	private queue(): Job[] {

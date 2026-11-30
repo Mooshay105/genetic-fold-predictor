@@ -223,6 +223,8 @@ test("rejects PATCH with 409 or 404 when the job completes or disappears during 
 	const fakeQueue = {
 		wake() {},
 		runningId: () => running,
+		runningIds: () => (running ? [running] : []),
+		isRunning: (id: string) => running === id,
 		async stop(id: string) {
 			if (running !== id) return;
 			running = undefined;

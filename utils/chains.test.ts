@@ -59,23 +59,34 @@ test("RNA chains get no MSA and count as nucleotides", () => {
 });
 
 test("every molecule type has a label, unit, placeholder and alphabet", () => {
-	const types: MoleculeType[] = ["protein", "dna", "rna"];
+	const types: MoleculeType[] = ["protein", "dna", "rna", "ligand"];
 	expect(Object.keys(MOLECULE_LABELS).sort()).toEqual([...types].sort());
 	for (const type of types) {
 		expect(MOLECULE_LABELS[type]).not.toBe("");
-		expect(["aa", "nt"]).toContain(MOLECULE_UNITS[type]);
+		expect(["aa", "nt", "ligand"]).toContain(MOLECULE_UNITS[type]);
 		const example = SEQUENCE_PLACEHOLDERS[type].replace("...", "");
 		expect(invalidResidues(type, example)).toEqual([]);
 		expect(VALID_RESIDUES[type].test("")).toBe(true);
 	}
 	expect(MOLECULE_UNITS.protein).toBe("aa");
 	expect(MOLECULE_UNITS.rna).toBe("nt");
+	expect(MOLECULE_UNITS.ligand).toBe("ligand");
 });
 
 test("names molecule types for messages", () => {
 	expect(moleculeName("protein")).toBe("protein");
 	expect(moleculeName("dna")).toBe("DNA");
 	expect(moleculeName("rna")).toBe("RNA");
+	expect(moleculeName("ligand")).toBe("ligand");
+});
+
+test("supports ligand SMILES/CCD cleaning and validation plus FASTA header stripping", () => {
+	expect(cleanSequence(">sp|P01308\nMGR EE\n", "protein")).toBe("MGREE");
+	expect(cleanSequence("  c1ccccc1 ", "ligand", "smiles")).toBe("c1ccccc1");
+	expect(cleanSequence(" atp ", "ligand", "ccd")).toBe("ATP");
+	expect(invalidResidues("ligand", "ATP", "ccd")).toEqual([]);
+	expect(invalidResidues("ligand", "TOOLONG", "ccd")).toEqual(["(>5 chars)"]);
+	expect(invalidResidues("ligand", "CC(=O)Oc1ccccc1C(=O)O", "smiles")).toEqual([]);
 });
 
 test("tells DNA and RNA apart by T and U", () => {
