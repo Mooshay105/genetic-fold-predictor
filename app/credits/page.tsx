@@ -1,6 +1,5 @@
 import type { Metadata } from "next";
 import { ThemedPage } from "../components/themed-page";
-import { PRESETS } from "@/utils/presets";
 
 export const metadata: Metadata = {
 	title: "Credits - Genetic Fold Predictor",
@@ -49,32 +48,21 @@ export default function Credits() {
 			<section className="mt-4">
 				<h2 className="text-xl font-bold text-center">Data</h2>
 				<p className="text-center">
-					The data for the protein presets is collected from the NIH and UniProt.
+					Protein search results and sequences come from{" "}
+					<a href="https://www.uniprot.org" target="_blank" rel="noreferrer" className="underline">
+						UniProt
+					</a>{" "}
+					(The UniProt Consortium), used under the{" "}
+					<a
+						href="https://creativecommons.org/licenses/by/4.0/"
+						target="_blank"
+						rel="noreferrer"
+						className="underline"
+					>
+						CC BY 4.0
+					</a>{" "}
+					licence.
 				</p>
-				<div className="overflow-x-auto mt-2">
-					<table className="mx-auto">
-						<thead>
-							<tr className="border-b border-line">
-								<th className="px-2 text-left">Name</th>
-								<th className="px-2 text-left">Link</th>
-								<th className="px-2">From</th>
-							</tr>
-						</thead>
-						<tbody>
-							{PRESETS.map((preset) => (
-								<tr key={preset.name}>
-									<td className="px-2 border-r border-line">{preset.name}</td>
-									<td className="px-2 border-r border-line underline break-all">
-										<a href={preset.link} target="_blank" rel="noreferrer">
-											{preset.link}
-										</a>
-									</td>
-									<td className="px-2 text-center whitespace-nowrap">{preset.from}</td>
-								</tr>
-							))}
-						</tbody>
-					</table>
-				</div>
 			</section>
 		</ThemedPage>
 	);

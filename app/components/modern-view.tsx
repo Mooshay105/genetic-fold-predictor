@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useState } from "react";
 import { MoleculeViewer } from "./molecule-viewer";
 import { useModal } from "./use-modal";
+import { useUniprotSearch } from "./use-uniprot-search";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { useTheme } from "./theme";
 import {
@@ -13,7 +14,7 @@ import {
 	invalidResidues,
 	moleculeName,
 } from "@/utils/chains";
-import { presetSummary, searchPresets } from "@/utils/presets";
+import { uniprotEntryUrl } from "@/utils/uniprot";
 import { Model } from "@/utils/actions";
 import { SERVER_GUIDE_URL, describeJob, jobResidues } from "@/utils/fold-server-api";
 import { VIEWER_BACKGROUND } from "@/utils/theme";
@@ -91,24 +92,22 @@ function TypeSelect({
 	);
 }
 
-function PresetDialog({ p }: { p: Predictor }) {
-	const [query, setQuery] = useState("");
-	const [modalRef, onBackdropClick] = useModal(p.presetsOpen, () =>
-		p.setPresetsOpen(false),
-	);
-	const presets = searchPresets(query);
+function UniprotDialog({ p }: { p: Predictor }) {
+	const [text, setText] = useState("");
+	const [modalRef, onBackdropClick] = useModal(p.searchOpen, () => p.setSearchOpen(false));
+	const search = useUniprotSearch(text);
 
 	return (
 		<dialog
 			ref={modalRef}
 			onClick={onBackdropClick}
-			className="m-auto w-[min(40rem,calc(100vw-2rem))] max-h-[80vh] border-2 border-line rounded-2xl bg-background text-font-color p-0 backdrop:bg-black/70"
+			className="m-auto w-[min(40rem,calc(100vw-2rem))] max-h-[80vh] overflow-hidden border-2 border-line rounded-2xl bg-background text-font-color p-0 backdrop:bg-black/70"
 		>
-			<div className="flex flex-col max-h-[80vh] p-3 gap-2">
+			<div className="flex flex-col max-h-[calc(80vh-4px)] p-3 gap-2">
 				<div className="flex flex-row justify-between items-center">
-					<h2 className="text-xl font-bold">Protein Preset Selector</h2>
+					<h2 className="text-xl font-bold">Search UniProt</h2>
 					<button
-						onClick={() => p.setPresetsOpen(false)}
+						onClick={() => p.setSearchOpen(false)}
 						aria-label="Close"
 						className="rounded p-1 hover:bg-line/10 cursor-pointer"
 					>
@@ -118,31 +117,62 @@ function PresetDialog({ p }: { p: Predictor }) {
 				<input
 					type="search"
 					data-autofocus
-					value={query}
-					onChange={(event) => setQuery(event.target.value)}
-					placeholder="Search presets, e.g. insulin or E. coli"
+					value={text}
+					onChange={(event) => setText(event.target.value)}
+					placeholder="Protein name, gene or accession, e.g. insulin human or P01308"
+					aria-label="Search UniProt"
 					className={control}
 				/>
-				<ul className="overflow-y-auto flex flex-col gap-1 pr-1">
-					{presets.map((preset) => (
-						<li key={preset.name}>
+				<ul className="overflow-y-auto flex flex-col gap-1 pr-1" aria-busy={search.loading}>
+					{search.results.map((entry) => (
+						<li key={entry.accession} className="flex flex-row items-stretch gap-1">
 							<button
-								onClick={() => p.addPreset(preset)}
-								className="w-full text-left rounded px-2 py-1 hover:bg-line/10 focus-visible:bg-line/10 flex flex-row justify-between gap-4 cursor-pointer"
+								onClick={() => p.addUniprotEntry(entry)}
+								className="flex-1 min-w-0 text-left rounded px-2 py-1 hover:bg-line/10 focus-visible:bg-line/10 flex flex-row justify-between gap-4 cursor-pointer"
 							>
-								<span>{preset.name}</span>
+								<span className="min-w-0">
+									<span className="block truncate">{entry.name}</span>
+									<span className="block truncate text-secondary-font-color text-sm italic">
+										{entry.organism}
+									</span>
+								</span>
 								<span className="text-secondary-font-color whitespace-nowrap">
-									{presetSummary(preset)} · {preset.from}
+									{entry.sequence.length} aa · {entry.accession}
 								</span>
 							</button>
+							<a
+								href={uniprotEntryUrl(entry)}
+								target="_blank"
+								rel="noreferrer"
+								aria-label={`Open ${entry.accession} on UniProt`}
+								className="rounded px-2 flex items-center text-secondary-font-color hover:bg-line/10 underline text-sm"
+							>
+								View
+							</a>
 						</li>
 					))}
-					{presets.length === 0 && (
+					{search.query === "" && (
 						<li className="text-secondary-font-color px-2 py-4 text-center">
-							No presets match “{query}”.
+							Search reviewed UniProtKB entries by name, gene or organism, or paste an accession.
+						</li>
+					)}
+					{search.loading && (
+						<li className="text-secondary-font-color px-2 py-4 text-center">Searching UniProt...</li>
+					)}
+					{search.error !== "" && (
+						<li role="alert" className="text-red-600 px-2 py-4 text-center">
+							{search.error}
+						</li>
+					)}
+					{search.query !== "" && !search.loading && search.error === "" && search.results.length === 0 && (
+						<li className="text-secondary-font-color px-2 py-4 text-center">
+							No UniProt entries match “{search.query}”.
 						</li>
 					)}
 				</ul>
+				<p className="text-secondary-font-color text-xs">
+					Data from UniProt, licensed under CC BY 4.0.
+				</p>
 			</div>
 		</dialog>
 	);
@@ -302,7 +332,7 @@ export function ModernView({ p }: { p: Predictor }) {
 				<ol className="flex flex-col gap-2 px-3 py-2 md:flex-1 md:overflow-y-auto">
 					{p.inputs.length === 0 && (
 						<li className="text-[#5a5a5a] text-center my-auto py-8">
-							Type a sequence below, or press Load Preset to try an example.
+							Type a sequence below, or press Search UniProt to find a protein.
 						</li>
 					)}
 					{p.inputs.map((input, index) => {
@@ -447,11 +477,11 @@ export function ModernView({ p }: { p: Predictor }) {
 					</label>
 					<div className="flex flex-row flex-wrap gap-2">
 						<button
-							onClick={() => p.setPresetsOpen(true)}
+							onClick={() => p.setSearchOpen(true)}
 							disabled={p.loading}
 							className={`${button} flex-1`}
 						>
-							Load Preset
+							Search UniProt
 						</button>
 						<button
 							onClick={() => p.setServerOpen(true)}
@@ -589,7 +619,7 @@ export function ModernView({ p }: { p: Predictor }) {
 				</div>
 			</section>
 
-			<PresetDialog p={p} />
+			<UniprotDialog p={p} />
 			<ServerDialog p={p} />
 		</main>
 	);

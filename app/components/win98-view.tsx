@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { MoleculeViewer } from "./molecule-viewer";
 import { useModal } from "./use-modal";
+import { useUniprotSearch } from "./use-uniprot-search";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { useTheme } from "./theme";
 import {
@@ -16,8 +17,8 @@ import {
 	MenuBar,
 	TitleBar,
 } from "./win98";
-import { MOLECULE_LABELS, Preset, SEQUENCE_PLACEHOLDERS, invalidResidues, moleculeName } from "@/utils/chains";
-import { presetSummary, searchPresets } from "@/utils/presets";
+import { MOLECULE_LABELS, SEQUENCE_PLACEHOLDERS, invalidResidues, moleculeName } from "@/utils/chains";
+import { UniprotEntry } from "@/utils/uniprot";
 import { Model } from "@/utils/actions";
 import { Job, SERVER_GUIDE_URL, describeJob, jobResidues } from "@/utils/fold-server-api";
 import { VIEWER_BACKGROUND } from "@/utils/theme";
@@ -91,14 +92,20 @@ function DialogWindow({
 	);
 }
 
-function PresetDialog({ p }: { p: Predictor }) {
-	const [query, setQuery] = useState("");
-	const [selected, setSelected] = useState<Preset | null>(null);
-	const presets = searchPresets(query);
-	const close = () => p.setPresetsOpen(false);
+function UniprotDialog({ p }: { p: Predictor }) {
+	const [text, setText] = useState("");
+	const [selected, setSelected] = useState<UniprotEntry | null>(null);
+	const search = useUniprotSearch(text);
+	const close = () => p.setSearchOpen(false);
+	const chosen = selected && search.results.some((entry) => entry.accession === selected.accession) ? selected : null;
+	let status = `${search.results.length} entr${search.results.length === 1 ? "y" : "ies"} - Data: UniProt (CC BY 4.0)`;
+	if (search.query === "") status = "Type a protein name, gene or accession.";
+	else if (search.loading) status = "Searching UniProt...";
+	else if (search.error !== "") status = search.error;
+	else if (chosen) status = chosen.organism !== "" ? `${chosen.organism} - ${chosen.accession}` : chosen.accession;
 
 	return (
-		<DialogWindow title="Load Preset" open={p.presetsOpen} onClose={close} width="min(480px, calc(100vw - 16px))">
+		<DialogWindow title="Search UniProt" open={p.searchOpen} onClose={close} width="min(560px, calc(100vw - 16px))">
 			<div className="flex flex-col gap-2">
 				<label className="flex flex-row items-center gap-2">
 					<span>
@@ -107,40 +114,45 @@ function PresetDialog({ p }: { p: Predictor }) {
 					<input
 						type="text"
 						data-autofocus
-						value={query}
-						onChange={(event) => setQuery(event.target.value)}
+						value={text}
+						onChange={(event) => setText(event.target.value)}
+						placeholder="insulin human, P01308"
 						className="w98-field flex-1"
 					/>
 				</label>
 				<div className="w98-sunken bg-white">
-					<div className="grid grid-cols-[1fr_auto] bg-[var(--w98-face)]">
+					<div className="grid grid-cols-[1fr_9.5rem_4.5rem] bg-[var(--w98-face)]">
 						<span className="w98-btn !min-w-0 !px-1 text-left">Name</span>
-						<span className="w98-btn !min-w-0 !px-1 text-left w-36">Size</span>
+						<span className="w98-btn !min-w-0 !px-1 text-left">Organism</span>
+						<span className="w98-btn !min-w-0 !px-1 text-left">Size</span>
 					</div>
-					<ul role="listbox" aria-label="Presets" className="h-64 overflow-y-auto">
-						{presets.map((preset) => {
-							const isSelected = selected?.name === preset.name;
+					<ul role="listbox" aria-label="UniProt entries" aria-busy={search.loading} className="h-64 overflow-y-auto">
+						{search.results.map((entry) => {
+							const isSelected = chosen?.accession === entry.accession;
 							return (
-								<li key={preset.name} role="option" aria-selected={isSelected}>
+								<li key={entry.accession} role="option" aria-selected={isSelected}>
 									<button
-										className={`w98-list-item w-full grid grid-cols-[1fr_auto] gap-2 ${isSelected ? "!bg-[var(--w98-select)] !text-white" : ""}`}
-										onClick={() => setSelected(preset)}
-										onDoubleClick={() => p.addPreset(preset)}
+										className={`w98-list-item w-full grid grid-cols-[1fr_9.5rem_4.5rem] ${isSelected ? "!bg-[var(--w98-select)] !text-white" : ""}`}
+										onClick={() => setSelected(entry)}
+										onDoubleClick={() => p.addUniprotEntry(entry)}
 									>
-										<span className="truncate">{preset.name}</span>
-										<span className="w-34 truncate">{presetSummary(preset)}</span>
+										<span className="truncate pr-2">{entry.name}</span>
+										<span className="truncate pr-2">{entry.organism}</span>
+										<span className="truncate">{entry.sequence.length} aa</span>
 									</button>
 								</li>
 							);
 						})}
-						{presets.length === 0 && <li className="p-2 text-[var(--w98-shadow)]">No presets match.</li>}
+						{search.query !== "" && !search.loading && search.error === "" && search.results.length === 0 && (
+							<li className="p-2 text-[var(--w98-shadow)]">No entries match.</li>
+						)}
 					</ul>
 				</div>
-				<p className="text-[var(--w98-shadow)] min-h-4">
-					{selected ? `Source: ${selected.from}` : `${presets.length} preset${presets.length === 1 ? "" : "s"}`}
+				<p className="text-[var(--w98-shadow)] min-h-4 truncate" role={search.error !== "" ? "alert" : undefined}>
+					{status}
 				</p>
 				<div className="flex flex-row justify-end gap-2">
-					<button className="w98-btn w98-btn-default" disabled={selected === null} onClick={() => selected && p.addPreset(selected)}>
+					<button className="w98-btn w98-btn-default" disabled={chosen === null} onClick={() => chosen && p.addUniprotEntry(chosen)}>
 						OK
 					</button>
 					<button className="w98-btn" onClick={close}>
@@ -364,7 +376,7 @@ export function Win98View({ p }: { p: Predictor }) {
 		{
 			label: "File",
 			items: [
-				{ label: "Load Preset...", hint: "Ctrl+O", onSelect: () => p.setPresetsOpen(true), disabled: busy },
+				{ label: "Search UniProt...", hint: "Ctrl+O", onSelect: () => p.setSearchOpen(true), disabled: busy },
 				{ separator: true },
 				{ label: "Export Image (PNG)", onSelect: p.downloadPng, disabled: !p.hasViewer },
 				{ label: `Export Structure (${p.structureExtension.toUpperCase()})`, onSelect: p.downloadStructure, disabled: p.structure === null },
@@ -438,7 +450,7 @@ export function Win98View({ p }: { p: Predictor }) {
 		},
 	];
 
-	const shortcuts = useRef({ predict: () => {}, openPresets: () => {} });
+	const shortcuts = useRef({ predict: () => {}, openSearch: () => {} });
 	useEffect(() => {
 		shortcuts.current = {
 			predict: () => {
@@ -446,8 +458,8 @@ export function Win98View({ p }: { p: Predictor }) {
 				if (p.editingJob) p.saveJob();
 				else p.predict();
 			},
-			openPresets: () => {
-				if (!busy) p.setPresetsOpen(true);
+			openSearch: () => {
+				if (!busy) p.setSearchOpen(true);
 			},
 		};
 	});
@@ -459,7 +471,7 @@ export function Win98View({ p }: { p: Predictor }) {
 			}
 			if (event.ctrlKey && event.key.toLowerCase() === "o") {
 				event.preventDefault();
-				shortcuts.current.openPresets();
+				shortcuts.current.openSearch();
 			}
 		};
 		document.addEventListener("keydown", onKey);
@@ -492,7 +504,7 @@ export function Win98View({ p }: { p: Predictor }) {
 							</div>
 							<ol className="max-h-64 md:max-h-none md:flex-1 overflow-y-auto">
 								{p.inputs.length === 0 && (
-									<li className="p-2 text-[var(--w98-shadow)]">(none) - use File &gt; Load Preset or add a chain below.</li>
+									<li className="p-2 text-[var(--w98-shadow)]">(none) - use File &gt; Search UniProt or add a chain below.</li>
 								)}
 								{p.inputs.map((input, index) => {
 									const bad = invalidResidues(input.type, input.sequence);
@@ -563,8 +575,8 @@ export function Win98View({ p }: { p: Predictor }) {
 								))}
 							</select>
 						</label>
-						<button className="w98-btn" onClick={() => p.setPresetsOpen(true)} disabled={busy}>
-							Load Preset...
+						<button className="w98-btn" onClick={() => p.setSearchOpen(true)} disabled={busy}>
+							Search UniProt...
 						</button>
 						<button className="w98-btn" onClick={() => p.setServerOpen(true)} disabled={busy}>
 							My Server...
@@ -653,7 +665,7 @@ export function Win98View({ p }: { p: Predictor }) {
 				<span className="w-20 hidden sm:block">{MODEL_LABELS[p.model]}</span>
 			</div>
 
-			<PresetDialog p={p} />
+			<UniprotDialog p={p} />
 			<AboutDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
 			<ErrorDialog p={p} />
 			<NoticeDialog p={p} />

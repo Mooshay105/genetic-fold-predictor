@@ -1,23 +1,5 @@
 import { MoleculeType, PredictionInput } from "./types";
 
-/** A protein, DNA or RNA preset as stored in `public/protein-presets.json`. */
-export type Preset = {
-	/** Display name, also used as the default download file name. */
-	name: string;
-	/** Whether the preset holds several chains in `singleLetterAminoAcidChains`. */
-	multipleSingleLetterAminoAcidChains: boolean;
-	/** The single chain of a one-chain preset. */
-	singleLetterAminoAcidChain?: string;
-	/** The chains of a multi-chain preset. */
-	singleLetterAminoAcidChains?: string[];
-	/** Where the sequence came from. */
-	link: string;
-	/** The source organisation, such as NIH or UniProt. */
-	from: string;
-	/** Molecule type of every chain in the preset. */
-	type: string;
-};
-
 /** Letters a sequence may contain for each molecule type. */
 export const VALID_RESIDUES: Record<MoleculeType, RegExp> = {
 	protein: /^[ACDEFGHIKLMNPQRSTVWYUOBZXJ]*$/,
@@ -53,15 +35,6 @@ export const SEQUENCE_PLACEHOLDERS: Record<MoleculeType, string> = {
  */
 export function moleculeName(type: MoleculeType): string {
 	return type === "protein" ? "protein" : MOLECULE_LABELS[type];
-}
-
-/**
- * Reads a molecule type from untrusted text, such as a preset's `type` field.
- * @param value The text.
- * @returns The molecule type, or protein for anything unknown.
- */
-export function toMoleculeType(value: unknown): MoleculeType {
-	return value === "dna" || value === "rna" ? value : "protein";
 }
 
 /**
@@ -156,32 +129,6 @@ export function appendChain(
 ): PredictionInput[] {
 	const id = inputs.length === 0 ? "A" : nextChainId(inputs[inputs.length - 1].id);
 	return [...inputs, makeInput(type, sequence, id)];
-}
-
-/**
- * Lists the chains a preset contributes.
- * @param preset The preset.
- * @returns Its sequences, in order.
- */
-export function presetSequences(preset: Preset): string[] {
-	if (preset.multipleSingleLetterAminoAcidChains) {
-		return preset.singleLetterAminoAcidChains ?? [];
-	}
-	return preset.singleLetterAminoAcidChain ? [preset.singleLetterAminoAcidChain] : [];
-}
-
-/**
- * Appends every chain of a preset.
- * @param inputs The current inputs.
- * @param preset The preset to add.
- * @returns The inputs with the preset's chains added.
- */
-export function appendPreset(inputs: PredictionInput[], preset: Preset): PredictionInput[] {
-	const type = toMoleculeType(preset.type);
-	return presetSequences(preset).reduce(
-		(acc, sequence) => appendChain(acc, type, sequence),
-		inputs,
-	);
 }
 
 /**
