@@ -1,5 +1,11 @@
 import { expect, test } from "bun:test";
-import { LogBuffer } from "./log";
+import { LogBuffer, errorText } from "./log";
+
+test("errorText reads messages from errors and stringifies anything else", () => {
+	expect(errorText(new Error("boom"))).toBe("boom");
+	expect(errorText("plain")).toBe("plain");
+	expect(errorText(42)).toBe("42");
+});
 
 test("splits output into lines and keeps partial lines until they finish", () => {
 	const echoed: string[] = [];

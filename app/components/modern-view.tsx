@@ -194,7 +194,7 @@ function ServerDialog({ p }: { p: Predictor }) {
 								aria-label="Server link"
 								value={link}
 								onChange={(event) => setLink(event.target.value)}
-								placeholder="http://localhost:8765/?token=..."
+								placeholder="http://localhost:8765/#token=..."
 								className={`${control} flex-1 min-w-0`}
 							/>
 							<button type="submit" disabled={busy || link.trim() === ""} className={button}>

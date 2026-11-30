@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
@@ -134,4 +134,142 @@ test("finishing with nothing running resolves at once", async () => {
 	await queue.finishCurrent();
 	queue.wake();
 	expect(pending).toHaveLength(0);
+});
+
+test("marks the job failed and continues when writing the result throws", async () => {
+	const { store, queue, pending, logs } = setup();
+	const a = store.create("a", chains);
+	const b = store.create("b", chains);
+	let failFirst = true;
+	const realWrite = store.writeResult.bind(store);
+	store.writeResult = (id, text) => {
+		if (failFirst) {
+			failFirst = false;
+			throw new Error("disk full");
+		}
+		realWrite(id, text);
+	};
+	queue.wake();
+	pending[0].resolve("data_a");
+	await Bun.sleep(10);
+	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "disk full" });
+	expect(logs.some((line) => line.includes("failed: disk full"))).toBe(true);
+	expect(queue.runningId()).toBe(b.id);
+	pending[1].resolve("data_b");
+	await queue.idle();
+	expect(store.get(b.id)?.status).toBe("done");
+});
+
+test("marks the job failed when updating to done throws and avoids unhandled rejections", async () => {
+	const { store, queue, pending, logs } = setup();
+	const a = store.create("a", chains);
+	const realUpdate = store.update.bind(store);
+	store.update = (id, patch) => {
+		if (patch.status === "done") throw new Error("cannot save done");
+		return realUpdate(id, patch);
+	};
+	queue.wake();
+	pending[0].resolve("data_a");
+	await queue.idle();
+	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "cannot save done" });
+	expect(logs.some((line) => line.includes("cannot save done"))).toBe(true);
+
+	const b = store.create("b", chains);
+	store.update = (id, patch) => {
+		if (patch.status === "done" || patch.status === "failed") throw new Error("readonly disk");
+		return realUpdate(id, patch);
+	};
+	queue.wake();
+	pending[1].resolve("data_b");
+	await queue.idle();
+	expect(logs.some((line) => line.includes(`job ${b.id} failed to save error: readonly disk`))).toBe(true);
+});
+
+test("closing does not reset a job that has already finished or been deleted", async () => {
+	const { store, queue, pending } = setup();
+	const a = store.create("a", chains);
+	queue.wake();
+	pending[0].resolve("data_a");
+	await Promise.resolve();
+	expect(queue.runningId()).toBe(a.id);
+	expect(store.get(a.id)?.status).toBe("done");
+	await queue.close();
+	expect(store.get(a.id)?.status).toBe("done");
+});
+
+test("skips writing a result when the running job was deleted before finishing", async () => {
+	const { store, queue, pending, logs } = setup();
+	const a = store.create("a", chains);
+	const b = store.create("b", chains);
+	queue.wake();
+	expect(queue.runningId()).toBe(a.id);
+
+	store.delete(a.id);
+	pending[0].resolve("orphan_cif");
+	await Bun.sleep(10);
+
+	expect(store.get(a.id)).toBeUndefined();
+	expect(store.readResult(a.id)).toBeUndefined();
+	expect(existsSync(join(dir, "results", `${a.id}.cif`))).toBe(false);
+	expect(logs).not.toContain(`job ${a.id} done`);
+	expect(queue.runningId()).toBe(b.id);
+	pending[1].resolve("data_b");
+	await queue.idle();
+	expect(store.get(b.id)?.status).toBe("done");
+});
+
+test("logs and stays idle when store.update throws in wake, including from done.finally", async () => {
+	const { store, queue, pending, logs } = setup();
+	const a = store.create("a", chains);
+	const b = store.create("b", chains);
+	const realUpdate = store.update.bind(store);
+	let failStart = true;
+	store.update = (id, patch) => {
+		if (patch.status === "running" && failStart) throw new Error("disk full");
+		return realUpdate(id, patch);
+	};
+
+	queue.wake();
+	expect(pending).toHaveLength(0);
+	expect(queue.runningId()).toBeUndefined();
+	expect(logs.some((line) => line.includes(`job ${a.id} failed to start: disk full`))).toBe(true);
+
+	failStart = false;
+	queue.wake();
+	expect(pending).toHaveLength(1);
+	expect(queue.runningId()).toBe(a.id);
+
+	store.update = (id, patch) => {
+		if (id === b.id && patch.status === "running") throw new Error("no space left");
+		return realUpdate(id, patch);
+	};
+	pending[0].resolve("data_a");
+	await Bun.sleep(10);
+
+	expect(store.get(a.id)?.status).toBe("done");
+	expect(pending).toHaveLength(1);
+	expect(queue.runningId()).toBeUndefined();
+	expect(logs.some((line) => line.includes(`job ${b.id} failed to start: no space left`))).toBe(true);
+});
+
+test("leaves a job queued and tries again later when saving its running status fails", async () => {
+	const store = new JobStore(mkdtempSync(join(tmpdir(), "fold-queue-")));
+	const pending: unknown[] = [];
+	const runner: Runner = () => new Promise((resolve) => pending.push(resolve));
+	const queue = new JobQueue(store, runner, () => {}, 5);
+	const a = store.create("a", chains);
+	const saving = store as unknown as { save: () => void };
+	const realSave = saving.save.bind(store);
+	saving.save = () => {
+		throw new Error("disk full");
+	};
+
+	queue.wake();
+	expect(store.get(a.id)?.status).toBe("queued");
+	expect(queue.runningId()).toBeUndefined();
+
+	saving.save = realSave;
+	await Bun.sleep(20);
+	expect(queue.runningId()).toBe(a.id);
+	expect(pending).toHaveLength(1);
 });

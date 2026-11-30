@@ -1,5 +1,7 @@
 "use server";
 
+import { makeInput } from "./chains";
+import { API_MAX_CHAIN_LENGTH, API_MAX_CHAINS, exceedsApiLimits, readChains } from "./fold-server-api";
 import { PredictionInput } from "./types";
 
 /** Structure prediction models the app can call. */
@@ -78,10 +80,6 @@ function readStructure(model: Model, json: unknown): Structure {
 	return { text, format: model === "openfold3" ? "pdb" : "cif" };
 }
 
-function describeBody(body: string): string {
-	return summarise(rawDetail(body));
-}
-
 function summarise(detail: string): string {
 	const [head] = detail.split(/\s*Traceback \(most recent call last\)/);
 	const clean = head.replace(/\s+/g, " ").trim();
@@ -117,6 +115,18 @@ export async function predictStructure(
 	if (model !== "boltz2" && model !== "openfold3") {
 		return { ok: false, status: 400, message: "Unknown model." };
 	}
+	const parsed = readChains(predictionInputs);
+	if (!parsed.ok) {
+		return { ok: false, status: 400, message: parsed.message };
+	}
+	if (exceedsApiLimits(parsed.chains)) {
+		return {
+			ok: false,
+			status: 400,
+			message: `NVIDIA's API accepts at most ${API_MAX_CHAINS} chains of up to ${API_MAX_CHAIN_LENGTH} letters each.`,
+		};
+	}
+	const inputs = parsed.chains.map((chain) => makeInput(chain.type, chain.sequence, chain.id));
 	const key = process.env.NVIDIA_API_KEY;
 	if (!key) {
 		console.error("Prediction: NVIDIA_API_KEY is not set");
@@ -136,12 +146,12 @@ export async function predictStructure(
 		response = await fetch(ENDPOINTS[model], {
 			method: "POST",
 			headers,
-			body: JSON.stringify(buildBody(model, predictionInputs)),
+			body: JSON.stringify(buildBody(model, inputs)),
 		});
 		while (response.status === 202) {
 			const requestId = response.headers.get("nvcf-reqid");
 			if (!requestId) break;
-			if (Date.now() - started > DEADLINE_MS) {
+			if (Date.now() - started + POLL_SECONDS * 1000 > DEADLINE_MS) {
 				console.error(`Prediction (${model}): gave up waiting for ${requestId}`);
 				return { ok: false, status: 504, message: STATUS_MESSAGES[504] };
 			}
@@ -155,7 +165,7 @@ export async function predictStructure(
 	const body = await response.text();
 
 	if (response.status !== 200) {
-		const detail = describeBody(body);
+		const detail = summarise(rawDetail(body));
 		console.error(`Prediction (${model}): HTTP ${response.status} ${response.statusText}: ${rawDetail(body).slice(0, 2000)}`);
 		const summary = STATUS_MESSAGES[response.status] ?? `The model returned HTTP ${response.status}.`;
 		return {

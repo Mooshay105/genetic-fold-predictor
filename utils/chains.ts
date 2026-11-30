@@ -65,13 +65,13 @@ export function toMoleculeType(value: unknown): MoleculeType {
 }
 
 /**
- * Returns the chain ID that follows `id`, wrapping `Z` to `A` and `z` to `a`.
+ * Returns the chain ID that follows `id`, wrapping `Z` to `a` and `z` to `A`.
  * @param id The previous chain ID.
  * @returns The next chain ID.
  */
 export function nextChainId(id: string): string {
-	if (id === "Z") return "A";
-	if (id === "z") return "a";
+	if (id === "Z") return "a";
+	if (id === "z") return "A";
 	return String.fromCharCode(id.charCodeAt(0) + 1);
 }
 

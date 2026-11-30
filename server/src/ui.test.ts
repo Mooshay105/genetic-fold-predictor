@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ICON } from "./icon";
 import { Job } from "../../utils/fold-server-api";
 import { UiOptions, UiState, createUiHandler, isLoopback, toUiJob } from "./ui";
 
@@ -9,7 +12,7 @@ const state: UiState = {
 	startedAt: "2026-11-29T00:00:00.000Z",
 	dataDir: "/data",
 	apiAddress: "127.0.0.1:8765",
-	link: `http://127.0.0.1:8765/?token=${TOKEN}`,
+	link: `http://127.0.0.1:8765/#token=${TOKEN}`,
 	boltz: { command: "boltz", found: true, accelerator: "cpu", msaServer: false, memoryLimit: "75%" },
 	system: {
 		cores: 4,
@@ -21,6 +24,8 @@ const state: UiState = {
 	jobs: [],
 	log: [{ at: "2026-11-29T00:00:00.000Z", text: "hello" }],
 	canUpdate: true,
+	channel: "stable",
+	available: null,
 	emergencyUpdates: true,
 	update: null,
 };
@@ -31,7 +36,7 @@ function handler(overrides: Partial<UiOptions> = {}) {
 		state: () => state,
 		token: TOKEN,
 		requireToken: false,
-		checkUpdate: async () => ({ current: "0.2.0", latest: "0.2.1", available: true, url: "" }),
+		checkUpdate: async () => ({ current: "0.2.0", latest: "0.2.1", available: true, url: "", channel: "stable", newer: [] }),
 		update: async () => {
 			updates++;
 			return { version: "0.2.1" };
@@ -52,6 +57,9 @@ test("knows which listen addresses are loopback", () => {
 	expect(isLoopback("127.0.0.1")).toBe(true);
 	expect(isLoopback("localhost")).toBe(true);
 	expect(isLoopback("::1")).toBe(true);
+	expect(isLoopback("127.0.0.2")).toBe(false);
+	expect(isLoopback("127.evil.com")).toBe(false);
+	expect(isLoopback("127.0.0.1.evil.com")).toBe(false);
 	expect(isLoopback("0.0.0.0")).toBe(false);
 	expect(isLoopback("192.168.1.5")).toBe(false);
 });
@@ -137,4 +145,21 @@ test("summarises jobs for the status page without their sequences", () => {
 		error: "boom",
 	});
 	expect(JSON.stringify(toUiJob(job))).not.toContain("MGREE");
+});
+
+test("serves the icon without a token and links it from the page", async () => {
+	const { handle } = handler({ requireToken: true });
+	const icon = await handle(request("/favicon.svg", { host: "example.com:8766" }));
+	expect(icon.status).toBe(200);
+	expect(icon.headers.get("Content-Type")).toBe("image/svg+xml");
+	expect(await icon.text()).toBe(ICON);
+	const page = await (await handle(request("/", { host: "example.com:8766" }))).text();
+	expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">');
+});
+
+test("the icon keeps the site's helix", () => {
+	const site = readFileSync(join(import.meta.dir, "../../app/icon.svg"), "utf8");
+	const helix = site.match(/<path d="([^"]+)"/)?.[1];
+	expect(helix).toBeTruthy();
+	expect(ICON).toContain(helix as string);
 });

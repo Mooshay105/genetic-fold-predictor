@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Job, JobChain } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
-import { createHandler } from "./http";
+import { MAX_BODY_BYTES, createHandler } from "./http";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 
@@ -47,19 +47,28 @@ function setup() {
 		const text = await response.text();
 		return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : undefined };
 	};
-	return { store, queue, pending, call };
+	return { store, queue, handle, pending, call };
 }
 
 test("writes Boltz YAML with single-sequence MSAs for proteins", () => {
 	expect(toBoltzYaml([protein, dna], false)).toBe(
-		"version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: MGREEPLNHV\n      msa: empty\n  - dna:\n      id: B\n      sequence: ACGT\n",
+		'version: 1\nsequences:\n  - protein:\n      id: "A"\n      sequence: "MGREEPLNHV"\n      msa: empty\n  - dna:\n      id: "B"\n      sequence: "ACGT"\n',
 	);
 	expect(toBoltzYaml([protein], true)).not.toContain("msa: empty");
 });
 
-test("writes RNA chains without an MSA", () => {
+test("writes RNA chains without an MSA and quotes YAML 1.1 keywords", () => {
 	const rna: JobChain = { id: "C", type: "rna", sequence: "ACGU" };
-	expect(toBoltzYaml([rna], false)).toBe("version: 1\nsequences:\n  - rna:\n      id: C\n      sequence: ACGU\n");
+	expect(toBoltzYaml([rna], false)).toBe('version: 1\nsequences:\n  - rna:\n      id: "C"\n      sequence: "ACGU"\n');
+	const tricky: JobChain[] = [
+		{ id: "N", type: "protein", sequence: "NO" },
+		{ id: "Y", type: "protein", sequence: "YES" },
+		{ id: "a", type: "protein", sequence: "NAN" },
+	];
+	const yaml = toBoltzYaml(tricky, true);
+	expect(yaml).toContain('      id: "N"\n      sequence: "NO"\n');
+	expect(yaml).toContain('      id: "Y"\n      sequence: "YES"\n');
+	expect(yaml).toContain('      id: "a"\n      sequence: "NAN"\n');
 });
 
 test("explains a boltz script whose venv Python is gone", () => {
@@ -103,6 +112,15 @@ test("answers CORS preflights for allowed origins only", async () => {
 	expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
 	const other = await handle(new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: "https://evil.example" } }));
 	expect(other.headers.get("Access-Control-Allow-Origin")).toBeNull();
+	const pna = { "Access-Control-Request-Private-Network": "true" };
+	const allowedPna = await handle(
+		new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: ORIGIN, ...pna } }),
+	);
+	expect(allowedPna.headers.get("Access-Control-Allow-Private-Network")).toBe("true");
+	const otherPna = await handle(
+		new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: "https://evil.example", ...pna } }),
+	);
+	expect(otherPna.headers.get("Access-Control-Allow-Private-Network")).toBeNull();
 });
 
 test("queues jobs, runs them in order and serves the structure", async () => {
@@ -170,4 +188,188 @@ test("jobs survive a restart, and a running job goes back in the queue", async (
 	const reopened = new JobStore(dir).get(job.id);
 	expect(reopened?.status).toBe("queued");
 	expect(reopened?.chains).toEqual([protein]);
+});
+
+test("rejects PATCH with 409 when the job finishes while the request body is read", async () => {
+	const { handle, call, pending, queue, store } = setup();
+	const job = (await call("POST", "/api/jobs", { name: "race", chains: [protein] })).body as Job;
+	const stream = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			pending[0].resolve("data_finished");
+			await queue.idle();
+			controller.enqueue(new TextEncoder().encode(JSON.stringify({ name: "late", chains: [protein, dna] })));
+			controller.close();
+		},
+	});
+	const response = await handle(
+		new Request(`http://localhost:8765/api/jobs/${job.id}`, {
+			method: "PATCH",
+			headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+			body: stream,
+		}),
+	);
+	expect(response.status).toBe(409);
+	expect(store.get(job.id)?.status).toBe("done");
+	expect(store.readResult(job.id)).toBe("data_finished");
+});
+
+test("rejects PATCH with 409 or 404 when the job completes or disappears during queue.stop", async () => {
+	const store = new JobStore(dir);
+	const doneJob = store.create("finishing", [protein]);
+	store.update(doneJob.id, { status: "running" });
+	const goneJob = store.create("vanishing", [protein]);
+	store.update(goneJob.id, { status: "running" });
+	let running: string | undefined = doneJob.id;
+	const fakeQueue = {
+		wake() {},
+		runningId: () => running,
+		async stop(id: string) {
+			if (running !== id) return;
+			running = undefined;
+			if (id === doneJob.id) store.update(id, { status: "done" });
+			if (id === goneJob.id) store.delete(id);
+		},
+	} as unknown as JobQueue;
+	const handle = createHandler({ store, queue: fakeQueue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+
+	const doneResponse = await handle(
+		new Request(`http://localhost:8765/api/jobs/${doneJob.id}`, {
+			method: "PATCH",
+			headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+			body: JSON.stringify({ chains: [protein, dna] }),
+		}),
+	);
+	expect(doneResponse.status).toBe(409);
+	expect(store.get(doneJob.id)?.status).toBe("done");
+	expect(store.get(doneJob.id)?.chains).toEqual([protein]);
+
+	running = goneJob.id;
+	const goneResponse = await handle(
+		new Request(`http://localhost:8765/api/jobs/${goneJob.id}`, {
+			method: "PATCH",
+			headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+			body: JSON.stringify({ chains: [protein, dna] }),
+		}),
+	);
+	expect(goneResponse.status).toBe(404);
+	expect(store.get(goneJob.id)).toBeUndefined();
+});
+
+test("concurrent PATCH requests on a running job stop the intermediate run and keep the last edit", async () => {
+	const runs: { chains: JobChain[]; signal: AbortSignal; finish: () => void }[] = [];
+	const store = new JobStore(dir);
+	const queue = new JobQueue(store, (_id, chains, signal) =>
+		new Promise((resolve, reject) => {
+			runs.push({
+				chains,
+				signal,
+				finish: () => (signal.aborted ? reject(new Error("aborted")) : resolve("data_final")),
+			});
+		}),
+	);
+	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const call = async (method: string, path: string, body?: unknown) => {
+		const response = await handle(
+			new Request(`http://localhost:8765${path}`, {
+				method,
+				headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			}),
+		);
+		const text = await response.text();
+		return { status: response.status, body: text ? JSON.parse(text) : undefined };
+	};
+
+	const job = (await call("POST", "/api/jobs", { name: "initial", chains: [protein] })).body as Job;
+	expect(runs).toHaveLength(1);
+
+	const patchA = call("PATCH", `/api/jobs/${job.id}`, { name: "first", chains: [protein, dna] });
+	const patchB = call("PATCH", `/api/jobs/${job.id}`, { name: "second", chains: [dna] });
+	await Bun.sleep(5);
+	expect(runs[0].signal.aborted).toBe(true);
+
+	runs[0].finish();
+	await Bun.sleep(5);
+	expect(runs).toHaveLength(2);
+	expect(runs[1].signal.aborted).toBe(true);
+
+	runs[1].finish();
+	const [resA, resB] = await Promise.all([patchA, patchB]);
+	expect(resA.status).toBe(200);
+	expect(resB.status).toBe(200);
+	expect(runs).toHaveLength(3);
+	expect(runs[2].signal.aborted).toBe(false);
+	expect(runs[2].chains).toEqual([dna]);
+	expect(store.get(job.id)?.name).toBe("second");
+	expect(store.get(job.id)?.chains).toEqual([dna]);
+	expect(queue.runningId()).toBe(job.id);
+});
+
+test("concurrent PATCH and DELETE on a running job stop any restarted run before deleting", async () => {
+	const runs: { chains: JobChain[]; signal: AbortSignal; finish: () => void }[] = [];
+	const store = new JobStore(dir);
+	const queue = new JobQueue(store, (_id, chains, signal) =>
+		new Promise((resolve, reject) => {
+			runs.push({
+				chains,
+				signal,
+				finish: () => (signal.aborted ? reject(new Error("aborted")) : resolve("data_final")),
+			});
+		}),
+	);
+	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const call = async (method: string, path: string, body?: unknown) => {
+		const response = await handle(
+			new Request(`http://localhost:8765${path}`, {
+				method,
+				headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			}),
+		);
+		const text = await response.text();
+		return { status: response.status, body: text ? JSON.parse(text) : undefined };
+	};
+
+	const job = (await call("POST", "/api/jobs", { name: "initial", chains: [protein] })).body as Job;
+	expect(runs).toHaveLength(1);
+
+	const patchReq = call("PATCH", `/api/jobs/${job.id}`, { name: "restarted", chains: [protein, dna] });
+	await Bun.sleep(5);
+	const deleteReq = call("DELETE", `/api/jobs/${job.id}`);
+	await Bun.sleep(5);
+	expect(runs[0].signal.aborted).toBe(true);
+
+	runs[0].finish();
+	await Bun.sleep(5);
+	expect(runs).toHaveLength(2);
+	expect(runs[1].signal.aborted).toBe(true);
+
+	runs[1].finish();
+	const [patchRes, deleteRes] = await Promise.all([patchReq, deleteReq]);
+	expect(patchRes.status).toBe(200);
+	expect(deleteRes.status).toBe(204);
+	expect(store.get(job.id)).toBeUndefined();
+	expect(queue.runningId()).toBeUndefined();
+	expect(runs).toHaveLength(2);
+
+	const second = (await call("POST", "/api/jobs", { name: "second", chains: [protein] })).body as Job;
+	expect(runs).toHaveLength(3);
+	const delFirst = call("DELETE", `/api/jobs/${second.id}`);
+	const patchSecond = call("PATCH", `/api/jobs/${second.id}`, { name: "late", chains: [dna] });
+	await Bun.sleep(5);
+	runs[2].finish();
+	const [delFirstRes, patchSecondRes] = await Promise.all([delFirst, patchSecond]);
+	expect(delFirstRes.status).toBe(204);
+	expect(patchSecondRes.status).toBe(404);
+	expect(store.get(second.id)).toBeUndefined();
+	expect(runs).toHaveLength(3);
+});
+
+test("measures request body size in UTF-8 bytes against MAX_BODY_BYTES", async () => {
+	const { call } = setup();
+	const text = "é".repeat(Math.floor(MAX_BODY_BYTES / 2) + 10);
+	expect(text.length).toBeLessThan(MAX_BODY_BYTES);
+	expect(Buffer.byteLength(text, "utf8")).toBeGreaterThan(MAX_BODY_BYTES);
+	const response = await call("POST", "/api/jobs", { name: text, chains: [protein] });
+	expect(response.status).toBe(413);
 });

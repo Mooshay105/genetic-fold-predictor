@@ -6,6 +6,12 @@ import { Job, JobChain } from "../../utils/fold-server-api";
 /** Fields a job store can change on a job. */
 export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position">>;
 
+/** Options for opening a job store. */
+export type JobStoreOptions = {
+	/** Read jobs as stored on disk without rewriting running jobs or saving. */
+	readOnly?: boolean;
+};
+
 /**
  * Keeps jobs in `jobs.json` and finished structures in `results/<id>.cif`
  * inside the data directory. Writes go through a temporary file and a rename,
@@ -15,17 +21,26 @@ export class JobStore {
 	private jobs = new Map<string, Job>();
 	private readonly file: string;
 	private readonly results: string;
+	private readonly readOnly: boolean;
 
-	constructor(private readonly dir: string) {
+	constructor(
+		private readonly dir: string,
+		options: JobStoreOptions = {},
+	) {
 		this.file = join(dir, "jobs.json");
 		this.results = join(dir, "results");
-		mkdirSync(this.results, { recursive: true });
+		this.readOnly = options.readOnly ?? false;
+		if (!this.readOnly) {
+			mkdirSync(dir, { recursive: true, mode: 0o700 });
+			mkdirSync(this.results, { recursive: true, mode: 0o700 });
+		}
 		let saved: Job[] = [];
 		try {
-			saved = JSON.parse(readFileSync(this.file, "utf8"));
+			const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+			if (Array.isArray(parsed)) saved = parsed;
 		} catch {}
 		for (const job of saved) {
-			this.jobs.set(job.id, job.status === "running" ? { ...job, status: "queued" } : job);
+			this.jobs.set(job.id, !this.readOnly && job.status === "running" ? { ...job, status: "queued" } : job);
 		}
 	}
 
@@ -40,6 +55,7 @@ export class JobStore {
 	}
 
 	create(name: string, chains: JobChain[]): Job {
+		this.assertWritable();
 		const now = new Date().toISOString();
 		const job: Job = {
 			id: randomBytes(6).toString("hex"),
@@ -50,11 +66,12 @@ export class JobStore {
 			updatedAt: now,
 		};
 		this.jobs.set(job.id, job);
-		this.save();
+		this.commit(job.id, undefined);
 		return this.withPosition(job);
 	}
 
 	update(id: string, patch: JobPatch): Job | undefined {
+		this.assertWritable();
 		const job = this.jobs.get(id);
 		if (!job) return undefined;
 		const next: Job = { ...job, ...patch, updatedAt: new Date().toISOString() };
@@ -62,14 +79,17 @@ export class JobStore {
 			if (next[key] === undefined) delete next[key];
 		}
 		this.jobs.set(id, next);
-		this.save();
+		this.commit(id, job);
 		return this.withPosition(next);
 	}
 
 	delete(id: string): boolean {
-		if (!this.jobs.delete(id)) return false;
+		this.assertWritable();
+		const job = this.jobs.get(id);
+		if (!job) return false;
+		this.jobs.delete(id);
+		this.commit(id, job);
 		rmSync(this.resultPath(id), { force: true });
-		this.save();
 		return true;
 	}
 
@@ -86,6 +106,7 @@ export class JobStore {
 	}
 
 	writeResult(id: string, text: string) {
+		this.assertWritable();
 		writeFileSync(this.resultPath(id), text);
 	}
 
@@ -95,6 +116,20 @@ export class JobStore {
 		} catch {
 			return undefined;
 		}
+	}
+
+	private commit(id: string, previous: Job | undefined) {
+		try {
+			this.save();
+		} catch (error) {
+			if (previous) this.jobs.set(id, previous);
+			else this.jobs.delete(id);
+			throw error;
+		}
+	}
+
+	private assertWritable() {
+		if (this.readOnly) throw new Error("job store is read-only");
 	}
 
 	private resultPath(id: string) {

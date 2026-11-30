@@ -24,6 +24,8 @@ export type BoltzOptions = {
 	onOutput?: (id: string, chunk: string) => void;
 	/** Called once Boltz exits, so a partial output line can be flushed. */
 	onExit?: (id: string) => void;
+	/** Milliseconds to wait after SIGTERM before sending SIGKILL on abort. */
+	abortKillMs?: number;
 };
 
 /** Folds a job's chains and returns the mmCIF text; rejects when aborted or when Boltz fails. */
@@ -31,6 +33,9 @@ export type Runner = (id: string, chains: JobChain[], signal: AbortSignal) => Pr
 
 /** Number of trailing Boltz output characters kept for error messages. */
 const LOG_TAIL = 2000;
+
+/** Milliseconds to wait after SIGTERM before escalating to SIGKILL when aborting a job. */
+const ABORT_KILL_MS = 5_000;
 
 /**
  * Writes chains as a Boltz input YAML file. Without the MSA server, protein
@@ -42,7 +47,7 @@ const LOG_TAIL = 2000;
 export function toBoltzYaml(chains: JobChain[], msaServer: boolean): string {
 	const lines = ["version: 1", "sequences:"];
 	for (const chain of chains) {
-		lines.push(`  - ${chain.type}:`, `      id: ${chain.id}`, `      sequence: ${chain.sequence}`);
+		lines.push(`  - ${chain.type}:`, `      id: ${JSON.stringify(chain.id)}`, `      sequence: ${JSON.stringify(chain.sequence)}`);
 		if (chain.type === "protein" && !msaServer) lines.push("      msa: empty");
 	}
 	return `${lines.join("\n")}\n`;
@@ -182,10 +187,20 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				stdio: ["ignore", "pipe", "pipe"],
 				detached: true,
 			});
+			const killDelay = options.abortKillMs ?? ABORT_KILL_MS;
+			let forceKill: ReturnType<typeof setTimeout> | undefined;
 			const kill = () => {
 				try {
 					if (child.pid) process.kill(-child.pid, "SIGTERM");
 				} catch {}
+				if (forceKill || !child.pid) return;
+				const pid = child.pid;
+				forceKill = setTimeout(() => {
+					try {
+						process.kill(-pid, "SIGKILL");
+					} catch {}
+				}, killDelay);
+				forceKill.unref();
 			};
 			if (signal.aborted) kill();
 			signal.addEventListener("abort", kill, { once: true });
@@ -201,6 +216,8 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			const finish = (error?: Error, text?: string) => {
 				if (settled) return;
 				settled = true;
+				if (forceKill) clearTimeout(forceKill);
+				signal.removeEventListener("abort", kill);
 				options.onExit?.(id);
 				rmSync(dir, { recursive: true, force: true });
 				if (error) reject(error);
@@ -215,7 +232,6 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				}
 			});
 			child.on("close", (code, exitSignal) => {
-				signal.removeEventListener("abort", kill);
 				if (signal.aborted) return finish(new Error("aborted"));
 				if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
 					const limit = options.memoryLimit ? ` (the RAM limit is ${options.memoryLimit})` : "";

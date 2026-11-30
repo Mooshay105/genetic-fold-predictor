@@ -2,7 +2,7 @@ name: release
 
 on:
   push:
-    branches: [main]
+    branches: [main, prod]
   pull_request:
   workflow_dispatch:
 
@@ -32,14 +32,20 @@ jobs:
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.base_ref || github.ref_name }}
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/fold-server-v" --paginate \
             --jq '.[] | {ref, sha: .object.sha}' > "$RUNNER_TEMP/tags.jsonl"
-          MAIN_SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)"
+          BRANCH_SHA="$(gh api "repos/$GITHUB_REPOSITORY/commits/$BRANCH" --jq .sha || true)"
           COMMIT_MESSAGE="$(git log -1 --format=%B "$GITHUB_SHA")"
-          PR_LABELS="$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" --jq '.[].labels[].name' || true)"
-          export MAIN_SHA COMMIT_MESSAGE PR_LABELS
-          bun server/src/release.ts "$RUNNER_TEMP/tags.jsonl" "$RUNNER_TEMP/notes.md" | tee -a "$GITHUB_ENV"
+          if [ "$EVENT_NAME" = pull_request ]; then
+            jq '[.pull_request]' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/pulls.json"
+          else
+            gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" > "$RUNNER_TEMP/pulls.json" || echo '[]' > "$RUNNER_TEMP/pulls.json"
+          fi
+          export BRANCH BRANCH_SHA COMMIT_MESSAGE
+          bun server/src/release.ts "$RUNNER_TEMP/tags.jsonl" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/pulls.json" | tee -a "$GITHUB_ENV"
           cat "$RUNNER_TEMP/notes.md"
       - name: Build binaries
         run: |
@@ -55,11 +61,49 @@ jobs:
           test "$(./dist/fold-server-linux-x64 --version)" = "$VERSION"
       - name: Publish the release
         if: github.event_name != 'pull_request' && env.PUBLISH == 'true'
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "$CHANNEL" = stable ]; then
+            kind=(--latest)
+          else
+            kind=(--prerelease --latest=false)
+          fi
           gh release create "fold-server-v$VERSION" dist/* \
             --target "$GITHUB_SHA" \
             --title "fold-server $VERSION" \
-            --latest \
+            "${kind[@]}" \
             --notes-file "$RUNNER_TEMP/notes.md"
+      - name: Line prod up with main
+        if: github.event_name == 'push' && github.ref_name == 'prod' && (env.PUBLISH == 'true' || env.EXISTING_TAG != '')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head="$(jq -r '[.[] | select(.base.ref == "prod")][0].head.sha // empty' "$RUNNER_TEMP/pulls.json")"
+          if [ -z "$head" ]; then
+            echo "No pull request into prod, so prod stays as it is."
+            exit 0
+          fi
+          tree() { gh api "repos/$GITHUB_REPOSITORY/commits/$1" --jq .commit.tree.sha; }
+          prod_tree="$(tree "$GITHUB_SHA")"
+          head_tree="$(tree "$head")"
+          if [ -z "$prod_tree" ] || [ -z "$head_tree" ]; then
+            echo "Could not read commit trees, so prod stays as it is." >&2
+            exit 1
+          fi
+          if [ "$prod_tree" != "$head_tree" ]; then
+            echo "prod has changes that $head does not, so it stays as it is."
+            exit 0
+          fi
+          prod_sha="$(gh api "repos/$GITHUB_REPOSITORY/commits/prod" --jq .sha)"
+          if [ "$prod_sha" != "$GITHUB_SHA" ]; then
+            echo "prod is already at $prod_sha, not $GITHUB_SHA, so it stays as it is."
+            exit 0
+          fi
+          if gh api -X PATCH "repos/$GITHUB_REPOSITORY/git/refs/heads/prod" -f sha="$head" -F force=true --jq .object.sha; then
+            echo "prod now points at $head, the main commit it was promoted from, so the next promotion has no conflicts."
+          else
+            echo "::warning::Could not point prod at $head; the next promotion from main may conflict."
+          fi
