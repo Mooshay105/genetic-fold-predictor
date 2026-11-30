@@ -5,18 +5,22 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	Fetch,
+	NOTICE_END,
 	Release,
 	assetName,
-	checkForUpdate,
+	channelOf,
 	checksumFor,
 	compareVersions,
 	emergencyFromNotes,
 	emergencyNote,
 	installRelease,
 	isCompiledBinary,
-	latestRelease,
 	mostUrgent,
+	newestRelease,
+	nightlyNumber,
 	pendingUpdate,
+	toUpdateCheck,
+	updateNotice,
 } from "./update";
 import { serviceFromCgroup } from "./restart";
 
@@ -53,6 +57,8 @@ function release(version: string): Release {
 		tag: `fold-server-v${version}`,
 		url: "https://example.com/release",
 		assets: { [name]: `https://example.com/${name}`, SHA256SUMS: "https://example.com/SHA256SUMS" },
+		notice: "",
+		emergency: 0,
 	};
 }
 
@@ -70,6 +76,25 @@ test("compares versions numerically", () => {
 	expect(compareVersions("0.2.3", "0.2.3-dev")).toBe(0);
 });
 
+test("puts nightly builds before the full release they lead up to", () => {
+	expect(compareVersions("0.2.14-n1", "0.2.13")).toBeGreaterThan(0);
+	expect(compareVersions("0.2.14-n2", "0.2.14-n1")).toBeGreaterThan(0);
+	expect(compareVersions("0.2.14-n10", "0.2.14-n9")).toBeGreaterThan(0);
+	expect(compareVersions("0.2.14", "0.2.14-n9")).toBeGreaterThan(0);
+	expect(compareVersions("0.2.15-n1", "0.2.14")).toBeGreaterThan(0);
+	expect(compareVersions("0.2.14-n3", "0.2.14-n3")).toBe(0);
+	expect(compareVersions("0.2.14-dev", "0.2.14-n3")).toBeGreaterThan(0);
+});
+
+test("tells nightly builds from full releases", () => {
+	expect(nightlyNumber("0.2.14-n12")).toBe(12);
+	expect(nightlyNumber("0.2.14")).toBeNull();
+	expect(nightlyNumber("0.2.14-n")).toBeNull();
+	expect(channelOf("0.2.14-n1")).toBe("nightly");
+	expect(channelOf("0.2.14")).toBe("stable");
+	expect(channelOf("0.2.0")).toBe("stable");
+});
+
 test("reads a file's hash from SHA256SUMS", () => {
 	const hash = "a".repeat(64);
 	const sums = `${"b".repeat(64)}  install.sh\n${hash}  fold-server-linux-x64\n`;
@@ -77,19 +102,29 @@ test("reads a file's hash from SHA256SUMS", () => {
 	expect(checksumFor(sums, "fold-server-linux-arm64")).toBeUndefined();
 });
 
-test("reads the latest release from GitHub's API", async () => {
+test("checks for an update and sums it up for the status page", async () => {
 	const fetcher: Fetch = async () =>
-		Response.json({
-			tag_name: "fold-server-v0.2.7",
-			html_url: "https://github.com/x/y/releases/tag/fold-server-v0.2.7",
-			assets: [{ name: "SHA256SUMS", browser_download_url: "https://dl/SHA256SUMS" }],
-		});
-	const latest = await latestRelease(fetcher, "https://api.example.com");
-	expect(latest.version).toBe("0.2.7");
-	expect(latest.assets.SHA256SUMS).toBe("https://dl/SHA256SUMS");
-	const check = await checkForUpdate("0.2.3", fetcher);
-	expect(check).toMatchObject({ current: "0.2.3", latest: "0.2.7", available: true });
-	expect((await checkForUpdate("0.2.7", fetcher)).available).toBe(false);
+		Response.json([
+			{
+				tag_name: "fold-server-v0.2.7",
+				html_url: "https://github.com/x/y/releases/tag/fold-server-v0.2.7",
+				body: `Faster folds.\n\n${NOTICE_END}\n\nBuilt from abc.`,
+				assets: [{ name: "SHA256SUMS", browser_download_url: "https://dl/SHA256SUMS" }, { name: "x" }],
+			},
+		]);
+	const check = toUpdateCheck("0.2.3", "stable", await pendingUpdate("0.2.3", "stable", fetcher, "x"));
+	expect(check).toMatchObject({ current: "0.2.3", latest: "0.2.7", available: true, channel: "stable", url: "https://github.com/x/y/releases/tag/fold-server-v0.2.7" });
+	expect(check.newer[0]).toMatchObject({ version: "0.2.7", notice: "Faster folds.", emergency: 0, assets: { SHA256SUMS: "https://dl/SHA256SUMS" } });
+	expect(toUpdateCheck("0.2.7", "stable", await pendingUpdate("0.2.7", "stable", fetcher, "x"))).toEqual({ current: "0.2.7", latest: "0.2.7", available: false, url: "", channel: "stable", newer: [] });
+	expect(toUpdateCheck("0.2.0", "nightly", { release: null, emergency: 0, newer: [] })).toMatchObject({ latest: "0.2.0", available: false, channel: "nightly" });
+});
+
+test("takes the update notice out of a release's notes", () => {
+	expect(updateNotice(`Faster folds.\r\n\r\n- Less RAM\r\n\r\n${NOTICE_END}\r\n\r\nBuilt from abc.`)).toBe("Faster folds.\n\n- Less RAM");
+	expect(updateNotice(`${emergencyNote(2)}\n\nFixes a crash.\n\n${NOTICE_END}\n`)).toBe("Fixes a crash.");
+	expect(updateNotice("Built from abc.\n\nInstall or update:")).toBe("");
+	expect(updateNotice(null)).toBe("");
+	expect(updateNotice(undefined)).toBe("");
 });
 
 test("installs a verified release over the target", async () => {
@@ -140,6 +175,7 @@ test("reads the emergency level back from the line it writes", () => {
 	expect(emergencyNote(0)).toBe("");
 	expect(emergencyFromNotes("Built from abc.\nEmergency update: level 3")).toBe(0);
 	expect(emergencyFromNotes("Not an Emergency update: level 1")).toBe(0);
+	expect(emergencyFromNotes("A notice that quotes\nEmergency update: level 1")).toBe(0);
 	expect(emergencyFromNotes(null)).toBe(0);
 	expect(emergencyFromNotes(undefined)).toBe(0);
 });
@@ -155,7 +191,7 @@ test("finds the newest release and the most urgent emergency among newer ones", 
 	const releases = [
 		{ tag_name: "fold-server-v0.2.9", body: "Built from c." },
 		{ tag_name: "fold-server-v0.2.10", body: "Built from d.", draft: true },
-		{ tag_name: "fold-server-v0.2.11", body: emergencyNote(1), prerelease: true },
+		{ tag_name: "fold-server-v0.2.11-n1", body: emergencyNote(1), prerelease: true },
 		{ tag_name: "fold-server-v0.2.8", body: `${emergencyNote(2)}\n\nBuilt from b.` },
 		{ tag_name: "fold-server-v0.2.5", body: emergencyNote(1) },
 		{ tag_name: "", body: emergencyNote(1) },
@@ -165,17 +201,53 @@ test("finds the newest release and the most urgent emergency among newer ones", 
 		urls.push(url);
 		return Response.json(releases);
 	};
-	const behind = await pendingUpdate("0.2.4", fetcher, "https://api.example.com/releases");
+	const behind = await pendingUpdate("0.2.4", "stable", fetcher, "https://api.example.com/releases");
 	expect(behind.release?.version).toBe("0.2.9");
 	expect(behind.emergency).toBe(1);
+	expect(behind.newer.map((release) => release.version)).toEqual(["0.2.9", "0.2.8", "0.2.5"]);
 	expect(urls).toEqual(["https://api.example.com/releases"]);
-	const past = await pendingUpdate("0.2.7", fetcher, "https://api.example.com/releases");
+	const past = await pendingUpdate("0.2.7", "stable", fetcher, "https://api.example.com/releases");
 	expect(past).toMatchObject({ release: { version: "0.2.9" }, emergency: 2 });
-	expect(await pendingUpdate("0.2.9", fetcher, "https://api.example.com/releases")).toEqual({ release: null, emergency: 0 });
-	expect(await pendingUpdate("0.2.0", async () => Response.json({}), "x")).toEqual({ release: null, emergency: 0 });
-	await expect(pendingUpdate("0.2.0", async () => new Response("", { status: 403 }), "x")).rejects.toThrow("HTTP 403");
+	expect(await pendingUpdate("0.2.9", "stable", fetcher, "https://api.example.com/releases")).toEqual({ release: null, emergency: 0, newer: [] });
+	const nightly = await pendingUpdate("0.2.9", "nightly", fetcher, "https://api.example.com/releases");
+	expect(nightly).toMatchObject({ release: { version: "0.2.11-n1" }, emergency: 1 });
+	expect(await pendingUpdate("0.2.11-n1", undefined, fetcher, "x")).toEqual({ release: null, emergency: 0, newer: [] });
+	expect(await pendingUpdate("0.2.0", "stable", async () => Response.json({}), "x")).toEqual({ release: null, emergency: 0, newer: [] });
+	await expect(pendingUpdate("0.2.0", "stable", async () => new Response("", { status: 403 }), "x")).rejects.toThrow("HTTP 403");
 });
 
-test("rejects a latest release without a version tag", async () => {
-	await expect(latestRelease(async () => Response.json({ tag_name: "" }), "x")).rejects.toThrow("no version tag");
+test("reads more pages of releases until it reaches the running version", async () => {
+	const nightlies = Array.from({ length: 100 }, (_, i) => ({ tag_name: `fold-server-v0.2.15-n${100 - i}`, prerelease: true }));
+	const pages: Record<string, unknown[]> = {
+		"https://api.example.com/releases?per_page=100": nightlies,
+		"https://api.example.com/releases?per_page=100&page=2": [{ tag_name: "fold-server-v0.2.15-n1", prerelease: true }, { tag_name: "fold-server-v0.2.14" }, ...nightlies.slice(2)],
+		"https://api.example.com/releases?per_page=100&page=3": [{ tag_name: "fold-server-v0.2.13" }],
+	};
+	const urls: string[] = [];
+	const fetcher: Fetch = async (url) => {
+		urls.push(url);
+		return Response.json(pages[url] ?? []);
+	};
+	const stable = await pendingUpdate("0.2.13", "stable", fetcher, "https://api.example.com/releases?per_page=100");
+	expect(stable.release?.version).toBe("0.2.14");
+	expect(urls).toHaveLength(3);
+	urls.length = 0;
+	const nightly = await pendingUpdate("0.2.14", "nightly", fetcher, "https://api.example.com/releases?per_page=100");
+	expect(nightly.release?.version).toBe("0.2.15-n100");
+	expect(nightly.newer).toHaveLength(100);
+	expect(urls).toHaveLength(2);
+	urls.length = 0;
+	await pendingUpdate("0.0.0", "stable", async (url) => {
+		urls.push(url);
+		return Response.json(nightlies);
+	}, "x");
+	expect(urls).toEqual(["x", "x?page=2", "x?page=3", "x?page=4", "x?page=5"]);
+});
+
+test("finds the newest release on a channel for switching to it", async () => {
+	const fetcher: Fetch = async () =>
+		Response.json([{ tag_name: "fold-server-v0.2.15-n2", prerelease: true }, { tag_name: "fold-server-v0.2.14" }]);
+	expect((await newestRelease("stable", fetcher, "x"))?.version).toBe("0.2.14");
+	expect((await newestRelease("nightly", fetcher, "x"))?.version).toBe("0.2.15-n2");
+	expect(await newestRelease("stable", async () => Response.json([]), "x")).toBeNull();
 });

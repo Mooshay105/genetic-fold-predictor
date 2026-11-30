@@ -13,15 +13,19 @@ import { createStatsSampler } from "./system";
 import { MainService, mainService } from "./restart";
 import { UpdateStatus, createUiHandler, isLoopback, toUiJob } from "./ui";
 import {
+	CHANNELS,
+	Channel,
 	Emergency,
 	Release,
-	checkForUpdate,
+	UpdateCheck,
+	channelOf,
 	compareVersions,
 	installRelease,
 	isCompiledBinary,
-	latestRelease,
 	mostUrgent,
+	newestRelease,
 	pendingUpdate,
+	toUpdateCheck,
 } from "./update";
 import packageJson from "../package.json";
 
@@ -42,7 +46,10 @@ Usage:
   fold-server start [options]   Start the server and print the link to paste into the site
   fold-server link [options]    Print the link again
   fold-server jobs [options]    List jobs
-  fold-server update            Install the latest release (restart the server afterwards)
+  fold-server update [--channel stable|nightly]
+                                Install the latest release on your channel (restart the server
+                                afterwards); --channel switches channel and is remembered.
+                                stable gets full releases, nightly also gets builds from main.
                                 A running server installs emergency releases by itself
   fold-server token --rotate    Make a new token (old links stop working)
 
@@ -54,6 +61,8 @@ Options:
   --no-ui             Do not serve the status page
   --no-emergency-updates
                       Do not install emergency releases automatically
+  --channel <name>    Update channel: stable (full releases) or nightly (also builds from main);
+                      remembered (default: the channel of the running version)
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
@@ -111,6 +120,7 @@ const { values, positionals } = (() => {
 				"msa-server": { type: "boolean", default: false },
 				"max-memory": { type: "string", default: "75%" },
 				rotate: { type: "boolean", default: false },
+				channel: { type: "string" },
 				help: { type: "boolean", short: "h", default: false },
 				version: { type: "boolean", short: "v", default: false },
 			},
@@ -127,6 +137,8 @@ const port = readPort(values.port, "--port");
 const uiPort = readPort(values["ui-port"], "--ui-port");
 const emergencyUpdates = !values["no-emergency-updates"];
 const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
+const channelFlag = values.channel as Channel | undefined;
+if (channelFlag !== undefined && !CHANNELS.includes(channelFlag)) fail(`--channel must be ${CHANNELS.join(" or ")}`);
 
 function apiBase(publicUrl: string | undefined): string {
 	if (publicUrl) return publicUrl;
@@ -144,12 +156,18 @@ function printLink(token: string, publicUrl: string | undefined) {
 
 async function runUpdate() {
 	if (!isCompiledBinary(bun?.main)) fail("updates only work for the installed binary; use git pull when running from source");
-	const release = await latestRelease();
-	if (compareVersions(release.version, VERSION) <= 0) {
-		console.log(`fold-server ${VERSION} is up to date.`);
+	const config = loadConfig(dir);
+	const channel = channelFlag ?? config.channel ?? channelOf(VERSION);
+	const switching = channel !== channelOf(VERSION);
+	const release = switching ? await newestRelease(channel) : (await pendingUpdate(VERSION, channel)).release;
+	if (channelFlag && channelFlag !== config.channel) saveConfig(dir, { ...config, channel: channelFlag });
+	if (!release || release.version === VERSION) {
+		console.log(release || !switching ? `fold-server ${VERSION} is up to date on the ${channel} channel.` : `The ${channel} channel has no releases yet.`);
 		return;
 	}
-	console.log(`Installing fold-server ${release.version} over ${process.execPath}...`);
+	if (compareVersions(release.version, VERSION) < 0) console.log(`Going back to ${release.version}, which is older than ${VERSION}, the newest release on the ${channel} channel.`);
+	console.log(`Installing fold-server ${release.version} (${channel}) over ${process.execPath}...`);
+	if (release.notice) console.log(`\n${release.notice}\n`);
 	await installRelease(release, process.execPath);
 	console.log(`Installed ${release.version}. Restart the server to use it (systemctl --user restart fold-server if it runs as a service).`);
 }
@@ -164,6 +182,11 @@ async function start() {
 		saveConfig(dir, config);
 	}
 	const { token } = config;
+	if (channelFlag && channelFlag !== config.channel) {
+		config.channel = channelFlag;
+		saveConfig(dir, config);
+	}
+	const channel = config.channel ?? channelOf(VERSION);
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const boltzFound = canRun(values.boltz);
 	if (!boltzFound) {
@@ -269,10 +292,17 @@ async function start() {
 
 	let announced = false;
 	let lastCheckError = "";
+	let available: UpdateCheck | null = null;
+
+	async function check() {
+		const pending = await pendingUpdate(VERSION, channel);
+		available = toUpdateCheck(VERSION, channel, pending);
+		return pending;
+	}
 
 	async function checkForEmergency() {
 		if (!canUpdate || stopping) return;
-		const { release, emergency } = await pendingUpdate(VERSION);
+		const { release, emergency } = await check();
 		lastCheckError = "";
 		if (!release) return;
 		if (!emergency || !emergencyUpdates) {
@@ -324,15 +354,20 @@ async function start() {
 				jobs: store.list().map(toUiJob),
 				log: log.recent(),
 				canUpdate,
+				channel,
+				available,
 				emergencyUpdates: canUpdate && emergencyUpdates,
 				update: update?.phase === "waiting" ? { ...update, waitingFor: runningName() } : update,
 			}),
-			checkUpdate: () => checkForUpdate(VERSION),
+			checkUpdate: async () => {
+				await check();
+				return available ?? toUpdateCheck(VERSION, channel, { release: null, emergency: 0, newer: [] });
+			},
 			update: async () => {
 				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
 				if (updating()) throw new Error("An update is already running.");
-				const release = await latestRelease();
-				if (compareVersions(release.version, VERSION) <= 0) throw new Error(`fold-server ${VERSION} is already up to date.`);
+				const { release } = await check();
+				if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
 				update = { phase: "installing", version: release.version, emergency: 0 };
 				void install(release, 0);
 				return { version: release.version };
@@ -347,6 +382,7 @@ async function start() {
 	queue.wake();
 
 	if (canUpdate) {
+		log.info(`Following the ${channel} update channel.`);
 		if (!emergencyUpdates) log.info("Emergency updates are off (--no-emergency-updates).");
 		watchForEmergencies();
 		setInterval(watchForEmergencies, EMERGENCY_CHECK_MS);

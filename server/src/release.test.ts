@@ -3,8 +3,19 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TagRef, emergencyFromCommit, parseTagLines, planRelease, planToEnv, releaseNotes } from "./release";
-import { emergencyFromNotes } from "./update";
+import {
+	NO_NOTICE,
+	TagRef,
+	channelForBranch,
+	emergencyFromCommit,
+	noticeFromBody,
+	parseTagLines,
+	planRelease,
+	planToEnv,
+	pullRequestFor,
+	releaseNotes,
+} from "./release";
+import { NOTICE_END, emergencyFromNotes, emergencyNote, updateNotice } from "./update";
 
 const tag = (version: string, sha: string): TagRef => ({ ref: `refs/tags/fold-server-v${version}`, sha });
 
@@ -18,44 +29,81 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("continues from the highest release, ignoring gaps", () => {
-	const tags = [tag("0.2.2", "aaa"), tag("0.2.4", "bbb")];
-	expect(planRelease("0.2.0", tags, "ccc", "ccc")).toEqual({ version: "0.2.5", existingTag: null, publish: true, skipReason: "" });
+test("builds full releases from prod and nightlies from everything else", () => {
+	expect(channelForBranch("prod")).toBe("stable");
+	expect(channelForBranch("main")).toBe("nightly");
+	expect(channelForBranch("feat/x")).toBe("nightly");
+});
+
+test("continues full releases from the highest one, ignoring gaps", () => {
+	const tags = [tag("0.2.2", "aaa"), tag("0.2.4", "bbb"), tag("0.2.5-n3", "ccc")];
+	expect(planRelease("0.2.0", tags, "ddd", "prod", "ddd")).toEqual({
+		version: "0.2.5",
+		channel: "stable",
+		existingTag: null,
+		publish: true,
+		skipReason: "",
+	});
+});
+
+test("numbers nightlies after the next full version, starting again after each full release", () => {
+	const tags = [tag("0.2.13", "a"), tag("0.2.14-n1", "b"), tag("0.2.14-n2", "c"), tag("0.2.13-n9", "d")];
+	expect(planRelease("0.2.0", tags, "e", "main", "e")).toMatchObject({ version: "0.2.14-n3", channel: "nightly", publish: true });
+	expect(planRelease("0.2.0", [...tags, tag("0.2.14", "f")], "g", "main", "g").version).toBe("0.2.15-n1");
+	expect(planRelease("0.2.0", [tag("0.2.13", "a")], "b", "main", "b").version).toBe("0.2.14-n1");
+	expect(planRelease("0.2.0", [tag("0.2.13", "z"), tag("0.2.14-n10", "a"), tag("0.2.14-n9", "b")], "c", "main", "c").version).toBe("0.2.14-n11");
 });
 
 test("compares patches as numbers, not text", () => {
 	const tags = [tag("0.2.9", "a"), tag("0.2.10", "b"), tag("0.2.2", "c")];
-	expect(planRelease("0.2.0", tags, "d", "d").version).toBe("0.2.11");
+	expect(planRelease("0.2.0", tags, "d", "prod", "d").version).toBe("0.2.11");
 });
 
 test("starts a new minor at 1, above the package version source builds report", () => {
-	expect(planRelease("0.3.0", [tag("0.2.7", "a")], "b", "b").version).toBe("0.3.1");
-	expect(planRelease("0.2.0", [], "a", "a").version).toBe("0.2.1");
+	expect(planRelease("0.3.0", [tag("0.2.7", "a")], "b", "prod", "b").version).toBe("0.3.1");
+	expect(planRelease("0.3.0", [tag("0.2.7", "a")], "b", "main", "b").version).toBe("0.3.1-n1");
+	expect(planRelease("0.2.0", [], "a", "prod", "a").version).toBe("0.2.1");
 });
 
-test("keeps the version of a commit that is already released, so re-runs publish nothing", () => {
-	const tags = [tag("0.2.4", "bbb"), tag("0.2.5", "ccc")];
-	expect(planRelease("0.2.0", tags, "bbb", "ccc")).toMatchObject({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false });
+test("keeps the version of a commit that is already released on its channel, so re-runs publish nothing", () => {
+	const tags = [tag("0.2.4", "bbb"), tag("0.2.5", "ccc"), tag("0.2.6-n1", "ddd")];
+	expect(planRelease("0.2.0", tags, "bbb", "prod", "ccc")).toMatchObject({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false });
+	expect(planRelease("0.2.0", tags, "ddd", "main", "ddd")).toMatchObject({ version: "0.2.6-n1", existingTag: "fold-server-v0.2.6-n1", publish: false });
 });
 
-test("never publishes a commit that is no longer the tip of main", () => {
+test("a commit with a nightly can still get a full release, and the other way round", () => {
+	const tags = [tag("0.2.13", "a"), tag("0.2.14-n1", "b")];
+	expect(planRelease("0.2.0", tags, "b", "prod", "b")).toMatchObject({ version: "0.2.14", existingTag: null, publish: true });
+	expect(planRelease("0.2.0", tags, "a", "main", "a")).toMatchObject({ version: "0.2.14-n2", existingTag: null, publish: true });
+});
+
+test("never publishes a commit that is no longer the tip of its branch", () => {
 	const tags = [tag("0.2.5", "new")];
-	const plan = planRelease("0.2.0", tags, "old", "new");
+	const plan = planRelease("0.2.0", tags, "old", "main", "new");
 	expect(plan.publish).toBe(false);
 	expect(plan.existingTag).toBeNull();
 	expect(plan.skipReason).toContain("not the tip of main");
-	expect(planRelease("0.2.0", tags, "newer", "newer").publish).toBe(true);
+	expect(planRelease("0.2.0", tags, "old", "prod", "new").skipReason).toContain("not the tip of prod");
+	expect(planRelease("0.2.0", tags, "newer", "main", "newer").publish).toBe(true);
 });
 
-test("ignores tags that are not plain fold-server releases", () => {
+test("never publishes from a branch other than main or prod", () => {
+	const plan = planRelease("0.2.0", [], "a", "feat/x", "a");
+	expect(plan).toMatchObject({ version: "0.2.1-n1", publish: false });
+	expect(plan.skipReason).toContain("feat/x is not main or prod");
+});
+
+test("ignores tags that are not fold-server releases", () => {
 	const tags = [
 		tag("0.2.3", "a"),
 		tag("0.2.99-rc1", "b"),
 		{ ref: "refs/tags/v0.2.50", sha: "c" },
 		{ ref: "refs/tags/other-0.2.40", sha: "d" },
+		tag("0.20.7", "f"),
 	];
-	expect(planRelease("0.2.0", tags, "e", "e").version).toBe("0.2.4");
-	expect(planRelease("0.2.0", tags, "c", "c").existingTag).toBeNull();
+	expect(planRelease("0.2.0", tags, "e", "prod", "e").version).toBe("0.2.4");
+	expect(planRelease("0.2.0", tags, "c", "prod", "c").existingTag).toBeNull();
+	expect(planRelease("0.2.0", tags, "b", "prod", "b").existingTag).toBeNull();
 });
 
 test("reads one tag per line and rejects anything else", () => {
@@ -68,11 +116,11 @@ test("reads one tag per line and rejects anything else", () => {
 });
 
 test("writes GITHUB_ENV lines", () => {
-	expect(planToEnv({ version: "0.2.5", existingTag: null, publish: true, skipReason: "" })).toBe(
-		"VERSION=0.2.5\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n",
+	expect(planToEnv({ version: "0.2.5", channel: "stable", existingTag: null, publish: true, skipReason: "" })).toBe(
+		"VERSION=0.2.5\nCHANNEL=stable\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n",
 	);
-	expect(planToEnv({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false, skipReason: "x" }, 1)).toBe(
-		"VERSION=0.2.4\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\nEMERGENCY=1\n",
+	expect(planToEnv({ version: "0.2.4-n1", channel: "nightly", existingTag: "fold-server-v0.2.4-n1", publish: false, skipReason: "x" }, 1)).toBe(
+		"VERSION=0.2.4-n1\nCHANNEL=nightly\nEXISTING_TAG=fold-server-v0.2.4-n1\nPUBLISH=false\nEMERGENCY=1\n",
 	);
 });
 
@@ -85,41 +133,78 @@ test("reads the emergency level from a commit trailer or a pull request label", 
 	expect(emergencyFromCommit("fix: x\n\nEmergency: 3", ["emergency-3"])).toBe(0);
 });
 
-test("writes release notes that mark emergency releases", () => {
-	const normal = releaseNotes("abc", "o/r", 0);
-	expect(normal).toStartWith("Built from abc.");
+test("picks the pull request merged into the branch being released", () => {
+	const pulls = JSON.stringify([
+		{ body: "into main", base: { ref: "main" }, labels: [{ name: "bug" }] },
+		{ body: "into prod", base: { ref: "prod" }, labels: [{ name: "emergency-2" }, {}] },
+	]);
+	expect(pullRequestFor(pulls, "prod")).toEqual({ body: "into prod", labels: ["emergency-2"] });
+	expect(pullRequestFor(pulls, "main")).toEqual({ body: "into main", labels: ["bug"] });
+	expect(pullRequestFor(pulls, "other")).toEqual({ body: "into main", labels: ["bug"] });
+	expect(pullRequestFor('[{"body":null}]', "main")).toEqual({ body: "", labels: [] });
+	expect(pullRequestFor("[]", "main")).toBeNull();
+	expect(pullRequestFor("", "main")).toBeNull();
+	expect(pullRequestFor("[null, 3]", "main")).toBeNull();
+	expect(pullRequestFor("{}", "main")).toBeNull();
+});
+
+test("turns a pull request description into an update notice that cannot fake markers", () => {
+	expect(noticeFromBody("## Summary\r\n\r\nFaster folds.\r\n")).toBe("## Summary\n\nFaster folds.");
+	expect(noticeFromBody("  \n")).toBe(NO_NOTICE);
+	expect(noticeFromBody(`${emergencyNote(1)}\nReal text\n${NOTICE_END}\nmore`)).toBe("Real text\nmore");
+});
+
+test("writes release notes with the update notice the status page reads back", () => {
+	const normal = releaseNotes("abc", "o/r", 0, "Faster folds.\n\n- Less RAM");
+	expect(normal).toStartWith("Faster folds.");
+	expect(normal).toContain("Built from abc.");
 	expect(normal).toContain("https://github.com/o/r/releases/latest/download/install.sh");
 	expect(emergencyFromNotes(normal)).toBe(0);
-	const urgent = releaseNotes("abc", "o/r", 1);
+	expect(updateNotice(normal)).toBe("Faster folds.\n\n- Less RAM");
+	const urgent = releaseNotes("abc", "o/r", 1, "Closes a hole.");
 	expect(emergencyFromNotes(urgent)).toBe(1);
-	expect(urgent).toContain("Built from abc.");
+	expect(updateNotice(urgent)).toBe("Closes a hole.");
+	const nightly = releaseNotes("abc", "o/r", 0, "Try this.", "nightly");
+	expect(nightly).toContain("fold-server update --channel nightly");
+	expect(nightly).not.toContain("releases/latest");
+	expect(updateNotice(releaseNotes("abc", "o/r", 0))).toBe(NO_NOTICE);
 });
 
 test("runs as a script the way the release workflow calls it", () => {
 	const tags = join(dir, "tags.jsonl");
-	writeFileSync(tags, '{"ref":"refs/tags/fold-server-v0.2.2","sha":"aaa"}\n{"ref":"refs/tags/fold-server-v0.2.4","sha":"bbb"}\n');
+	writeFileSync(
+		tags,
+		'{"ref":"refs/tags/fold-server-v0.2.2","sha":"aaa"}\n{"ref":"refs/tags/fold-server-v0.2.4","sha":"bbb"}\n{"ref":"refs/tags/fold-server-v0.2.5-n1","sha":"nnn"}\n',
+	);
+	const pulls = join(dir, "pulls.json");
+	writeFileSync(pulls, JSON.stringify([{ body: "Faster folds.", base: { ref: "main" }, labels: [{ name: "emergency-1" }] }]));
 	const script = join(import.meta.dir, "release.ts");
-	const run = (commit: string, tip: string, args = [script, tags], extra: Record<string, string> = {}) =>
+	const run = (commit: string, branch: string, tip: string, args = [script, tags], extra: Record<string, string> = {}) =>
 		spawnSync(process.execPath, args, {
 			encoding: "utf8",
-			env: { ...process.env, COMMIT_MESSAGE: "", PR_LABELS: "", GITHUB_SHA: commit, MAIN_SHA: tip, ...extra },
+			env: { ...process.env, COMMIT_MESSAGE: "", GITHUB_SHA: commit, BRANCH: branch, BRANCH_SHA: tip, ...extra },
 		});
-	const fresh = run("ccc", "ccc");
+	const fresh = run("ccc", "main", "ccc");
 	expect(fresh.status).toBe(0);
-	expect(fresh.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n$/);
+	expect(fresh.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+-n\d+\nCHANNEL=nightly\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n$/);
 	expect(fresh.stderr).toBe("");
+	const full = run("ccc", "prod", "ccc");
+	expect(full.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+\nCHANNEL=stable\n/);
 	const notes = join(dir, "notes.md");
-	const urgent = run("ccc", "ccc", [script, tags, notes], { PR_LABELS: "bug\nemergency-1", GITHUB_REPOSITORY: "o/r" });
+	const urgent = run("ccc", "main", "ccc", [script, tags, notes, pulls], { GITHUB_REPOSITORY: "o/r" });
 	expect(urgent.stdout).toContain("EMERGENCY=1");
 	expect(urgent.stderr).toContain("Emergency update, level 1");
 	expect(emergencyFromNotes(readFileSync(notes, "utf8"))).toBe(1);
+	expect(updateNotice(readFileSync(notes, "utf8"))).toBe("Faster folds.");
+	const bare = run("ccc", "prod", "ccc", [script, tags, notes], { GITHUB_REPOSITORY: "o/r" });
+	expect(bare.stderr).toContain("No pull request was found");
 	expect(readFileSync(notes, "utf8")).toContain("github.com/o/r/");
-	const rerun = run("bbb", "ccc");
-	expect(rerun.stdout).toBe("VERSION=0.2.4\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\nEMERGENCY=0\n");
+	const rerun = run("bbb", "prod", "ccc");
+	expect(rerun.stdout).toBe("VERSION=0.2.4\nCHANNEL=stable\nEXISTING_TAG=fold-server-v0.2.4\nPUBLISH=false\nEMERGENCY=0\n");
 	expect(rerun.stderr).toContain("already released");
-	const stale = run("old", "ccc");
+	const stale = run("old", "main", "ccc");
 	expect(stale.stdout).toContain("PUBLISH=false");
 	expect(stale.stderr).toContain("not the tip of main");
-	expect(run("ccc", "").status).toBe(2);
-	expect(run("ccc", "ccc", [script]).status).toBe(2);
+	expect(run("ccc", "", "ccc").status).toBe(2);
+	expect(run("ccc", "main", "ccc", [script]).status).toBe(2);
 });

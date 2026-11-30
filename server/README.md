@@ -15,9 +15,8 @@ been predicted. Editing a running job restarts it with the new chains.
 curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh
 ```
 
-This downloads the latest release for Linux or macOS (x64 or arm64), checks its
-SHA-256 and puts `fold-server` in `~/.local/bin`. A new release is published on
-every push to `main`. To install it as a systemd user service that starts at
+This downloads the latest full release for Linux or macOS (x64 or arm64), checks its
+SHA-256 and puts `fold-server` in `~/.local/bin`. To install it as a systemd user service that starts at
 boot, pass `--service` and the server options in `FOLD_SERVER_ARGS`:
 
 ```sh
@@ -35,6 +34,29 @@ Boltz can lag behind new Python releases; if `pip install boltz` fails, make
 the venv with Python 3.12 (for example `uv venv --python 3.12 ~/boltz-env`). Use
 a CUDA GPU if you can: on a CPU (`--cpu`), small proteins take minutes and long
 ones take hours.
+
+## Releases and channels
+
+Changes go into a branch and, after review, a pull request into `main`. Every
+merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
+`<next version>-n<k>`: after `0.2.13`, the nightlies are `0.2.14-n1`,
+`0.2.14-n2` and so on. When `main` is ready, a pull request from `main` into
+`prod` publishes the **full** release `0.2.14`, and nightlies go on with
+`0.2.15-n1`. Each release's notes start with the description of the pull
+request it came from, which the status page shows as the update notice under
+"What's new", so write the `main` to `prod` description for the people
+updating.
+
+A server follows one channel. `stable` (the default) gets only full releases;
+`nightly` also gets nightly builds, whichever is newer:
+
+```sh
+fold-server update --channel nightly   # switch to nightly builds and install the newest
+fold-server update --channel stable    # go back; installs the newest full release
+```
+
+The channel is saved in `config.json`, so a running server keeps following
+it; `start --channel <name>` also sets it. The status page shows the channel.
 
 ## Update
 
@@ -64,11 +86,12 @@ and logs the command that starts the new one; a level 2 update waits for you
 to run it. Pass `--no-emergency-updates` to turn this off; the status page
 still says when an update is out.
 
-To ship an emergency release, merge the fix to `main` with an `emergency-1`
-or `emergency-2` label on its pull request, or with an `Emergency: 1` or
-`Emergency: 2` line in the squash commit message. The release workflow then
-starts the release notes with `Emergency update: level <n>.`, which is what
-servers look for.
+To ship an emergency release, merge the fix with an `emergency-1` or
+`emergency-2` label on its pull request, or with an `Emergency: 1` or
+`Emergency: 2` line in the squash commit message. Into `main`, that makes an
+emergency nightly; to reach stable servers, give the `main` to `prod` pull
+request the label too. The release workflow then starts the release notes
+with `Emergency update: level <n>.`, which is what servers look for.
 
 As a systemd service, the server restarts itself after an update by exiting
 with code 75, so the unit needs `Restart=on-failure` or `Restart=always`
@@ -119,7 +142,7 @@ devices. Allow it in the site's permissions.
 | `fold-server start`         | Start the server and print the link        |
 | `fold-server link`          | Print the link again                       |
 | `fold-server jobs`          | List jobs and their status in the terminal |
-| `fold-server update`        | Install the latest release                 |
+| `fold-server update`        | Install the latest release on your channel (`--channel` switches) |
 | `fold-server token --rotate`| Make a new access token                    |
 
 | Option             | Default                       | Meaning                                                   |
@@ -130,6 +153,7 @@ devices. Allow it in the site's permissions.
 | `--ui-host`        | `127.0.0.1`                   | Address for the status page; anything but loopback needs the token |
 | `--no-ui`          | off                           | Do not serve the status page                              |
 | `--no-emergency-updates` | off                     | Do not install emergency releases by themselves           |
+| `--channel`        | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels) |
 | `--public-url`     |                               | https URL a tunnel gives the server, used in the link and remembered |
 | `--origin`         |                               | Extra site origin allowed by CORS (repeatable)            |
 | `--data-dir`       | `~/.local/share/fold-server`  | Where jobs, results and the token are kept                |
@@ -183,9 +207,12 @@ start Boltz.
 To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
 `bun run build` writes `dist/fold-server` for this machine. Releases come from
 `.github/workflows/release.yml`, which builds every platform with the version
-`<major>.<minor>.<n>`: major and minor from `package.json`, and `n` one more
-than the last release (see `src/release.ts`), so versions never skip. x64
+`<major>.<minor>.<n>` on `prod` and `<major>.<minor>.<n>-n<k>` on `main`:
+major and minor from `package.json`, `n` one more than the last full release,
+and `k` one more than the last nightly for that `n` (see `src/release.ts`), so
+versions never skip. After a full release, the workflow points `prod` back at
+the `main` commit it was promoted from (only when their files are identical),
+because squash merges would otherwise make the next promotion conflict. x64
 builds use Bun's baseline target, so they run on CPUs without AVX2. The
-`FOLD_SERVER_BASE_URL` (install script), `FOLD_SERVER_RELEASE_API` and
-`FOLD_SERVER_RELEASES_API` (updater, latest release and release list)
-variables point them at different releases, for testing.
+`FOLD_SERVER_BASE_URL` (install script) and `FOLD_SERVER_RELEASES_API`
+(updater release list) variables point them at different releases, for testing.

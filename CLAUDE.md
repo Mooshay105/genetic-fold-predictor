@@ -17,17 +17,32 @@ shared types and validation. Server code uses only `node:*` APIs plus
 tests cover it. Build it with `bun run build` inside `server/`; its tests
 must never start a real Boltz process.
 
-`.github/workflows/release.yml` builds fold-server for Linux and macOS and, on
-every push to `main`, publishes a GitHub release tagged
-`fold-server-v<major>.<minor>.<n>` with `install.sh` and `SHA256SUMS`, where
-`n` is one more than the last release for that `major.minor`
-(`server/src/release.ts`), so numbers never skip; a commit that already has a
-release is not published again, and only the current tip of `main` is ever
-published (a re-run of an old commit builds but does not release). On pull requests it only builds (a dry run). `server/install.sh`
-and `fold-server update` download from the latest release, so a merge ships a
-new fold-server to everyone who updates. A PR labelled `emergency-1` or
+Branches: every change goes into its own branch and a pull request into
+`main`. `main` is the nightly branch and `prod` the release branch; a pull
+request from `main` into `prod` ships a full release. `.github/workflows/release.yml`
+builds fold-server for Linux and macOS and publishes a GitHub release with
+`install.sh` and `SHA256SUMS`: on every push to `main` a nightly prerelease
+tagged `fold-server-v<major>.<minor>.<n>-n<k>` (such as `0.2.14-n2`), and on
+every push to `prod` a full release `fold-server-v<major>.<minor>.<n>`, where
+`n` is one more than the last full release for that `major.minor` and `k` one
+more than the last nightly for that `n` (`server/src/release.ts`), so numbers
+never skip. A commit that already has a release on its channel is not published
+again, and only the current tip of `main` or `prod` is ever published (a re-run
+of an old commit builds but does not release). After a full release the
+workflow points `prod` at the `main` commit it was promoted from when their
+trees match, so squash merges do not make later promotions conflict (so do
+not start the release workflow by hand on `prod`: its tip then has no full-release tag
+and would be published again under the next number). On pull
+requests it only builds (a dry run). The release notes start with the
+description of the pull request the commit came from; fold-server shows that
+text as the update notice on its status page, so write PR descriptions (above
+all `main` to `prod` ones) for the people updating. `server/install.sh`
+downloads the latest full release; `fold-server update` follows the server's
+channel (`stable` by default, `nightly` with `--channel nightly`), so merging
+to `prod` ships a new fold-server to everyone who updates, and merging to
+`main` ships to nightly servers. A PR labelled `emergency-1` or
 `emergency-2` (or an `Emergency: 1`/`Emergency: 2` line in the squash commit)
-makes an emergency release that running servers install by themselves within
+makes an emergency release that running servers on its channel install by themselves within
 15 minutes: level 1 stops running jobs and restarts at once (security holes),
 level 2 waits for the running job (bad bugs). The status page (`server/src/ui.ts`)
 is served on its own port (`--ui-port`, default 8766).
@@ -48,7 +63,7 @@ Use bun only (npm is blocked). The bun version is pinned in `package.json`
 | Dev       | `bun run dev`                    |
 
 CI (`.github/workflows/ci.yml`, single job `ci`) runs install, typecheck,
-lint, test and build on every pull request and on push to `main`. The `ci`
+lint, test and build on every pull request and on push to `main` and `prod`. The `ci`
 check is required by the `main` ruleset, branches must be up to date before
 merging, and PRs are squash-merged.
 
@@ -73,7 +88,9 @@ request fails and the page shows its "Oops!" error message, which is expected.
 Merging to `main` triggers a Vercel **production** deploy to
 https://genetic-fold-predictor.malcolmjh.com through the Vercel GitHub
 integration (there is no deploy workflow or `vercel.json` in the repo), and
-publishes a new fold-server release (see above).
+publishes a nightly fold-server prerelease (see above). Merging `main` into
+`prod` publishes a full fold-server release to every stable server; agents
+open those promotion PRs only when asked.
 
 The owner (Mooshay105) has approved this for full send: agents may merge their
 own PRs to `main` once the merge gate passes (proof covers the diff, `ci` is
