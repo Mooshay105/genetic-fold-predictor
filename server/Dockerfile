@@ -2,8 +2,8 @@
 # Build from the repository root:
 #   docker build -f server/Dockerfile -t fold-server:latest .
 # Run on a multi-GPU lab server:
-#   docker run --gpus all -p 8765:8765 -p 8766:8766 -v fold-data:/data fold-server:latest \
-#     start --host 0.0.0.0 --ui-host 0.0.0.0 --data-dir /data --gpus 0,1 --no-emergency-updates
+#   docker run --gpus all -p 8765:8765 -v fold-data:/data fold-server:latest \
+#     start --host 0.0.0.0 --data-dir /data --gpus 0,1 --no-emergency-updates
 
 FROM oven/bun:1.4.2-debian AS builder
 WORKDIR /src
@@ -26,7 +26,7 @@ COPY --from=builder /src/server/dist/fold-server /usr/local/bin/fold-server
 RUN chmod +x /usr/local/bin/fold-server
 
 VOLUME ["/data"]
-EXPOSE 8765 8766
+EXPOSE 8765
 
 ENTRYPOINT ["/usr/local/bin/fold-server"]
 CMD ["start", "--host", "0.0.0.0", "--data-dir", "/data", "--boltz", "/opt/boltz-env/bin/boltz", "--max-memory", "off", "--no-emergency-updates"]

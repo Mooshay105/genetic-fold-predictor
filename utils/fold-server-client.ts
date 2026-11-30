@@ -6,6 +6,8 @@ import {
 	ServerInfo,
 	UpdateJobRequest,
 } from "./fold-server-api";
+import type { ServerStatus } from "../server/src/status";
+import type { UpdateCheck } from "../server/src/update";
 
 /** An error from a fold server, with the HTTP status (0 when unreachable). */
 export class FoldServerError extends Error {
@@ -53,7 +55,7 @@ export async function serverRequest<T>(
 		try {
 			message = JSON.parse(text).error ?? message;
 		} catch {}
-		if (response.status === 401) message = "Your fold server rejected the token. Paste the link it printed again.";
+		if (response.status === 401) message = "Your fold server rejected the token or ticket. Reconnect to it, or ask an organization admin to add its current link.";
 		throw new FoldServerError(response.status, message || `Your fold server returned HTTP ${response.status}.`);
 	}
 	return (text === "" ? undefined : JSON.parse(text)) as T;
@@ -131,4 +133,26 @@ export async function downloadJobArchive(connection: ServerConnection, id: strin
 		throw new FoldServerError(response.status, `Could not download archive (HTTP ${response.status}).`);
 	}
 	return response.blob();
+}
+
+/**
+ * Reads a fold server's version, machine load, jobs, log and update state. Only admins may call it.
+ */
+export function getServerStatus(connection: ServerConnection): Promise<ServerStatus> {
+	return serverRequest<ServerStatus>(connection, "/api/admin/status");
+}
+
+/**
+ * Asks a fold server to look for a newer release on its update channel. Only admins may call it.
+ */
+export function checkServerUpdate(connection: ServerConnection): Promise<UpdateCheck> {
+	return serverRequest<UpdateCheck>(connection, "/api/admin/update/check", { method: "POST" });
+}
+
+/**
+ * Tells a fold server to install its newest release and restart. Only admins may call it.
+ * @returns The version being installed.
+ */
+export function startServerUpdate(connection: ServerConnection): Promise<{ version: string }> {
+	return serverRequest<{ version: string }>(connection, "/api/admin/update", { method: "POST" });
 }

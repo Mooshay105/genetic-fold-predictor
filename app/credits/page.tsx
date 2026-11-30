@@ -16,6 +16,7 @@ const CREDITS: { heading: string; items: { name: string; by: string }[] }[] = [
 			{ name: "Tailwind", by: "By Tailwind Labs" },
 			{ name: "Bun", by: "By Oven/Anthropic" },
 			{ name: "3Dmol.js", by: "By the University of Pittsburgh" },
+			{ name: "Clerk", by: "By Clerk Inc" },
 		],
 	},
 	{

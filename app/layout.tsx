@@ -1,3 +1,4 @@
+import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Script from "next/script";
@@ -28,7 +29,9 @@ export default async function RootLayout({
 				/>
 			</head>
 			<body className="text-font-color bg-background">
-				<ThemeProvider initialTheme={theme}>{children}</ThemeProvider>
+				<ClerkProvider>
+					<ThemeProvider initialTheme={theme}>{children}</ThemeProvider>
+				</ClerkProvider>
 				<Script
 					src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"
 					integrity="sha384-OsczYbldvrHgslr9fFp/i4GiLSeuw9l+QIlv99ITw8soOwXcoGeflFMLg+CU/X1d"

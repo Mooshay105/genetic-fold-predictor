@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
 import { collectBoltzOutputs, parseBoltzProgress } from "./boltz";
 import { resolveToken } from "./config";
+import { signTicket } from "../../utils/server-ticket";
 import { createHandler } from "./http";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
@@ -27,8 +28,20 @@ afterEach(() => {
 test("resolveToken distinguishes admin and multi-user tokens", () => {
 	const users = { alice: ALICE_TOKEN };
 	expect(resolveToken(TOKEN, TOKEN, users)).toEqual({ ok: true, user: "admin", role: "admin" });
-	expect(resolveToken(ALICE_TOKEN, TOKEN, users)).toEqual({ ok: true, user: "alice", role: "user" });
+	expect(resolveToken(ALICE_TOKEN, TOKEN, users)).toEqual({ ok: true, user: "alice", role: "user", owner: "alice" });
 	expect(resolveToken("wrong", TOKEN, users)).toEqual({ ok: false });
+	expect(resolveToken("", TOKEN, users)).toEqual({ ok: false });
+});
+
+test("resolveToken accepts tickets signed with the admin token until they expire", () => {
+	const now = Date.UTC(2026, 11, 1);
+	const exp = now / 1000 + 60;
+	const member = signTicket(TOKEN, { sub: "user_1", name: "Ada", org: "org_1", role: "user", exp });
+	expect(resolveToken(member, TOKEN, undefined, now)).toEqual({ ok: true, role: "user", user: "Ada", owner: "Ada" });
+	const admin = signTicket(TOKEN, { sub: "user_2", name: "Grace", org: "org_1", role: "admin", exp });
+	expect(resolveToken(admin, TOKEN, undefined, now)).toEqual({ ok: true, role: "admin", user: "Grace", owner: "Grace" });
+	expect(resolveToken(member, TOKEN, undefined, now + 61_000)).toEqual({ ok: false });
+	expect(resolveToken(member, "another-token-0123456789", undefined, now)).toEqual({ ok: false });
 });
 
 test("parseBoltzProgress extracts pipeline stages and percent", () => {

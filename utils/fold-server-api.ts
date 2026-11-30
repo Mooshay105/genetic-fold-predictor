@@ -156,8 +156,10 @@ export type ServerInfo = {
 	gpus?: string[];
 	/** Server-side MSA privacy posture. */
 	msaMode?: ServerMsaMode;
-	/** Resolved user name for the authenticated token (when multi-user auth is used). */
+	/** Name of the caller, for per-user tokens and organization tickets. */
 	user?: string;
+	/** Whether the caller can manage the server (`admin`) or only use it (`user`). Older servers leave it out. */
+	role?: "admin" | "user";
 };
 
 /** What `GET /api/jobs/:id/structure` returns. */

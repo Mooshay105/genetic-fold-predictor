@@ -9,7 +9,7 @@
 
 # Example Slurm batch script launching fold-server across allocated GPUs.
 # Connect from your workstation via SSH tunnel:
-#   ssh -L 8765:localhost:8765 -L 8766:localhost:8766 <compute-node>
+#   ssh -L 8765:localhost:8765 <compute-node>
 
 set -euo pipefail
 

@@ -17,7 +17,7 @@ export type MemoryUse = {
 	total: number;
 };
 
-/** How busy the machine is, as the status page shows it. */
+/** How busy the machine is, as the admin status shows it. */
 export type SystemStats = {
 	/** Number of logical CPU cores. */
 	cores: number;

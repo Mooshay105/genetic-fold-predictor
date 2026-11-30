@@ -14,7 +14,7 @@ import { JobQueue } from "./queue";
 import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
 import { createStatsSampler } from "./system";
-import { UpdateStatus, createUiHandler, isLoopback, toUiJob } from "./ui";
+import { UpdateStatus, toStatusJob } from "./status";
 import {
 	CHANNELS,
 	Channel,
@@ -47,7 +47,7 @@ workers, local MSA servers, ligands/affinity, constraints, templates, multi-user
 tokens, and reproducible ZIP bundles.
 
 Usage:
-  fold-server start [options]       Start the server and print the link to paste into the site
+  fold-server start [options]       Start the server and print its link for your organization's settings
   fold-server link [options]        Print the link again
   fold-server jobs [options]        List jobs
   fold-server submit <file> [--name <name>]
@@ -65,9 +65,6 @@ Usage:
 Options:
   --port <n>          Port for the API the site talks to (default 8765)
   --host <addr>       Address for the API (default 127.0.0.1; 0.0.0.0 for every interface)
-  --ui-port <n>       Port for the status page (default 8766)
-  --ui-host <addr>    Address for the status page (default 127.0.0.1; any other address needs the token)
-  --no-ui             Do not serve the status page
   --no-emergency-updates
                       Do not install emergency releases automatically
   --channel <name>    Update channel: stable or nightly; remembered
@@ -123,8 +120,8 @@ const { values, positionals } = (() => {
 			options: {
 				port: { type: "string", default: "8765" },
 				host: { type: "string", default: "127.0.0.1" },
-				"ui-port": { type: "string", default: "8766" },
-				"ui-host": { type: "string", default: "127.0.0.1" },
+				"ui-port": { type: "string" },
+				"ui-host": { type: "string" },
 				"no-ui": { type: "boolean", default: false },
 				"no-emergency-updates": { type: "boolean", default: false },
 				"public-url": { type: "string" },
@@ -154,7 +151,6 @@ const bun = (globalThis as unknown as { Bun?: BunGlobal }).Bun;
 const command = positionals[0] ?? "help";
 const dir = dataDir(values["data-dir"]);
 const port = readPort(values.port, "--port");
-const uiPort = readPort(values["ui-port"], "--ui-port");
 const emergencyUpdates = !values["no-emergency-updates"];
 const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
 const channelFlag = values.channel as Channel | undefined;
@@ -170,7 +166,11 @@ function apiBase(publicUrl: string | undefined): string {
 	return `http://${bracket(shown)}:${port}`;
 }
 
-function printLink(token: string, publicUrl: string | undefined, label = "Paste this link into Genetic Fold Predictor (My server):") {
+function printLink(
+	token: string,
+	publicUrl: string | undefined,
+	label = "Add this link to your organization in Genetic Fold Predictor (Settings, Fold servers), or paste it into My server:",
+) {
 	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token)}\n`);
 	if (!publicUrl) {
 		console.log("Using the site from another device? Put this server behind an https:// tunnel");
@@ -352,32 +352,18 @@ async function start() {
 		defaultMsaServer: values["msa-server"],
 	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
-	const handler = createHandler({
-		store,
-		queue,
-		token,
-		users,
-		origins,
-		version: VERSION,
-		msaMode,
-		gpus,
-	});
-
-	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
-	log.info(
-		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${api.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
-	);
-	printLink(token, publicUrl);
+	if (values["ui-port"] !== undefined || values["ui-host"] !== undefined || values["no-ui"]) {
+		log.info("The status page has moved to the Settings page of Genetic Fold Predictor, so --ui-port, --ui-host and --no-ui do nothing now.");
+	}
 
 	let stopping = false;
-	let ui: { stop: () => void } | null = null;
+	let api: { port: number; stop: () => void } | null = null;
 	let emergencyTimer: ReturnType<typeof setInterval> | null = null;
 
 	async function stop() {
 		stopping = true;
 		if (emergencyTimer) clearInterval(emergencyTimer);
-		api.stop();
-		ui?.stop();
+		api?.stop();
 		await queue.close();
 	}
 
@@ -453,7 +439,7 @@ async function start() {
 		lastCheckError = "";
 		if (!release) return;
 		if (!emergency || !emergencyUpdates) {
-			if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
+			if (!announced) log.info(`fold-server ${release.version} is available. Update from the site's Settings page or run "fold-server update".`);
 			announced = true;
 			return;
 		}
@@ -483,18 +469,23 @@ async function start() {
 			});
 	}
 
-	if (!values["no-ui"]) {
-		const startedAt = new Date().toISOString();
-		const systemStats = createStatsSampler();
-		const uiHandler = createUiHandler({
-			token,
-			requireToken: !isLoopback(values["ui-host"]),
-			state: () => ({
+	const startedAt = new Date().toISOString();
+	const systemStats = createStatsSampler();
+	const handler = createHandler({
+		store,
+		queue,
+		token,
+		users,
+		origins,
+		version: VERSION,
+		msaMode,
+		gpus,
+		admin: {
+			status: () => ({
 				version: VERSION,
 				startedAt,
 				dataDir: dir,
-				apiAddress: `${bracket(values.host)}:${api.port}`,
-				link: serverLink(apiBase(publicUrl), token),
+				apiAddress: `${bracket(values.host)}:${api?.port ?? port}`,
 				boltz: {
 					command: values.boltz,
 					found: boltzFound,
@@ -506,7 +497,7 @@ async function start() {
 					memoryLimit: memoryLimit ?? null,
 				},
 				system: systemStats(),
-				jobs: store.list().map(toUiJob),
+				jobs: store.list().map(toStatusJob),
 				log: log.recent(),
 				canUpdate,
 				channel,
@@ -527,12 +518,15 @@ async function start() {
 				void install(release, 0);
 				return { version: release.version };
 			},
-		});
-		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
-		ui = uiServer;
-		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];
-		log.info(`Status page: http://${bracket(uiShown)}:${uiServer.port}`);
-	}
+		},
+	});
+
+	const server = bun.serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
+	api = server;
+	log.info(
+		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${server.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
+	);
+	printLink(token, publicUrl);
 
 	queue.wake();
 

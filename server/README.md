@@ -43,8 +43,8 @@ merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
 `0.2.14-n2` and so on. When `main` is ready, a pull request from `main` into
 `prod` publishes the **full** release `0.2.14`, and nightlies go on with
 `0.2.15-n1`. Each release's notes start with the description of the pull
-request it came from, which the status page shows as the update notice under
-"What's new", so write the `main` to `prod` description for the people
+request it came from, which the site's Settings page shows organization admins
+as the update notice, so write the `main` to `prod` description for the people
 updating.
 
 A server follows one channel. `stable` (the default) gets only full releases;
@@ -56,11 +56,12 @@ fold-server update --channel stable    # go back; installs the newest full relea
 ```
 
 The channel is saved in `config.json`, so a running server keeps following
-it; `start --channel <name>` also sets it. The status page shows the channel.
+it; `start --channel <name>` also sets it. The Settings page shows the channel.
 
 ## Update
 
-Open the status page and press **Update and restart**. It installs the new
+On the site, open **Settings** (as an admin of the organization the server
+belongs to) and press **Update and restart** under the server. It installs the new
 version straight away; if a job is running, it lets that job finish, starts
 nothing new, then restarts into the new version and carries on with the
 queue. Or run `fold-server update` and then restart the server yourself
@@ -83,7 +84,7 @@ An emergency counts even if a normal release came out after it, so a server
 that was off when it shipped still updates. If the service cannot restart
 itself (no `Restart=on-failure`), a level 1 update shuts the old version down
 and logs the command that starts the new one; a level 2 update waits for you
-to run it. Pass `--no-emergency-updates` to turn this off; the status page
+to run it. Pass `--no-emergency-updates` to turn this off; the Settings page
 still says when an update is out.
 
 To ship an emergency release, merge the fix with an `emergency-1` or
@@ -103,20 +104,28 @@ with code 75, so the unit needs `Restart=on-failure` or `Restart=always`
 fold-server start            # add --cpu if the machine has no GPU (much slower)
 ```
 
-It prints a link like `http://127.0.0.1:8765/#token=...`. On the site, open
-**My server**, paste the link and press **Connect**. The link holds the access
-token, so treat it like a password. `fold-server token --rotate` makes a new one
-and invalidates old links.
+It prints a link like `http://127.0.0.1:8765/#token=...`. The link holds the
+admin access token, so treat it like a password. `fold-server token --rotate`
+makes a new one and invalidates old links (add the new link to your
+organization again afterwards).
 
-### Status page
+### Sharing it with an organization
 
-While the server runs, http://localhost:8766 shows the queue, each job's
-status and run time, the link for the site, Boltz's live output, and the
-update button. Change the port with `--ui-port`, or turn it off with `--no-ui`.
+Sign in on the site, create or join an organization, and as an organization
+admin open **Settings** and add the server with a name and its link. Everyone
+in the organization then gets the server in **My server** without pasting
+anything: the site keeps the token and gives each member a ticket that lasts an
+hour, signed with the server's token. The server records the member's name on
+every job they add. Organization admins get admin tickets, so the Settings page
+shows them each server's version, update notices and **Update and restart**
+button, CPU, RAM and swap use, Boltz's setup, every job with who added it, and
+the recent log. Members can use the server but not manage it.
 
-It listens on `127.0.0.1` and needs no sign-in there. To open it from another
-machine, pass `--ui-host 0.0.0.0` (or put it behind a tunnel); it then asks for
-the access token.
+You can still paste the link into **My server** yourself without an account.
+
+The status page that used to run on port 8766 is gone; the Settings page
+replaces it. `--ui-port`, `--ui-host` and `--no-ui` are still accepted so old
+service files keep working, but do nothing.
 
 ### Using it from another device
 
@@ -156,9 +165,6 @@ devices. Allow it in the site's permissions.
 | ------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------- |
 | `--port`                 | `8765`                        | Port for the API the site talks to                                                        |
 | `--host`                 | `127.0.0.1`                   | Address for the API                                                                       |
-| `--ui-port`              | `8766`                        | Port for the status page                                                                  |
-| `--ui-host`              | `127.0.0.1`                   | Address for the status page; anything but loopback needs the token                        |
-| `--no-ui`                | off                           | Do not serve the status page                                                              |
 | `--no-emergency-updates` | off                           | Do not install emergency releases by themselves                                           |
 | `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                            |
 | `--public-url`           |                               | https URL a tunnel gives the server, used in the link and remembered                      |
@@ -195,7 +201,7 @@ survive restarts.
 
 ## Containers, HPC (Slurm / Apptainer) & Python Client
 
-- **Docker:** `docker build -t fold-server server/` and run with `--gpus all -p 8765:8765 -p 8766:8766` (see `server/Dockerfile`).
+- **Docker:** `docker build -t fold-server server/` and run with `--gpus all -p 8765:8765` (see `server/Dockerfile`).
 - **Apptainer / Singularity:** `apptainer build fold-server.sif server/fold-server.def` and launch on a Slurm GPU node with `sbatch server/slurm-example.sbatch`.
 - **Python client (zero dependencies):** Copy or import `server/client/fold_server.py` into Jupyter notebooks or automated pipelines:
 
