@@ -78,10 +78,6 @@ function readStructure(model: Model, json: unknown): Structure {
 	return { text, format: model === "openfold3" ? "pdb" : "cif" };
 }
 
-function describeBody(body: string): string {
-	return summarise(rawDetail(body));
-}
-
 function summarise(detail: string): string {
 	const [head] = detail.split(/\s*Traceback \(most recent call last\)/);
 	const clean = head.replace(/\s+/g, " ").trim();
@@ -155,7 +151,7 @@ export async function predictStructure(
 	const body = await response.text();
 
 	if (response.status !== 200) {
-		const detail = describeBody(body);
+		const detail = summarise(rawDetail(body));
 		console.error(`Prediction (${model}): HTTP ${response.status} ${response.statusText}: ${rawDetail(body).slice(0, 2000)}`);
 		const summary = STATUS_MESSAGES[response.status] ?? `The model returned HTTP ${response.status}.`;
 		return {

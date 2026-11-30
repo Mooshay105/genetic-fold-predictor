@@ -6,7 +6,7 @@ import { serverLink } from "../../utils/fold-server-api";
 import { boltzRunner, canLimitMemory, parseMemoryLimit } from "./boltz";
 import { canRun, dataDir, loadConfig, saveConfig } from "./config";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
-import { LogBuffer } from "./log";
+import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 import { createStatsSampler } from "./system";
@@ -126,7 +126,7 @@ const { values, positionals } = (() => {
 			},
 		});
 	} catch (error) {
-		fail(error instanceof Error ? error.message : String(error));
+		fail(errorText(error));
 	}
 })();
 
@@ -140,10 +140,12 @@ const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
 const channelFlag = values.channel as Channel | undefined;
 if (channelFlag !== undefined && !CHANNELS.includes(channelFlag)) fail(`--channel must be ${CHANNELS.join(" or ")}`);
 
+function shownHost(host: string): string {
+	return host === "0.0.0.0" || host === "::" ? "localhost" : host;
+}
+
 function apiBase(publicUrl: string | undefined): string {
-	if (publicUrl) return publicUrl;
-	const shown = values.host === "0.0.0.0" || values.host === "::" ? "localhost" : values.host;
-	return `http://${bracket(shown)}:${port}`;
+	return publicUrl || `http://${bracket(shownHost(values.host))}:${port}`;
 }
 
 function printLink(token: string, publicUrl: string | undefined) {
@@ -176,18 +178,16 @@ async function start() {
 	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
 	const log = new LogBuffer();
 	const config = loadConfig(dir);
-	if (publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "")) {
+	const urlChanged = publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "");
+	const channelChanged = channelFlag !== undefined && channelFlag !== config.channel;
+	if (urlChanged) {
 		if (publicUrlFlag) config.publicUrl = publicUrlFlag;
 		else delete config.publicUrl;
-		saveConfig(dir, config);
 	}
-	const { token } = config;
-	if (channelFlag && channelFlag !== config.channel) {
-		config.channel = channelFlag;
-		saveConfig(dir, config);
-	}
+	if (channelChanged) config.channel = channelFlag;
+	if (urlChanged || channelChanged) saveConfig(dir, config);
+	const { token, publicUrl } = config;
 	const channel = config.channel ?? channelOf(VERSION);
-	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const boltzFound = canRun(values.boltz);
 	if (!boltzFound) {
 		log.info(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
@@ -197,7 +197,7 @@ async function start() {
 		try {
 			return parseMemoryLimit(values["max-memory"]);
 		} catch (error) {
-			fail(error instanceof Error ? error.message : String(error));
+			fail(errorText(error));
 		}
 	})();
 	const memoryLimit = requestedLimit && canLimitMemory() ? requestedLimit : undefined;
@@ -284,7 +284,7 @@ async function start() {
 			update = { phase: "restarting", version, emergency: update?.emergency ?? urgency };
 			setTimeout(() => void restart(service), 500);
 		} catch (error) {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorText(error);
 			log.info(`Update failed: ${message}`);
 			update = { phase: "failed", version: release.version, error: message, emergency };
 		}
@@ -325,7 +325,7 @@ async function start() {
 
 	function watchForEmergencies() {
 		checkForEmergency().catch((error: unknown) => {
-			const message = error instanceof Error ? error.message : String(error);
+			const message = errorText(error);
 			if (message !== lastCheckError) log.info(`Could not check for emergency updates: ${message}`);
 			lastCheckError = message;
 		});
@@ -375,8 +375,7 @@ async function start() {
 		});
 		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });
 		ui = uiServer;
-		const uiShown = isLoopback(values["ui-host"]) || ["0.0.0.0", "::"].includes(values["ui-host"]) ? "localhost" : values["ui-host"];
-		log.info(`Status page: http://${bracket(uiShown)}:${uiServer.port}`);
+		log.info(`Status page: http://${bracket(shownHost(values["ui-host"]))}:${uiServer.port}`);
 	}
 
 	queue.wake();
@@ -419,9 +418,9 @@ if (values.version) {
 		if (job.error) console.log(`    ${job.error}`);
 	}
 } else if (command === "update") {
-	runUpdate().catch((error) => fail(error instanceof Error ? error.message : String(error)));
+	runUpdate().catch((error) => fail(errorText(error)));
 } else if (command === "start") {
-	start().catch((error) => fail(error instanceof Error ? error.message : String(error)));
+	start().catch((error) => fail(errorText(error)));
 } else {
 	fail(`unknown command "${command}". Run 'fold-server help'.`);
 }

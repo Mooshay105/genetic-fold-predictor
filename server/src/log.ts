@@ -6,6 +6,15 @@ export type LogLine = {
 	text: string;
 };
 
+/**
+ * Turns a thrown value into readable text.
+ * @param error Whatever was thrown or rejected.
+ * @returns The error's message, or the value as a string.
+ */
+export function errorText(error: unknown): string {
+	return error instanceof Error ? error.message : String(error);
+}
+
 /** Most lines the log keeps for the status UI. */
 const MAX_LINES = 400;
 

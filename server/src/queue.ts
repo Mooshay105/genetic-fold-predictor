@@ -1,5 +1,6 @@
 import { Runner } from "./boltz";
 import { JobStore } from "./store";
+import { errorText } from "./log";
 
 /**
  * Runs queued jobs one at a time, oldest first. Call `wake` after adding or
@@ -33,7 +34,7 @@ export class JobQueue {
 			},
 			(error: unknown) => {
 				if (controller.signal.aborted) return;
-				const message = error instanceof Error ? error.message : String(error);
+				const message = errorText(error);
 				this.store.update(job.id, { status: "failed", finishedAt: new Date().toISOString(), error: message });
 				this.log(`job ${job.id} failed: ${message}`);
 			},

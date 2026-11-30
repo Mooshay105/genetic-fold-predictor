@@ -1,6 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
 import { Job, JobStatus } from "../../utils/fold-server-api";
-import { LogLine } from "./log";
+import { LogLine, errorText } from "./log";
 import { SystemStats } from "./system";
 import { Channel, Emergency, UpdateCheck } from "./update";
 
@@ -205,7 +205,7 @@ export function createUiHandler(options: UiOptions): (request: Request) => Promi
 				return json(202, await options.update());
 			}
 		} catch (error) {
-			return json(502, { error: error instanceof Error ? error.message : String(error) });
+			return json(502, { error: errorText(error) });
 		}
 		return json(404, { error: "not found" });
 	};
