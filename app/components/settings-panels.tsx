@@ -219,14 +219,18 @@ export function FoldServerPanel() {
 					description="Members of an organization share its fold-servers without needing the server's link. Admins add and manage them in the organization's settings."
 				>
 					<div className="flex flex-row flex-wrap items-center gap-3">
-						<OrganizationSwitcher hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname}>
+						<OrganizationSwitcher
+							hidePersonal
+							afterSelectOrganizationUrl={() => window.location.pathname}
+							afterCreateOrganizationUrl={() => window.location.pathname}
+						>
 							<OrganizationSwitcher.OrganizationProfilePage label="Fold servers" url="fold-servers" labelIcon={<ServerIcon />}>
 								<OrgServersPanel />
 							</OrganizationSwitcher.OrganizationProfilePage>
 							<OrganizationSwitcher.OrganizationProfilePage label="general" />
 							<OrganizationSwitcher.OrganizationProfilePage label="members" />
 						</OrganizationSwitcher>
-						<button type="button" onClick={() => openOrganization("fold-servers")} className={button}>
+						<button type="button" onClick={openOrganization} className={button}>
 							Manage organization servers
 						</button>
 					</div>

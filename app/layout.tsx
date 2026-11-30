@@ -29,6 +29,10 @@ const CLERK_APPEARANCE = {
 		fontFamily: "var(--app-font)",
 		borderRadius: "0.5rem",
 	},
+	elements: {
+		modalContent: { maxHeight: "calc(100dvh - 2rem)" },
+		cardBox: { maxHeight: "calc(100dvh - 2rem)" },
+	},
 };
 
 export default async function RootLayout({

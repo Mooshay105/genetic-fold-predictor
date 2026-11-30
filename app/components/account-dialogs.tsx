@@ -1,20 +1,33 @@
 "use client";
 
-import { OrganizationList, OrganizationProfile, SignInButton, UserProfile, useAuth, useClerk } from "@clerk/nextjs";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { OrganizationList, SignInButton, useAuth, useClerk } from "@clerk/nextjs";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { CrossIcon, ServerIcon, SlidersIcon } from "./icons";
 import { OrgServersPanel } from "./org-servers-panel";
 import { FoldServerPanel, PreferencesPanel } from "./settings-panels";
 import { button } from "./ui";
 
-/** Pages of the Settings popup that can be opened directly. */
+/** Pages of the account settings that can be opened directly. */
 export type SettingsPage = "preferences" | "fold-servers";
 
-type Open = { kind: "settings"; page?: SettingsPage } | { kind: "organization"; page?: "fold-servers" } | null;
+/** Custom page as Clerk's `customPages` option expects it. */
+type ClerkCustomPage =
+	| { label: string }
+	| {
+			label: string;
+			url: string;
+			mount: (el: HTMLDivElement) => void;
+			unmount: (el?: HTMLDivElement) => void;
+			mountIcon: (el: HTMLDivElement) => void;
+			unmountIcon: (el?: HTMLDivElement) => void;
+	  };
+
+type Slot = "preferences" | "fold-servers" | "org-fold-servers";
 
 type AccountDialogs = {
 	openSettings: (page?: SettingsPage) => void;
-	openOrganization: (page?: "fold-servers") => void;
+	openOrganization: () => void;
 	close: () => void;
 };
 
@@ -28,10 +41,11 @@ export function useAccountDialogs() {
 	return useContext(AccountDialogsContext);
 }
 
-function setHash(page: string | undefined) {
-	const base = `${window.location.pathname}${window.location.search}`;
-	window.history.replaceState(window.history.state, "", page ? `${base}#/${page}` : base);
-}
+const SLOT_CONTENT: Record<Slot, { icon: React.ReactNode; body: () => React.ReactNode }> = {
+	preferences: { icon: <SlidersIcon />, body: () => <PreferencesPanel /> },
+	"fold-servers": { icon: <ServerIcon />, body: () => <FoldServerPanel /> },
+	"org-fold-servers": { icon: <ServerIcon />, body: () => <OrgServersPanel /> },
+};
 
 function Popup({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
 	const panelRef = useRef<HTMLDivElement>(null);
@@ -95,90 +109,82 @@ function SignedOutSettings() {
 	);
 }
 
-function SettingsContent() {
-	const { isSignedIn } = useAuth();
-	if (!isSignedIn) return <SignedOutSettings />;
-	return (
-		<UserProfile routing="hash">
-			<UserProfile.Page label="Preferences" url="preferences" labelIcon={<SlidersIcon />}>
-				<PreferencesPanel />
-			</UserProfile.Page>
-			<UserProfile.Page label="Fold servers" url="fold-servers" labelIcon={<ServerIcon />}>
-				<FoldServerPanel />
-			</UserProfile.Page>
-			<UserProfile.Page label="account" />
-			<UserProfile.Page label="security" />
-		</UserProfile>
-	);
-}
-
-function OrganizationContent() {
-	const { isSignedIn, orgId } = useAuth();
-	if (!isSignedIn) {
-		return (
-			<div className="w-[min(32rem,calc(100vw-1rem))] rounded-2xl border-2 border-line bg-background p-5 flex flex-col gap-3 items-start">
-				<h1 className="text-2xl font-bold">Organization</h1>
-				<p>Sign in to create or join an organization and share fold-servers with its members.</p>
-				<SignInButton mode="modal">
-					<button type="button" className={button}>
-						Sign in
-					</button>
-				</SignInButton>
-			</div>
-		);
-	}
-	if (!orgId) return <OrganizationList hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname} />;
-	return (
-		<OrganizationProfile routing="hash">
-			<OrganizationProfile.Page label="Fold servers" url="fold-servers" labelIcon={<ServerIcon />}>
-				<OrgServersPanel />
-			</OrganizationProfile.Page>
-			<OrganizationProfile.Page label="general" />
-			<OrganizationProfile.Page label="members" />
-		</OrganizationProfile>
-	);
-}
-
 export function AccountDialogsProvider({ children }: { children: React.ReactNode }) {
-	const [open, setOpen] = useState<Open>(null);
+	const [popup, setPopup] = useState<"settings" | "organizations" | null>(null);
+	const [nodes, setNodes] = useState<Partial<Record<Slot, HTMLDivElement | null>>>({});
+	const [icons, setIcons] = useState<Map<HTMLDivElement, Slot>>(new Map());
 	const clerk = useClerk();
+	const { isSignedIn, orgId } = useAuth();
+
+	const pages = useMemo(() => {
+		const page = (label: string, url: string, slot: Slot): ClerkCustomPage => ({
+			label,
+			url,
+			mount: (el) => setNodes((prev) => ({ ...prev, [slot]: el })),
+			unmount: () => setNodes((prev) => ({ ...prev, [slot]: null })),
+			mountIcon: (el) => setIcons((prev) => new Map(prev).set(el, slot)),
+			unmountIcon: (el) =>
+				setIcons((prev) => {
+					const next = new Map(prev);
+					if (el) next.delete(el);
+					return next;
+				}),
+		});
+		return {
+			user: [page("Preferences", "preferences", "preferences"), page("Fold servers", "fold-servers", "fold-servers"), { label: "account" }, { label: "security" }],
+			organization: [page("Fold servers", "fold-servers", "org-fold-servers"), { label: "general" }, { label: "members" }],
+		};
+	}, []);
 
 	const openSettings = useCallback(
 		(page?: SettingsPage) => {
-			clerk.closeUserProfile();
+			if (!isSignedIn) {
+				setPopup("settings");
+				return;
+			}
 			clerk.closeOrganizationProfile();
-			setHash(page);
-			setOpen({ kind: "settings", page });
+			clerk.openUserProfile({ customPages: pages.user, __experimental_startPath: `/${page ?? "preferences"}` });
 		},
-		[clerk],
+		[clerk, isSignedIn, pages],
 	);
 
-	const openOrganization = useCallback(
-		(page?: "fold-servers") => {
-			clerk.closeUserProfile();
-			clerk.closeOrganizationProfile();
-			setHash(page);
-			setOpen({ kind: "organization", page });
-		},
-		[clerk],
-	);
+	const openOrganization = useCallback(() => {
+		if (!isSignedIn) {
+			clerk.openSignIn();
+			return;
+		}
+		if (!orgId) {
+			setPopup("organizations");
+			return;
+		}
+		clerk.closeUserProfile();
+		clerk.openOrganizationProfile({ customPages: pages.organization, __experimental_startPath: "/fold-servers" });
+	}, [clerk, isSignedIn, orgId, pages]);
 
 	const close = useCallback(() => {
-		setHash(undefined);
-		setOpen(null);
-	}, []);
+		setPopup(null);
+		clerk.closeUserProfile();
+		clerk.closeOrganizationProfile();
+	}, [clerk]);
 
 	return (
-		<AccountDialogsContext.Provider value={{ openSettings, openOrganization, close }}>
+		<AccountDialogsContext.Provider
+			value={{ openSettings, openOrganization, close }}
+		>
 			{children}
-			{open?.kind === "settings" && (
-				<Popup key={`settings:${open.page ?? ""}`} title="Settings" onClose={close}>
-					<SettingsContent />
+			{(Object.keys(SLOT_CONTENT) as Slot[]).map((slot) => {
+				const node = nodes[slot];
+				return node ? createPortal(SLOT_CONTENT[slot].body(), node, slot) : null;
+			})}
+			{Array.from(icons.entries()).map(([node, slot], index) => createPortal(SLOT_CONTENT[slot].icon, node, `icon-${index}`))}
+			{popup === "settings" && (
+				<Popup title="Settings" onClose={() => setPopup(null)}>
+					<SignedOutSettings />
 				</Popup>
 			)}
-			{open?.kind === "organization" && (
-				<Popup key={`organization:${open.page ?? ""}`} title="Organization" onClose={close}>
-					<OrganizationContent />
+			{popup === "organizations" && (
+				<Popup title="Organizations" onClose={() => setPopup(null)}>
+					<OrganizationList hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname} />
 				</Popup>
 			)}
 		</AccountDialogsContext.Provider>

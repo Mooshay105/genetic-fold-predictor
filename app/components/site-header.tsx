@@ -3,8 +3,8 @@
 import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { useAccountDialogs } from "./account-dialogs";
-import { FoldServerPanel, PreferencesPanel } from "./settings-panels";
 import { Logo, PeopleIcon, ServerIcon, SlidersIcon } from "./icons";
+import { FoldServerPanel, PreferencesPanel } from "./settings-panels";
 import { button } from "./ui";
 
 export function AccountControls({ signedOutSettings = true }: { signedOutSettings?: boolean }) {
@@ -23,8 +23,7 @@ export function AccountControls({ signedOutSettings = true }: { signedOutSetting
 				<UserButton.UserProfilePage label="account" />
 				<UserButton.UserProfilePage label="security" />
 				<UserButton.MenuItems>
-					<UserButton.Action label="Settings" labelIcon={<SlidersIcon />} onClick={() => openSettings("preferences")} />
-					<UserButton.Action label="Organization" labelIcon={<PeopleIcon />} onClick={() => openOrganization("fold-servers")} />
+					<UserButton.Action label="Organization" labelIcon={<PeopleIcon />} onClick={openOrganization} />
 				</UserButton.MenuItems>
 			</UserButton>
 		);

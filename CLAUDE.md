@@ -11,11 +11,14 @@ at `/` (`app/components/marketing.tsx`) and use the app without an account at
 editor, model and Predict visible and puts less-used tools in the File, Run,
 View and Help menus. New users pick a guidance level (`utils/preferences.ts`)
 that starts a guided tour (`utils/tour.ts`: the full or short folding course,
-or the app tour). Settings open as popups over the page
-(`app/components/account-dialogs.tsx`), built from Clerk's `UserProfile`
-(Preferences with the font, which defaults to Comic Neue, and Fold servers)
-and `OrganizationProfile` (the organization's fold servers) with custom pages;
-the avatar menu opens the same pages. Preferences are stored in the user's
+or the app tour). Settings are Clerk popups with custom pages: the
+user profile (Preferences with the font, which defaults to Comic Neue, and Fold
+servers) and the organization profile (the organization's fold servers).
+`app/components/account-dialogs.tsx` opens them from anywhere with
+`clerk.openUserProfile`/`openOrganizationProfile` and portals the page content
+in itself; the avatar menu and organization switcher declare the same pages as
+children. Clerk's mounted (non-popup) profile components left custom pages
+empty, so do not use them. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 

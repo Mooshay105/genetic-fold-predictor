@@ -311,6 +311,42 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								onAddMeasurement={p.addMeasurement}
 								onViewer={p.onViewer}
 								className="absolute inset-0"
+								onStopMeasure={() => p.setMeasureMode(false)}
+								status={
+									p.lastRun && !p.loading
+										? `${MODEL_LABELS[p.lastRun.model]}, ${(p.lastRun.durationMs / 1000).toFixed(1)} s`
+										: undefined
+								}
+								toolbar={
+									<>
+										<select
+											aria-label="Representation"
+											value={p.viewerStyle.representation}
+											onChange={(event) =>
+												p.setViewerStyle({ ...p.viewerStyle, representation: event.target.value as Representation })
+											}
+											className={`${control} bg-background/85 text-sm`}
+										>
+											{Object.entries(REPRESENTATION_LABELS).map(([value, label]) => (
+												<option key={value} value={value}>
+													{label}
+												</option>
+											))}
+										</select>
+										<select
+											aria-label="Colour"
+											value={p.viewerStyle.color}
+											onChange={(event) => p.setViewerStyle({ ...p.viewerStyle, color: event.target.value as ColorScheme })}
+											className={`${control} bg-background/85 text-sm`}
+										>
+											{Object.entries(COLOR_LABELS).map(([value, label]) => (
+												<option key={value} value={value}>
+													{label}
+												</option>
+											))}
+										</select>
+									</>
+								}
 							/>
 						)}
 						{p.structure === null && !p.loading && (
@@ -333,46 +369,6 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 									Cancel
 								</button>
 							</div>
-						)}
-						{p.structure !== null && (
-							<div className="absolute top-2 left-2 flex flex-row flex-wrap gap-1.5 text-sm">
-								<select
-									aria-label="Representation"
-									value={p.viewerStyle.representation}
-									onChange={(event) =>
-										p.setViewerStyle({ ...p.viewerStyle, representation: event.target.value as Representation })
-									}
-									className={`${control} bg-background/85`}
-								>
-									{Object.entries(REPRESENTATION_LABELS).map(([value, label]) => (
-										<option key={value} value={value}>
-											{label}
-										</option>
-									))}
-								</select>
-								<select
-									aria-label="Colour"
-									value={p.viewerStyle.color}
-									onChange={(event) => p.setViewerStyle({ ...p.viewerStyle, color: event.target.value as ColorScheme })}
-									className={`${control} bg-background/85`}
-								>
-									{Object.entries(COLOR_LABELS).map(([value, label]) => (
-										<option key={value} value={value}>
-											{label}
-										</option>
-									))}
-								</select>
-								{p.measureMode && (
-									<button type="button" onClick={() => p.setMeasureMode(false)} className={`${button} !bg-amber-400 !text-black font-bold`}>
-										Measuring: click two atoms. Stop
-									</button>
-								)}
-							</div>
-						)}
-						{p.lastRun && !p.loading && p.structure !== null && (
-							<p className="absolute top-2 right-3 text-xs text-secondary-font-color pointer-events-none">
-								{MODEL_LABELS[p.lastRun.model]}, {(p.lastRun.durationMs / 1000).toFixed(1)} s
-							</p>
 						)}
 					</div>
 
