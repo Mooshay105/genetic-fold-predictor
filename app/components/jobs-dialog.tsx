@@ -1,0 +1,210 @@
+"use client";
+
+import Link from "next/link";
+import { useState } from "react";
+import { CrossIcon } from "./icons";
+import { button, dialogClass } from "./ui";
+import { useModal } from "./use-modal";
+import { MODEL_LABELS, Predictor } from "./use-predictor";
+import { describeJob, jobResidues } from "@/utils/fold-server-api";
+
+export function JobsDialog({ p }: { p: Predictor }) {
+	const [tab, setTab] = useState<"server" | "history">("server");
+	const [modalRef, onBackdropClick] = useModal(p.serverOpen, () => p.setServerOpen(false));
+	const { server } = p;
+	const busy = p.serverBusy || server.checking;
+
+	return (
+		<dialog
+			ref={modalRef}
+			onClick={onBackdropClick}
+			className={`${dialogClass} w-[min(48rem,calc(100vw-2rem))]`}
+		>
+			<div className="flex flex-col max-h-[85vh] p-3 gap-3">
+				<div className="flex flex-row justify-between items-center gap-2">
+					<h2 className="text-xl font-bold">Jobs and history</h2>
+					<button
+						onClick={() => p.setServerOpen(false)}
+						aria-label="Close"
+						className="rounded p-1 hover:bg-line/10 cursor-pointer"
+					>
+						<CrossIcon />
+					</button>
+				</div>
+
+				<div className="flex flex-row gap-2 border-b border-line/30 pb-2 text-sm">
+					<button
+						type="button"
+						onClick={() => setTab("server")}
+						className={`${button} ${tab === "server" ? "!bg-line !text-background font-bold" : ""}`}
+					>
+						Fold-server jobs ({server.jobs.length})
+					</button>
+					<button
+						type="button"
+						onClick={() => setTab("history")}
+						className={`${button} ${tab === "history" ? "!bg-line !text-background font-bold" : ""}`}
+					>
+						Cloud runs in this browser ({p.history.length})
+					</button>
+				</div>
+
+				{tab === "server" && (
+					<>
+						{server.connection === null ? (
+							<div className="flex flex-col gap-3 py-6 items-center text-center">
+								<p className="text-secondary-font-color max-w-md">
+									No fold-server is connected. A fold-server runs jobs that are too big for NVIDIA&apos;s hosted model, or that must
+									stay private, on a computer you control.
+								</p>
+								<Link href="/settings/fold-servers" className={button} onClick={() => p.setServerOpen(false)}>
+									Connect one in Settings
+								</Link>
+							</div>
+						) : (
+							<div className="flex flex-row flex-wrap items-center gap-2 text-sm">
+								<span className={`w-2 h-2 rounded-full ${server.info ? "bg-green-400" : "bg-red-400"}`} aria-hidden />
+								<span className="text-secondary-font-color min-w-0 truncate flex-1">
+									{server.info
+										? `${server.orgServer?.name ?? server.connection.url} · ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}${server.info.user ? ` · ${server.info.user}` : ""}`
+										: `${server.orgServer?.name ?? server.connection.url} · not reachable`}
+								</span>
+								<button onClick={() => server.refresh()} disabled={busy} className={button}>
+									Refresh
+								</button>
+								<button onClick={p.queueCurrent} disabled={busy || p.inputs.length === 0} className={button}>
+									Queue chains
+								</button>
+								{server.jobs.length > 0 && (
+									<button onClick={p.exportServerJobsCsv} className={button}>
+										Export CSV
+									</button>
+								)}
+								<Link href="/settings/fold-servers" onClick={() => p.setServerOpen(false)} className={button}>
+									Change server
+								</Link>
+							</div>
+						)}
+
+						{server.status && (
+							<p role="alert" className="text-red-400 text-sm [overflow-wrap:anywhere]">
+								{server.status}
+							</p>
+						)}
+
+						{server.connection !== null && (
+							<ul className="overflow-y-auto flex flex-col gap-1 pr-1">
+								{server.jobs.length === 0 && (
+									<li className="text-secondary-font-color px-2 py-6 text-center">
+										No jobs yet. Queue current chains or start a batch screen.
+									</li>
+								)}
+								{server.jobs.map((job) => (
+									<li key={job.id} className="flex flex-col gap-1 rounded border border-line/30 px-2 py-1.5">
+										<div className="flex flex-row flex-wrap items-center gap-2">
+											<span className="font-bold min-w-0 truncate flex-1">
+												{job.name}
+												{job.owner ? (
+													<span className="ml-2 text-xs font-normal text-secondary-font-color">
+														by {job.owner}
+													</span>
+												) : null}
+											</span>
+											<span
+												className={`text-sm ${job.status === "failed" ? "text-red-400" : job.status === "done" ? "text-green-400" : "text-secondary-font-color"}`}
+											>
+												{describeJob(job)}
+											</span>
+										</div>
+										<div className="flex flex-row flex-wrap items-center gap-2 text-sm">
+											<span className="text-secondary-font-color flex-1 text-xs">
+												{job.chains.length} entit{job.chains.length === 1 ? "y" : "ies"}, {jobResidues(job)} residues
+												{job.summary?.meanPlddt !== undefined ? ` · pLDDT ${job.summary.meanPlddt.toFixed(1)}` : ""}
+												{job.summary?.ptm !== undefined ? ` · pTM ${job.summary.ptm.toFixed(2)}` : ""}
+												{job.summary?.iptm !== undefined ? ` · ipTM ${job.summary.iptm.toFixed(2)}` : ""}
+												{" · "}
+												{new Date(job.createdAt).toLocaleString()}
+											</span>
+											{job.status === "done" && (
+												<button onClick={() => p.openJob(job)} disabled={busy} className={button}>
+													Open
+												</button>
+											)}
+											{(job.status === "queued" || job.status === "running") && (
+												<button onClick={() => p.cancelServerJob(job)} disabled={busy} className={button}>
+													Cancel
+												</button>
+											)}
+											{(job.status === "failed" || job.status === "cancelled") && (
+												<button onClick={() => p.retryServerJob(job)} disabled={busy} className={button}>
+													Retry
+												</button>
+											)}
+											{job.status !== "done" && job.status !== "running" && (
+												<button onClick={() => p.editJob(job)} disabled={busy || p.loading} className={button}>
+													Edit
+												</button>
+											)}
+											<button onClick={() => p.removeJob(job)} disabled={busy} className={button}>
+												Delete
+											</button>
+										</div>
+										{job.error && (
+											<p className="text-xs text-red-400 max-h-24 overflow-y-auto [overflow-wrap:anywhere]">
+												{job.error}
+											</p>
+										)}
+									</li>
+								))}
+							</ul>
+						)}
+					</>
+				)}
+
+				{tab === "history" && (
+					<ul className="overflow-y-auto flex flex-col gap-1 pr-1">
+						{p.history.length === 0 && (
+							<li className="text-secondary-font-color px-2 py-6 text-center">
+								No local browser runs yet. Completed cloud predictions are automatically saved here.
+							</li>
+						)}
+						{p.history.map((rec) => (
+							<li key={rec.id} className="flex flex-row flex-wrap items-center gap-2 rounded border border-line/30 px-2 py-1.5 text-sm">
+								<div className="flex-1 min-w-0">
+									<p className="font-bold truncate">{rec.name}</p>
+									<p className="text-xs text-secondary-font-color">
+										{MODEL_LABELS[rec.provenance.model]} · {rec.chains} chains, {rec.residues} residues
+										{rec.summary?.meanPlddt !== undefined ? ` · pLDDT ${rec.summary.meanPlddt.toFixed(1)}` : ""}
+										{rec.summary?.ptm !== undefined ? ` · pTM ${rec.summary.ptm.toFixed(2)}` : ""}
+										{" · "}
+										{new Date(rec.provenance.timestamp).toLocaleString()}
+									</p>
+								</div>
+								<button onClick={() => p.openHistoryRun(rec)} className={button}>
+									Open
+								</button>
+								{p.structure && (
+									<button
+										onClick={() => {
+											const m = rec.models[0];
+											if (m) {
+												p.alignAgainstStructure({ label: rec.name, text: m.text, format: m.format });
+												p.setServerOpen(false);
+											}
+										}}
+										className={button}
+									>
+										Align
+									</button>
+								)}
+								<button onClick={() => p.removeHistoryRun(rec.id)} className={button}>
+									Delete
+								</button>
+							</li>
+						))}
+					</ul>
+				)}
+			</div>
+		</dialog>
+	);
+}

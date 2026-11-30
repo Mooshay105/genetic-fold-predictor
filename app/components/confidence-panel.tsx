@@ -8,28 +8,19 @@ import { MODEL_LABELS, Predictor } from "./use-predictor";
 
 type Tab = "none" | "sequence" | "pae" | "align" | "provenance";
 
-export function ConfidencePanel({
-	p,
-	variant = "modern",
-}: {
-	p: Predictor;
-	variant?: "modern" | "win98";
-}) {
+export function ConfidencePanel({ p }: { p: Predictor }) {
 	const [tab, setTab] = useState<Tab>("none");
 	const [pdbInput, setPdbInput] = useState("");
 	const [alignBusy, setAlignBusy] = useState(false);
 
 	if (!p.structure) return null;
 
-	const isW98 = variant === "win98";
 	const conf = p.confidence;
 	const meanPlddt = conf?.complexPlddt ?? (p.parsedResidues.length > 0 ? p.residueSummary.meanPlddt : undefined);
 	const hasPae = Boolean(conf?.pae && conf.pae.length > 0);
 
 	const btnClass = (active: boolean) =>
-		isW98
-			? `w98-btn !min-w-0 !px-2 ${active ? "!font-bold" : ""}`
-			: `border border-line/60 rounded px-2 py-0.5 text-xs cursor-pointer whitespace-nowrap ${
+		`border border-line/60 rounded px-2 py-0.5 text-xs cursor-pointer whitespace-nowrap ${
 					active ? "bg-line text-background font-semibold" : "hover:bg-line/10"
 				}`;
 
@@ -50,21 +41,17 @@ export function ConfidencePanel({
 
 	return (
 		<div
-			className={
-				isW98
-					? "w98-groupbox flex flex-col gap-1.5 text-xs"
-					: "border-t border-line/40 bg-background px-2.5 py-1.5 flex flex-col gap-2 text-xs"
-			}
+			className="border-t border-line/40 bg-background px-2.5 py-1.5 flex flex-col gap-2 text-xs"
 		>
 			<div className="flex flex-row flex-wrap items-center gap-2">
 				{p.models.length > 1 && (
 					<label className="inline-flex items-center gap-1">
-						<span className={isW98 ? "" : "text-secondary-font-color"}>Model:</span>
+						<span className="text-secondary-font-color">Model:</span>
 						<select
 							aria-label="Predicted model rank"
 							value={p.activeModelIndex}
 							onChange={(e) => p.setActiveModelIndex(Number(e.target.value))}
-							className={isW98 ? "w98-field" : "border border-line rounded px-1.5 py-0.5 bg-background"}
+							className="border border-line rounded px-1.5 py-0.5 bg-background"
 						>
 							{p.models.map((m, idx) => (
 								<option key={m.index} value={idx}>
@@ -122,11 +109,7 @@ export function ConfidencePanel({
 				)}
 				{p.provenance?.msaMode === "single" && (
 					<span
-						className={
-							isW98
-								? "text-[#8a5500]"
-								: "px-1.5 py-0.5 rounded border border-amber-400/50 text-amber-300"
-						}
+						className="px-1.5 py-0.5 rounded border border-amber-400/50 text-amber-300"
 						title="Single-sequence prediction without evolutionary MSA may have reduced accuracy on orphan or multi-domain proteins."
 					>
 						Single-seq (no MSA)
@@ -187,11 +170,7 @@ export function ConfidencePanel({
 							onChange={(e) => setPdbInput(e.target.value)}
 							placeholder="PDB ID (e.g. 1CRN)"
 							aria-label="Reference PDB ID"
-							className={
-								isW98
-									? "w98-field w-32"
-									: "border border-line rounded px-2 py-0.5 bg-background w-32"
-							}
+							className="border border-line rounded px-2 py-0.5 bg-background w-32"
 						/>
 						<button
 							type="button"
@@ -230,7 +209,7 @@ export function ConfidencePanel({
 									}
 									e.target.value = "";
 								}}
-								className={isW98 ? "w98-field" : "border border-line rounded px-1.5 py-0.5 bg-background"}
+								className="border border-line rounded px-1.5 py-0.5 bg-background"
 							>
 								<option value="">Align vs ensemble model...</option>
 								{p.models.map((m, idx) =>
@@ -249,7 +228,7 @@ export function ConfidencePanel({
 						)}
 					</div>
 					{p.overlay && (
-						<p className={isW98 ? "" : "text-fuchsia-300"}>
+						<p className="text-fuchsia-300">
 							Superposed <b>{p.overlay.label}</b>: Cα RMSD = <b>{p.overlay.rmsd.toFixed(2)} Å</b>, TM-score ={" "}
 							<b>{p.overlay.tmScore.toFixed(3)}</b> (shown in translucent magenta).
 						</p>
@@ -289,44 +268,44 @@ export function ConfidencePanel({
 			{tab === "provenance" && (
 				<div className="grid grid-cols-2 sm:grid-cols-3 gap-x-4 gap-y-1 font-mono">
 					<div>
-						<span className={isW98 ? "" : "text-secondary-font-color"}>Model: </span>
+						<span className="text-secondary-font-color">Model: </span>
 						{p.provenance ? MODEL_LABELS[p.provenance.model] : MODEL_LABELS[p.model]}
 					</div>
 					<div>
-						<span className={isW98 ? "" : "text-secondary-font-color"}>Backend: </span>
+						<span className="text-secondary-font-color">Backend: </span>
 						{p.provenance?.backend ?? "unknown"}
 					</div>
 					<div>
-						<span className={isW98 ? "" : "text-secondary-font-color"}>MSA: </span>
+						<span className="text-secondary-font-color">MSA: </span>
 						{p.provenance?.msaMode ?? "single"}
 					</div>
 					{p.provenance?.engineVersion && (
 						<div>
-							<span className={isW98 ? "" : "text-secondary-font-color"}>Engine: </span>
+							<span className="text-secondary-font-color">Engine: </span>
 							{p.provenance.engineVersion}
 						</div>
 					)}
 					{p.provenance?.options?.recyclingSteps !== undefined && (
 						<div>
-							<span className={isW98 ? "" : "text-secondary-font-color"}>Recycles: </span>
+							<span className="text-secondary-font-color">Recycles: </span>
 							{p.provenance.options.recyclingSteps}
 						</div>
 					)}
 					{p.provenance?.options?.samplingSteps !== undefined && (
 						<div>
-							<span className={isW98 ? "" : "text-secondary-font-color"}>Steps: </span>
+							<span className="text-secondary-font-color">Steps: </span>
 							{p.provenance.options.samplingSteps}
 						</div>
 					)}
 					{p.provenance?.options?.seed !== undefined && (
 						<div>
-							<span className={isW98 ? "" : "text-secondary-font-color"}>Seed: </span>
+							<span className="text-secondary-font-color">Seed: </span>
 							{p.provenance.options.seed}
 						</div>
 					)}
 					{p.provenance?.timestamp && (
 						<div className="col-span-2">
-							<span className={isW98 ? "" : "text-secondary-font-color"}>Timestamp: </span>
+							<span className="text-secondary-font-color">Timestamp: </span>
 							{new Date(p.provenance.timestamp).toLocaleString()}
 						</div>
 					)}

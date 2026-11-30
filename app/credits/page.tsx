@@ -1,5 +1,5 @@
 import type { Metadata } from "next";
-import { ThemedPage } from "../components/themed-page";
+import { PageShell } from "../components/page-shell";
 
 export const metadata: Metadata = {
 	title: "Credits - Genetic Fold Predictor",
@@ -31,8 +31,8 @@ const CREDITS: { heading: string; items: { name: string; by: string }[] }[] = [
 
 export default function Credits() {
 	return (
-		<ThemedPage title="Credits">
-			<h1 className="text-2xl font-bold mt-4 text-center">Credits</h1>
+		<PageShell>
+			<h1 className="text-3xl font-bold text-center">Credits</h1>
 			{CREDITS.map((section) => (
 				<section key={section.heading} className="mt-4">
 					<h2 className="text-xl font-bold text-center">{section.heading}</h2>
@@ -65,6 +65,6 @@ export default function Credits() {
 					licence.
 				</p>
 			</section>
-		</ThemedPage>
+		</PageShell>
 	);
 }

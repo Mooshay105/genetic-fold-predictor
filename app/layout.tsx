@@ -2,8 +2,8 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Script from "next/script";
-import { ThemeProvider } from "./components/theme";
-import { THEME_COOKIE, parseTheme } from "@/utils/theme";
+import { FontProvider } from "./components/font";
+import { DEFAULT_FONT, FONT_COOKIE, parseFont } from "@/utils/preferences";
 import "./styles.css";
 
 export const metadata: Metadata = {
@@ -11,26 +11,45 @@ export const metadata: Metadata = {
 	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 or OpenFold3.",
 };
 
+/** Clerk's sign-in and settings screens, drawn in the site's black and white and its chosen font. */
+const CLERK_APPEARANCE = {
+	variables: {
+		colorBackground: "#121212",
+		colorForeground: "#ededed",
+		colorMutedForeground: "#b3b3b3",
+		colorMuted: "#1b1b1b",
+		colorPrimary: "#ededed",
+		colorPrimaryForeground: "#121212",
+		colorNeutral: "#ededed",
+		colorInput: "#1b1b1b",
+		colorInputForeground: "#ededed",
+		colorRing: "#fffbeb",
+		colorModalBackdrop: "rgba(0, 0, 0, 0.7)",
+		fontFamily: "var(--app-font)",
+		borderRadius: "0.5rem",
+	},
+};
+
 export default async function RootLayout({
 	children,
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
-	const theme = parseTheme((await cookies()).get(THEME_COOKIE)?.value);
+	const font = parseFont((await cookies()).get(FONT_COOKIE)?.value) ?? DEFAULT_FONT;
 
 	return (
-		<html lang="en" data-theme={theme}>
+		<html lang="en" data-font={font}>
 			<head>
 				<link rel="preconnect" href="https://fonts.googleapis.com" />
 				<link rel="preconnect" href="https://fonts.gstatic.com" />
 				<link
-					href="https://fonts.googleapis.com/css2?family=Comic+Neue:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&family=Roboto:ital,wght@0,100..900;1,100..900&display=swap"
+					href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400;1,700&family=Comic+Neue:ital,wght@0,300;0,400;0,700;1,300;1,400;1,700&family=Roboto:ital,wght@0,100..900;1,100..900&display=swap"
 					rel="stylesheet"
 				/>
 			</head>
 			<body className="text-font-color bg-background">
-				<ClerkProvider>
-					<ThemeProvider initialTheme={theme}>{children}</ThemeProvider>
+				<ClerkProvider appearance={CLERK_APPEARANCE} signInFallbackRedirectUrl="/" signUpFallbackRedirectUrl="/">
+					<FontProvider initialFont={font}>{children}</FontProvider>
 				</ClerkProvider>
 				<Script
 					src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"

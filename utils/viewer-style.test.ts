@@ -3,6 +3,7 @@ import {
 	COLOR_LABELS,
 	ColorScheme,
 	DEFAULT_VIEWER_STYLE,
+	VIEWER_BACKGROUND,
 	REPRESENTATION_LABELS,
 	Representation,
 	toLigandMol3DStyle,
@@ -70,4 +71,8 @@ test("every option has a label for the menus and builds ligand ball-and-stick st
 		expect(label.trim()).not.toBe("");
 	}
 	expect(toLigandMol3DStyle()).toMatchObject({ stick: { radius: 0.2 }, sphere: { scale: 0.25 } });
+});
+
+test("the viewer background is a hex colour", () => {
+	expect(VIEWER_BACKGROUND).toMatch(/^#[0-9a-f]{6}$/i);
 });

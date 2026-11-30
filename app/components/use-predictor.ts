@@ -73,8 +73,7 @@ import {
 	OverlayStructure,
 } from "./molecule-viewer";
 import { useFoldServer } from "./use-fold-server";
-
-const LOCAL_ONLY_KEY = "gfp-local-only-mode";
+import { useLocalOnly } from "./use-local-only";
 
 /** The sequence being typed into the "add chain" row. */
 export type Draft = {
@@ -164,20 +163,6 @@ function downloadBlob(blob: Blob, fileName: string) {
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function readLocalOnly(): boolean {
-	try {
-		return localStorage.getItem(LOCAL_ONLY_KEY) === "1";
-	} catch {
-		return false;
-	}
-}
-
-const localOnlyListeners = new Set<() => void>();
-const subscribeLocalOnly = (cb: () => void) => {
-	localOnlyListeners.add(cb);
-	return () => localOnlyListeners.delete(cb);
-};
-
 let cachedHistoryRaw: string | null | undefined;
 let cachedHistoryValue: LocalRunRecord[] = [];
 const EMPTY_HISTORY: LocalRunRecord[] = [];
@@ -241,16 +226,8 @@ export function usePredictor() {
 	const runTokenRef = useRef(0);
 
 	const server = useFoldServer();
-	const localOnly = useSyncExternalStore(subscribeLocalOnly, readLocalOnly, () => false);
+	const [localOnly, setLocalOnly] = useLocalOnly();
 	const history = useSyncExternalStore(subscribeHistory, readHistorySnapshot, () => EMPTY_HISTORY);
-
-	const setLocalOnly = useCallback((value: boolean) => {
-		try {
-			if (value) localStorage.setItem(LOCAL_ONLY_KEY, "1");
-			else localStorage.removeItem(LOCAL_ONLY_KEY);
-		} catch {}
-		for (const cb of localOnlyListeners) cb();
-	}, []);
 
 	const [notice, setNotice] = useState("");
 	const [serverOpen, setServerOpen] = useState(false);
@@ -424,6 +401,12 @@ export function usePredictor() {
 		setInputs([]);
 		setConstraints([]);
 		setTemplates([]);
+		setError("");
+	}, []);
+
+	const addExample = useCallback((example: { name: string; sequence: string }) => {
+		setInputs((current) => appendChain(current, "protein", example.sequence));
+		setName(example.name.slice(0, MAX_JOB_NAME_LENGTH));
 		setError("");
 	}, []);
 
@@ -1032,6 +1015,7 @@ export function usePredictor() {
 		removeChain,
 		clearChains,
 		addUniprotEntry,
+		addExample,
 		importFastaText,
 		importBoltzYamlText,
 		loadFromPdbId,

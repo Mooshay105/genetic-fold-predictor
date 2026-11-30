@@ -4,9 +4,18 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
 sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 (default, returns mmCIF) or OpenFold3
 (returns PDB) API (`utils/actions.ts`, a server action, polling NVCF while a
 job is queued; `app/page.tsx` sets `maxDuration = 300` for it) and renders the
-result with 3Dmol.js in the browser. The UI has two themes, Modern and
-Windows 98, chosen by the `theme` cookie; both views share
-`app/components/use-predictor.ts`.
+result with 3Dmol.js in the browser. Signed-out visitors get a marketing page
+at `/` (`app/components/marketing.tsx`) and use the app without an account at
+`/workbench`; signed-in users get the app at `/`. The workbench
+(`app/components/workbench.tsx`, state in `use-predictor.ts`) keeps the chain
+editor, model and Predict visible and puts less-used tools in the File, Run,
+View and Help menus. New users pick a guidance level (`utils/preferences.ts`)
+that starts a guided tour (`utils/tour.ts`). Settings live in Clerk custom
+pages: `/settings` (`UserProfile`: Preferences with the font, which defaults to
+Comic Neue, and Fold servers) and `/organization` (`OrganizationProfile`: the
+organization's fold servers). Preferences are stored in the user's Clerk
+`unsafeMetadata`; the font is mirrored in the `font` cookie so the server
+renders it.
 
 Accounts use Clerk (`@clerk/nextjs`, Core 3: use `<Show>`, not `SignedIn`;
 `proxy.ts` runs `clerkMiddleware`). Users join Clerk organizations; an
@@ -16,7 +25,7 @@ metadata (`utils/org-servers.ts`), and the server actions in
 (`utils/server-ticket.ts`, HMAC-signed with the server's token) instead of the
 token. fold-server accepts the tickets, records the member's name as each
 job's `owner`, and lets organization admins use its admin API
-(`/api/admin/*`), which the `/settings` page shows. Tests mock
+(`/api/admin/*`), which the `/organization/fold-servers` page shows. Tests mock
 `@clerk/nextjs/server` with `mock.module` and never call Clerk.
 
 `server/` is `fold-server`, a self-hosted CLI (Bun, no dependencies) that
@@ -46,7 +55,7 @@ not start the release workflow by hand on `prod`: its tip then has no full-relea
 and would be published again under the next number). On pull
 requests it only builds (a dry run). The release notes start with the
 description of the pull request the commit came from; fold-server shows that
-text as the update notice on the site's Settings page, so write PR descriptions (above
+text as the update notice on the site's organization Fold servers page, so write PR descriptions (above
 all `main` to `prod` ones) for the people updating. `server/install.sh`
 downloads the latest full release; `fold-server update` follows the server's
 channel (`stable` by default, `nightly` with `--channel nightly`), so merging
@@ -56,7 +65,7 @@ to `prod` ships a new fold-server to everyone who updates, and merging to
 makes an emergency release that running servers on its channel install by themselves within
 15 minutes: level 1 stops running jobs and restarts at once (security holes),
 level 2 waits for the running job (bad bugs). There is no status page any more:
-admins see status, logs and updates on the site's `/settings` page through
+admins see status, logs and updates on the site's `/organization/fold-servers` page through
 `/api/admin/*` (`server/src/status.ts`); `--ui-port`, `--ui-host` and `--no-ui`
 are still parsed so old service files start, but do nothing.
 

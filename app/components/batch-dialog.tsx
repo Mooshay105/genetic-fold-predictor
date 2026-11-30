@@ -4,18 +4,11 @@ import { useMemo, useState } from "react";
 import { BatchJobSpec, parseBatchCsv, parseFasta, parseMutationScan } from "@/utils/bio-formats";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
-import { TitleBar } from "./win98";
+import { button, control, dialogClass, primaryButton } from "./ui";
 
 type BatchTab = "mutations" | "fasta" | "csv";
 
-export function BatchDialog({
-	p,
-	variant = "modern",
-}: {
-	p: Predictor;
-	variant?: "modern" | "win98";
-}) {
-	const isW98 = variant === "win98";
+export function BatchDialog({ p }: { p: Predictor }) {
 	const close = () => p.setBatchOpen(false);
 	const [modalRef, onBackdropClick] = useModal(p.batchOpen, close);
 	const [tab, setTab] = useState<BatchTab>("mutations");
@@ -26,16 +19,10 @@ export function BatchDialog({
 	const [multiFasta, setMultiFasta] = useState("");
 	const [csvText, setCsvText] = useState("name,sequence,ligand_smiles\n");
 
-	const inputCls = isW98 ? "w98-field" : "border border-line rounded px-2 py-1 bg-background text-sm";
-	const btnCls = isW98
-		? "w98-btn"
-		: "border border-line rounded px-2 py-1 bg-background hover:bg-line/10 cursor-pointer text-sm whitespace-nowrap disabled:opacity-40";
+	const inputCls = `${control} text-sm`;
+	const btnCls = `${button} text-sm`;
 	const tabBtn = (active: boolean) =>
-		isW98
-			? `w98-btn !min-w-0 ${active ? "!font-bold" : ""}`
-			: `border border-line/60 rounded px-2.5 py-1 text-xs cursor-pointer ${
-					active ? "bg-line text-background font-bold" : "hover:bg-line/10"
-				}`;
+		`border border-line/60 rounded-lg px-2.5 py-1 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
 
 	const proteinChains = p.inputs
 		.map((c, idx) => ({ chain: c, idx }))
@@ -102,12 +89,9 @@ export function BatchDialog({
 					<button
 						type="button"
 						className={btnCls}
-						onClick={() => {
-							close();
-							p.setServerOpen(true);
-						}}
+						onClick={close}
 					>
-						Connect Server
+						Close
 					</button>
 				</div>
 			)}
@@ -127,7 +111,7 @@ export function BatchDialog({
 			{tab === "mutations" && (
 				<div className="flex flex-col gap-2">
 					{proteinChains.length === 0 ? (
-						<p className={isW98 ? "text-[var(--w98-shadow)]" : "text-secondary-font-color"}>
+						<p className="text-secondary-font-color">
 							Add at least one protein chain in the main workbench first.
 						</p>
 					) : (
@@ -216,7 +200,7 @@ export function BatchDialog({
 			)}
 
 			{preview.error && (
-				<p role="alert" className={isW98 ? "text-xs text-[#a00000]" : "text-xs text-red-400"}>
+				<p role="alert" className="text-xs text-red-400">
 					{preview.error}
 				</p>
 			)}
@@ -245,11 +229,7 @@ export function BatchDialog({
 					type="button"
 					disabled={p.serverBusy || !p.server.connection || previewJobs.length === 0}
 					onClick={() => p.submitBatchJobs(previewJobs)}
-					className={
-						isW98
-							? "w98-btn w98-btn-default"
-							: "rounded px-3 py-1 bg-line text-background font-bold hover:bg-line/85 disabled:opacity-40 cursor-pointer text-sm"
-					}
+					className={`${primaryButton} text-sm`}
 				>
 					{p.serverBusy ? "Queueing..." : `Queue ${previewJobs.length} Job${previewJobs.length === 1 ? "" : "s"}`}
 				</button>
@@ -257,22 +237,11 @@ export function BatchDialog({
 		</div>
 	);
 
-	if (isW98) {
-		return (
-			<dialog ref={modalRef} className="w98-dialog">
-				<div className="w98-window" style={{ width: "min(600px, calc(100vw - 16px))" }}>
-					<TitleBar title="Batch Screening & Mutation Scan" onClose={close} />
-					<div className="p-2">{body}</div>
-				</div>
-			</dialog>
-		);
-	}
-
 	return (
 		<dialog
 			ref={modalRef}
 			onClick={onBackdropClick}
-			className="m-auto w-[min(42rem,calc(100vw-2rem))] max-h-[85vh] overflow-hidden border-2 border-line rounded-2xl bg-background text-font-color p-0 backdrop:bg-black/70"
+			className={`${dialogClass} w-[min(42rem,calc(100vw-2rem))]`}
 		>
 			<div className="flex flex-col p-3 gap-3">
 				<div className="flex flex-row justify-between items-center">

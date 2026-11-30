@@ -43,7 +43,7 @@ merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
 `0.2.14-n2` and so on. When `main` is ready, a pull request from `main` into
 `prod` publishes the **full** release `0.2.14`, and nightlies go on with
 `0.2.15-n1`. Each release's notes start with the description of the pull
-request it came from, which the site's Settings page shows organization admins
+request it came from, which the site's organization settings (Fold servers) show organization admins
 as the update notice, so write the `main` to `prod` description for the people
 updating.
 
@@ -56,7 +56,7 @@ fold-server update --channel stable    # go back; installs the newest full relea
 ```
 
 The channel is saved in `config.json`, so a running server keeps following
-it; `start --channel <name>` also sets it. The Settings page shows the channel.
+it; `start --channel <name>` also sets it. The organization settings show the channel.
 
 ## Update
 
@@ -84,7 +84,7 @@ An emergency counts even if a normal release came out after it, so a server
 that was off when it shipped still updates. If the service cannot restart
 itself (no `Restart=on-failure`), a level 1 update shuts the old version down
 and logs the command that starts the new one; a level 2 update waits for you
-to run it. Pass `--no-emergency-updates` to turn this off; the Settings page
+to run it. Pass `--no-emergency-updates` to turn this off; the organization settings
 still says when an update is out.
 
 To ship an emergency release, merge the fix with an `emergency-1` or
@@ -116,14 +116,14 @@ admin open **Settings** and add the server with a name and its link. Everyone
 in the organization then gets the server in **My server** without pasting
 anything: the site keeps the token and gives each member a ticket that lasts an
 hour, signed with the server's token. The server records the member's name on
-every job they add. Organization admins get admin tickets, so the Settings page
+every job they add. Organization admins get admin tickets, so the organization settings
 shows them each server's version, update notices and **Update and restart**
 button, CPU, RAM and swap use, Boltz's setup, every job with who added it, and
 the recent log. Members can use the server but not manage it.
 
 You can still paste the link into **My server** yourself without an account.
 
-The status page that used to run on port 8766 is gone; the Settings page
+The status page that used to run on port 8766 is gone; the organization settings
 replaces it. `--ui-port`, `--ui-host` and `--no-ui` are still accepted so old
 service files keep working, but do nothing.
 
