@@ -79,7 +79,7 @@ add it without asking. Tests must never call the real NVIDIA API: stub
 
 `bun run dev` serves the app at http://localhost:3000 (the credits page is
 at `/credits`). There is no login and no database or seed data. The page loads
-and the preset picker works without any secrets, but pressing Predict calls
+and the UniProt search works without any secrets, but pressing Predict calls
 the NVIDIA API and needs `NVIDIA_API_KEY` in `.env.local`. Without a key the
 request fails and the page shows its "Oops!" error message, which is expected.
 

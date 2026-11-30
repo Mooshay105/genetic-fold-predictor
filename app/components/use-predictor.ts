@@ -2,10 +2,9 @@
 
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Model, Structure, predictStructure } from "@/utils/actions";
+import { UniprotEntry, uniprotEntryTitle } from "@/utils/uniprot";
 import {
-	Preset,
 	appendChain,
-	appendPreset,
 	cleanSequence,
 	fileSafeName,
 	invalidResidues,
@@ -87,7 +86,7 @@ export function usePredictor() {
 	const [structure, setStructure] = useState<Structure | null>(null);
 	const [model, setModel] = useState<Model>("boltz2");
 	const [name, setName] = useState("protein");
-	const [presetsOpen, setPresetsOpen] = useState(false);
+	const [searchOpen, setSearchOpen] = useState(false);
 	const [viewerStyle, setViewerStyle] = useState<ViewerStyle>(DEFAULT_VIEWER_STYLE);
 	const [lastRun, setLastRun] = useState<RunInfo | null>(null);
 	const [hasViewer, setHasViewer] = useState(false);
@@ -141,10 +140,10 @@ export function usePredictor() {
 		setError("");
 	}, []);
 
-	const addPreset = useCallback((preset: Preset) => {
-		setInputs((current) => appendPreset(current, preset));
-		setName(preset.name);
-		setPresetsOpen(false);
+	const addUniprotEntry = useCallback((entry: UniprotEntry) => {
+		setInputs((current) => appendChain(current, "protein", cleanSequence(entry.sequence)));
+		setName(uniprotEntryTitle(entry).slice(0, MAX_JOB_NAME_LENGTH));
+		setSearchOpen(false);
 		setError("");
 	}, []);
 
@@ -323,8 +322,8 @@ export function usePredictor() {
 		setModel,
 		name,
 		setName,
-		presetsOpen,
-		setPresetsOpen,
+		searchOpen,
+		setSearchOpen,
 		viewerStyle,
 		setViewerStyle,
 		lastRun,
@@ -334,7 +333,7 @@ export function usePredictor() {
 		updateChain,
 		removeChain,
 		clearChains,
-		addPreset,
+		addUniprotEntry,
 		predict,
 		server,
 		notice,
