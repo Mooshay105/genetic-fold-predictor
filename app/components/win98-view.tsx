@@ -102,10 +102,10 @@ function UniprotDialog({ p }: { p: Predictor }) {
 	if (search.query === "") status = "Type a protein name, gene or accession.";
 	else if (search.loading) status = "Searching UniProt...";
 	else if (search.error !== "") status = search.error;
-	else if (chosen) status = `${chosen.organism} - ${chosen.accession}`;
+	else if (chosen) status = chosen.organism !== "" ? `${chosen.organism} - ${chosen.accession}` : chosen.accession;
 
 	return (
-		<DialogWindow title="Search UniProt" open={p.searchOpen} onClose={close} width="min(520px, calc(100vw - 16px))">
+		<DialogWindow title="Search UniProt" open={p.searchOpen} onClose={close} width="min(560px, calc(100vw - 16px))">
 			<div className="flex flex-col gap-2">
 				<label className="flex flex-row items-center gap-2">
 					<span>
@@ -121,9 +121,10 @@ function UniprotDialog({ p }: { p: Predictor }) {
 					/>
 				</label>
 				<div className="w98-sunken bg-white">
-					<div className="grid grid-cols-[1fr_auto] bg-[var(--w98-face)]">
+					<div className="grid grid-cols-[1fr_9.5rem_4.5rem] bg-[var(--w98-face)]">
 						<span className="w98-btn !min-w-0 !px-1 text-left">Name</span>
-						<span className="w98-btn !min-w-0 !px-1 text-left w-36">Size</span>
+						<span className="w98-btn !min-w-0 !px-1 text-left">Organism</span>
+						<span className="w98-btn !min-w-0 !px-1 text-left">Size</span>
 					</div>
 					<ul role="listbox" aria-label="UniProt entries" aria-busy={search.loading} className="h-64 overflow-y-auto">
 						{search.results.map((entry) => {
@@ -131,12 +132,13 @@ function UniprotDialog({ p }: { p: Predictor }) {
 							return (
 								<li key={entry.accession} role="option" aria-selected={isSelected}>
 									<button
-										className={`w98-list-item w-full grid grid-cols-[1fr_auto] gap-2 ${isSelected ? "!bg-[var(--w98-select)] !text-white" : ""}`}
+										className={`w98-list-item w-full grid grid-cols-[1fr_9.5rem_4.5rem] ${isSelected ? "!bg-[var(--w98-select)] !text-white" : ""}`}
 										onClick={() => setSelected(entry)}
 										onDoubleClick={() => p.addUniprotEntry(entry)}
 									>
-										<span className="truncate">{entry.name}</span>
-										<span className="w-34 truncate">{entry.sequence.length} aa</span>
+										<span className="truncate pr-2">{entry.name}</span>
+										<span className="truncate pr-2">{entry.organism}</span>
+										<span className="truncate">{entry.sequence.length} aa</span>
 									</button>
 								</li>
 							);
