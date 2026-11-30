@@ -1,6 +1,7 @@
 import { timingSafeEqual } from "node:crypto";
 import { Job, JobStatus } from "../../utils/fold-server-api";
 import { LogLine, errorText } from "./log";
+import { ICON } from "./icon";
 import { SystemStats } from "./system";
 import { Channel, Emergency, UpdateCheck } from "./update";
 
@@ -183,6 +184,11 @@ export function createUiHandler(options: UiOptions): (request: Request) => Promi
 				headers: { ...headers, "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
 			});
 		}
+		if (url.pathname === "/favicon.svg" && request.method === "GET") {
+			return new Response(ICON, {
+				headers: { ...headers, "Content-Type": "image/svg+xml", "Cache-Control": "max-age=86400" },
+			});
+		}
 		if (!url.pathname.startsWith("/ui/")) return json(404, { error: "not found" });
 
 		if (options.requireToken) {
@@ -218,6 +224,7 @@ const PAGE = `<!doctype html>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>fold-server</title>
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <style>
 :root { --bg: #f6f6f4; --panel: #ffffff; --text: #1d1d1b; --muted: #6b6b66; --line: #dddcd6; --ok: #1f7a3d; --bad: #b3261e; --run: #2457c5; --accent: #1d1d1b; color-scheme: light; }
 @media (prefers-color-scheme: dark) { :root { --bg: #111110; --panel: #1b1b19; --text: #ececea; --muted: #9a9a94; --line: #2e2e2b; --ok: #5cc97f; --bad: #ff7b72; --run: #7aa2ff; --accent: #ececea; color-scheme: dark; } }

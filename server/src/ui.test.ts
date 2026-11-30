@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { ICON } from "./icon";
 import { Job } from "../../utils/fold-server-api";
 import { UiOptions, UiState, createUiHandler, isLoopback, toUiJob } from "./ui";
 
@@ -142,4 +145,21 @@ test("summarises jobs for the status page without their sequences", () => {
 		error: "boom",
 	});
 	expect(JSON.stringify(toUiJob(job))).not.toContain("MGREE");
+});
+
+test("serves the icon without a token and links it from the page", async () => {
+	const { handle } = handler({ requireToken: true });
+	const icon = await handle(request("/favicon.svg", { host: "example.com:8766" }));
+	expect(icon.status).toBe(200);
+	expect(icon.headers.get("Content-Type")).toBe("image/svg+xml");
+	expect(await icon.text()).toBe(ICON);
+	const page = await (await handle(request("/", { host: "example.com:8766" }))).text();
+	expect(page).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg">');
+});
+
+test("the icon keeps the site's helix", () => {
+	const site = readFileSync(join(import.meta.dir, "../../app/icon.svg"), "utf8");
+	const helix = site.match(/<path d="([^"]+)"/)?.[1];
+	expect(helix).toBeTruthy();
+	expect(ICON).toContain(helix as string);
 });
