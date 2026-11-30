@@ -23,11 +23,19 @@ export class JobQueue {
 		const job = this.store.nextQueued();
 		if (!job) return;
 		const controller = new AbortController();
-		this.store.update(job.id, { status: "running", startedAt: new Date().toISOString(), error: undefined, finishedAt: undefined });
+		try {
+			this.store.update(job.id, { status: "running", startedAt: new Date().toISOString(), error: undefined, finishedAt: undefined });
+		} catch (error) {
+			this.log(`job ${job.id} failed to start: ${errorText(error)}`);
+			try {
+				this.store.update(job.id, { status: "queued", startedAt: undefined });
+			} catch {}
+			return;
+		}
 		this.log(`job ${job.id} (${job.name}) started`);
 		const done = this.runner(job.id, job.chains, controller.signal)
 			.then((text) => {
-				if (controller.signal.aborted) return;
+				if (controller.signal.aborted || !this.store.get(job.id)) return;
 				this.store.writeResult(job.id, text);
 				this.store.update(job.id, { status: "done", finishedAt: new Date().toISOString() });
 				this.log(`job ${job.id} done`);

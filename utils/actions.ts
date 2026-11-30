@@ -151,7 +151,7 @@ export async function predictStructure(
 		while (response.status === 202) {
 			const requestId = response.headers.get("nvcf-reqid");
 			if (!requestId) break;
-			if (Date.now() - started > DEADLINE_MS) {
+			if (Date.now() - started + POLL_SECONDS * 1000 > DEADLINE_MS) {
 				console.error(`Prediction (${model}): gave up waiting for ${requestId}`);
 				return { ok: false, status: 504, message: STATUS_MESSAGES[504] };
 			}

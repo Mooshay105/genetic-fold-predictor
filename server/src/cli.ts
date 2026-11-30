@@ -423,7 +423,7 @@ if (values.version) {
 	const config = loadConfig(dir);
 	printLink(config.token, publicUrlFlag ?? config.publicUrl);
 } else if (command === "jobs") {
-	const jobs = new JobStore(dir).list();
+	const jobs = new JobStore(dir, { readOnly: true }).list();
 	if (jobs.length === 0) console.log("No jobs.");
 	for (const job of jobs) {
 		const residues = job.chains.reduce((sum, chain) => sum + chain.sequence.length, 0);

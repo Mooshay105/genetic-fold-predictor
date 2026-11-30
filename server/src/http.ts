@@ -116,7 +116,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			const requeue = job.status !== "queued" && (patch.chains !== undefined || job.status === "failed");
 			if (requeue) {
-				await queue.stop(id);
+				while (queue.runningId() === id) await queue.stop(id);
 				const current = findJob(id);
 				if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
 				Object.assign(patch, { status: "queued", startedAt: undefined, finishedAt: undefined, error: undefined });
@@ -127,7 +127,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		}
 		if (path.length === 2 && method === "DELETE") {
 			findJob(id);
-			await queue.stop(id);
+			while (queue.runningId() === id) await queue.stop(id);
 			store.delete(id);
 			queue.wake();
 			return json(204, undefined);

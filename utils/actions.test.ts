@@ -197,6 +197,56 @@ test("gives up with 504 once the deadline passes", async () => {
 	}
 });
 
+test("stops polling with 504 when another poll window would pass the deadline", async () => {
+	const realNow = Date.now;
+	let now = 1_000_000;
+	Date.now = () => now;
+	try {
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			now += 60_000;
+			return new Response(null, { status: 202, headers: { "nvcf-reqid": "slow" } });
+		}) as unknown as typeof fetch;
+
+		const result = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(4);
+		expect(result).toMatchObject({ ok: false, status: 504 });
+
+		now = 1_000_000;
+		calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			if (calls === 1) {
+				now += 220_000;
+				return new Response(null, { status: 202, headers: { "nvcf-reqid": "edge" } });
+			}
+			return new Response(JSON.stringify({ structures: [{ structure: "data_model" }] }));
+		}) as unknown as typeof fetch;
+
+		const allowed = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(2);
+		expect(allowed.ok).toBe(true);
+
+		now = 1_000_000;
+		calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			now += 220_001;
+			return new Response(null, { status: 202, headers: { "nvcf-reqid": "past" } });
+		}) as unknown as typeof fetch;
+
+		const stopped = await predictStructure("boltz2", [protein]);
+
+		expect(calls).toBe(1);
+		expect(stopped).toMatchObject({ ok: false, status: 504 });
+	} finally {
+		Date.now = realNow;
+	}
+});
+
 test("reads every shape of error detail NVIDIA sends", async () => {
 	const cases: [string, string][] = [
 		[JSON.stringify({ detail: ["first", { msg: "second" }, { code: 3 }] }), 'first; second; {"code":3}'],
