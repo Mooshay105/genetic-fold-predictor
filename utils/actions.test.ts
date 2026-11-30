@@ -100,7 +100,7 @@ test("sends ligands, affinity, cyclic, modifications, constraints and inference 
 	const result = await predictStructure(
 		"boltz2",
 		[cyclicProt, ligand],
-		{ recyclingSteps: 5, samplingSteps: 80, diffusionSamples: 2, stepScale: 1.5, usePotentials: true },
+		{ recyclingSteps: 9, samplingSteps: 80, diffusionSamples: 2, stepScale: 1.5, usePotentials: true, seed: 7 },
 		[{ type: "pocket", binder: "B", contacts: [["A", 5]], maxDistance: 6 }],
 	);
 
@@ -114,11 +114,13 @@ test("sends ligands, affinity, cyclic, modifications, constraints and inference 
 	expect(body.polymers[0]).toMatchObject({ id: "A", cyclic: true, modifications: [{ position: 2, ccd: "SEP" }] });
 	expect(body.ligands).toEqual([{ id: "B", ccd: "ATP", predict_affinity: true }]);
 	expect(body.constraints).toEqual([{ constraint_type: "pocket", binder: "B", contacts: [{ id: "A", residue_index: 5 }], max_distance: 6 }]);
-	expect(body.recycling_steps).toBe(5);
+	expect(body.recycling_steps).toBe(6);
 	expect(body.sampling_steps).toBe(80);
 	expect(body.diffusion_samples).toBe(2);
 	expect(body.step_scale).toBe(1.5);
-	expect(body.use_potentials).toBe(true);
+	expect(body.without_potentials).toBe(false);
+	expect(body).not.toHaveProperty("use_potentials");
+	expect(body).not.toHaveProperty("seed");
 });
 
 test("sends molecules to OpenFold3 and returns the PDB structure", async () => {

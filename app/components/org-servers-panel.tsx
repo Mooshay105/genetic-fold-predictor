@@ -364,7 +364,7 @@ export function OrgServersPanel() {
 		return (
 			<div className="flex flex-col gap-3">
 				<p>Pick or create an organization to share fold servers with its members.</p>
-				<OrganizationList hidePersonal afterSelectOrganizationUrl="/organization/fold-servers" afterCreateOrganizationUrl="/organization/fold-servers" />
+				<OrganizationList hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname} />
 			</div>
 		);
 	}

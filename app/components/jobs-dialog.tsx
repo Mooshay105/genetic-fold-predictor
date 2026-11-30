@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import { useAccountDialogs } from "./account-dialogs";
 import { useState } from "react";
 import { CrossIcon } from "./icons";
 import { button, dialogClass } from "./ui";
@@ -13,6 +13,11 @@ export function JobsDialog({ p }: { p: Predictor }) {
 	const [modalRef, onBackdropClick] = useModal(p.serverOpen, () => p.setServerOpen(false));
 	const { server } = p;
 	const busy = p.serverBusy || server.checking;
+	const { openSettings: openAccountSettings } = useAccountDialogs();
+	const openSettings = (page: "fold-servers") => {
+		p.setServerOpen(false);
+		openAccountSettings(page);
+	};
 
 	return (
 		<dialog
@@ -57,9 +62,9 @@ export function JobsDialog({ p }: { p: Predictor }) {
 									No fold-server is connected. A fold-server runs jobs that are too big for NVIDIA&apos;s hosted model, or that must
 									stay private, on a computer you control.
 								</p>
-								<Link href="/settings/fold-servers" className={button} onClick={() => p.setServerOpen(false)}>
+								<button type="button" className={button} onClick={() => openSettings("fold-servers")}>
 									Connect one in Settings
-								</Link>
+								</button>
 							</div>
 						) : (
 							<div className="flex flex-row flex-wrap items-center gap-2 text-sm">
@@ -80,9 +85,9 @@ export function JobsDialog({ p }: { p: Predictor }) {
 										Export CSV
 									</button>
 								)}
-								<Link href="/settings/fold-servers" onClick={() => p.setServerOpen(false)} className={button}>
+								<button type="button" onClick={() => openSettings("fold-servers")} className={button}>
 									Change server
-								</Link>
+								</button>
 							</div>
 						)}
 

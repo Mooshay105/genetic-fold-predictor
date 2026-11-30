@@ -3,11 +3,11 @@
 import { useUser } from "@clerk/nextjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
-import { TourCard, WelcomeDialog } from "./tour";
+import { CourseDialog, TourCard, WelcomeDialog } from "./tour";
 import { usePredictor } from "./use-predictor";
 import { Workbench } from "./workbench";
-import { Experience, parseExperience, readPreferences } from "@/utils/preferences";
-import { EXAMPLE_PROTEIN, TourStep, tourSteps } from "@/utils/tour";
+import { Experience, readPreferences } from "@/utils/preferences";
+import { Course, EXAMPLE_PROTEIN, TourStep, parseCourse, tourSteps } from "@/utils/tour";
 
 export function App() {
 	const predictor = usePredictor();
@@ -18,15 +18,16 @@ export function App() {
 	const [seenParam, setSeenParam] = useState<string | null>(null);
 	const [tour, setTour] = useState<{ steps: TourStep[]; index: number } | null>(null);
 	const [welcomed, setWelcomed] = useState(false);
+	const [choosingCourse, setChoosingCourse] = useState(false);
 
-	const startTour = useCallback((experience: Experience) => {
-		const steps = tourSteps(experience);
-		setTour(steps.length > 0 ? { steps, index: 0 } : null);
+	const startTour = useCallback((course: Course) => {
+		setChoosingCourse(false);
+		setTour({ steps: tourSteps(course), index: 0 });
 	}, []);
 
 	if (tourParam !== seenParam) {
 		setSeenParam(tourParam);
-		const requested = parseExperience(tourParam);
+		const requested = parseCourse(tourParam);
 		if (requested) startTour(requested);
 	}
 
@@ -37,16 +38,17 @@ export function App() {
 
 	const needsWelcome = isLoaded && user && !welcomed && readPreferences(user.unsafeMetadata).experience === null;
 
-	const choose = (experience: Experience) => {
+	const choose = (experience: Experience, course: Course | null) => {
 		setWelcomed(true);
-		startTour(experience);
+		if (course) startTour(course);
 		user?.update({ unsafeMetadata: { ...user.unsafeMetadata, experience } }).catch(() => {});
 	};
 
 	return (
 		<>
-			<Workbench p={predictor} onTour={startTour} />
+			<Workbench p={predictor} onAppTour={() => startTour("app")} onLearn={() => setChoosingCourse(true)} />
 			{needsWelcome && <WelcomeDialog name={user.firstName} onChoose={choose} onClose={() => setWelcomed(true)} />}
+			{choosingCourse && <CourseDialog onChoose={startTour} onClose={() => setChoosingCourse(false)} />}
 			{tour && (
 				<TourCard
 					steps={tour.steps}

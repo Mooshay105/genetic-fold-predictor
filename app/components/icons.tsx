@@ -1,3 +1,5 @@
+import Image from "next/image";
+
 function Svg({ children, size = 20 }: { children: React.ReactNode; size?: number }) {
 	return (
 		<svg
@@ -79,12 +81,6 @@ export function ChevronIcon() {
 	);
 }
 
-export function HelixMark({ size = 28 }: { size?: number }) {
-	return (
-		<svg viewBox="0 0 32 32" width={size} height={size} aria-hidden fill="none" strokeLinecap="round">
-			<path d="M8 4C8 12 24 12 24 20S8 28 8 28" stroke="currentColor" strokeWidth="2.6" />
-			<path d="M24 4C24 12 8 12 8 20S24 28 24 28" stroke="currentColor" strokeOpacity="0.45" strokeWidth="2.6" />
-			<path d="M10.5 8H21.5M10.5 24H21.5M12 16H20" stroke="currentColor" strokeOpacity="0.7" strokeWidth="1.8" />
-		</svg>
-	);
+export function Logo({ size = 32 }: { size?: number }) {
+	return <Image src="/icon.svg" alt="" width={size} height={size} unoptimized priority className="shrink-0" />;
 }

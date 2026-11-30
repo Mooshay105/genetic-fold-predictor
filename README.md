@@ -17,7 +17,6 @@ wanted to publish it.
   queues jobs too big for NVIDIA's API and runs Boltz-2 on your own machine
 - **Accounts:** Clerk. Organizations share their fold servers with members,
   and organization admins manage the servers from the organization settings
-  (`/organization/fold-servers`)
 
 ## License
 

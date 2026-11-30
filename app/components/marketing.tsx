@@ -3,7 +3,7 @@
 import { SignUpButton } from "@clerk/nextjs";
 import Link from "next/link";
 import { useEffect, useState } from "react";
-import { HelixMark } from "./icons";
+import { Logo } from "./icons";
 import { MoleculeViewer } from "./molecule-viewer";
 import { AccountControls } from "./site-header";
 import { button, primaryButton } from "./ui";
@@ -74,7 +74,7 @@ function HeroStructure() {
 					/>
 				) : (
 					<div className="absolute inset-0 flex items-center justify-center text-secondary-font-color/40">
-						<HelixMark size={96} />
+						<Logo size={96} />
 					</div>
 				)}
 			</div>
@@ -90,7 +90,7 @@ export function Marketing() {
 		<div className="min-h-dvh flex flex-col">
 			<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 py-3 border-b-2 border-line">
 				<Link href="/" className="flex flex-row items-center gap-2 font-bold text-lg">
-					<HelixMark />
+					<Logo />
 					Genetic Fold Predictor
 				</Link>
 				<div className="ml-auto flex flex-row flex-wrap items-center gap-2">

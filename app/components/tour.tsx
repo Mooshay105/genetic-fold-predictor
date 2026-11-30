@@ -1,10 +1,15 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { button, dialogClass, primaryButton } from "./ui";
 import { useModal } from "./use-modal";
 import { EXPERIENCES, Experience } from "@/utils/preferences";
-import { TourStep } from "@/utils/tour";
+import { COURSES, Course, TourStep } from "@/utils/tour";
+
+const choiceClass = (selected: boolean) =>
+	`text-left rounded-xl border-2 px-4 py-3 cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
+		selected ? "border-line bg-line/10" : "border-line/30 hover:border-line/70"
+	}`;
 
 export function ExperienceChoices({
 	value,
@@ -25,9 +30,7 @@ export function ExperienceChoices({
 					aria-checked={value === key}
 					disabled={disabled}
 					onClick={() => onChoose(key)}
-					className={`text-left rounded-xl border-2 px-4 py-3 cursor-pointer disabled:opacity-50 disabled:cursor-wait ${
-						value === key ? "border-line bg-line/10" : "border-line/30 hover:border-line/70"
-					}`}
+					className={choiceClass(value === key)}
 				>
 					<span className="block text-lg font-bold">{choice.title}</span>
 					<span className="block text-secondary-font-color">{choice.description}</span>
@@ -37,21 +40,115 @@ export function ExperienceChoices({
 	);
 }
 
-export function WelcomeDialog({ name, onChoose, onClose }: { name?: string | null; onChoose: (experience: Experience) => void; onClose: () => void }) {
+function CourseChoices({ onChoose }: { onChoose: (course: Course) => void }) {
+	return (
+		<div className="flex flex-col gap-2">
+			{(Object.entries(COURSES) as [Exclude<Course, "app">, (typeof COURSES)["full"]][]).map(([key, course]) => (
+				<button key={key} type="button" onClick={() => onChoose(key)} className={choiceClass(false)}>
+					<span className="block text-lg font-bold">{course.title}</span>
+					<span className="block text-secondary-font-color">{course.description}</span>
+				</button>
+			))}
+		</div>
+	);
+}
+
+export function WelcomeDialog({
+	name,
+	onChoose,
+	onClose,
+}: {
+	name?: string | null;
+	onChoose: (experience: Experience, course: Course | null) => void;
+	onClose: () => void;
+}) {
 	const [modalRef] = useModal(true, onClose);
+	const [askCourse, setAskCourse] = useState(false);
+
 	return (
 		<dialog ref={modalRef} aria-labelledby="welcome-title" className={`${dialogClass} w-[min(34rem,calc(100vw-2rem))]`}>
 			<div className="flex flex-col gap-4 p-5">
-				<div>
-					<h2 id="welcome-title" className="text-2xl font-bold">
-						{name ? `Welcome, ${name}.` : "Welcome."}
-					</h2>
-					<p className="text-secondary-font-color">How should we get you started? You can change this later in Settings.</p>
-				</div>
-				<ExperienceChoices onChoose={onChoose} />
+				{askCourse ? (
+					<>
+						<div>
+							<h2 id="welcome-title" className="text-2xl font-bold">
+								How deep should we go?
+							</h2>
+							<p className="text-secondary-font-color">Both end with a tour of the app. You can take the other one later from Help.</p>
+						</div>
+						<CourseChoices onChoose={(course) => onChoose("learner", course)} />
+						<button type="button" onClick={() => setAskCourse(false)} className="self-start underline text-secondary-font-color hover:text-font-color cursor-pointer">
+							Back
+						</button>
+					</>
+				) : (
+					<>
+						<div>
+							<h2 id="welcome-title" className="text-2xl font-bold">
+								{name ? `Welcome, ${name}.` : "Welcome."}
+							</h2>
+							<p className="text-secondary-font-color">How should we get you started? You can change this later in Settings.</p>
+						</div>
+						<ExperienceChoices
+							onChoose={(experience) => {
+								if (experience === "learner") setAskCourse(true);
+								else onChoose(experience, experience === "scientist" ? "app" : null);
+							}}
+						/>
+					</>
+				)}
 			</div>
 		</dialog>
 	);
+}
+
+export function CourseDialog({ onChoose, onClose }: { onChoose: (course: Course) => void; onClose: () => void }) {
+	const [modalRef, onBackdropClick] = useModal(true, onClose);
+	return (
+		<dialog
+			ref={modalRef}
+			onClick={onBackdropClick}
+			aria-labelledby="course-title"
+			className={`${dialogClass} w-[min(34rem,calc(100vw-2rem))]`}
+		>
+			<div className="flex flex-col gap-4 p-5">
+				<div>
+					<h2 id="course-title" className="text-2xl font-bold">
+						Learn protein folding
+					</h2>
+					<p className="text-secondary-font-color">Both end with a tour of the app.</p>
+				</div>
+				<CourseChoices onChoose={onChoose} />
+				<button type="button" onClick={onClose} className={`${button} self-end`}>
+					Not now
+				</button>
+			</div>
+		</dialog>
+	);
+}
+
+type Box = { top: number; left: number; width: number; height: number };
+
+const PAD = 8;
+const GAP = 16;
+const CARD_WIDTH = 384;
+
+function placeCard(target: Box | null, card: { width: number; height: number }) {
+	const vw = window.innerWidth;
+	const vh = window.innerHeight;
+	if (vw < 640) return { left: 12, top: vh - card.height - 12 };
+	const clampTop = (top: number) => Math.min(Math.max(12, top), vh - card.height - 12);
+	const clampLeft = (left: number) => Math.min(Math.max(12, left), vw - card.width - 12);
+	if (!target) return { left: (vw - card.width) / 2, top: clampTop((vh - card.height) / 2) };
+	const right = target.left + target.width + GAP;
+	if (right + card.width <= vw - 12) return { left: right, top: clampTop(target.top) };
+	const left = target.left - GAP - card.width;
+	if (left >= 12) return { left, top: clampTop(target.top) };
+	const below = target.top + target.height + GAP;
+	if (below + card.height <= vh - 12) return { left: clampLeft(target.left), top: below };
+	const above = target.top - GAP - card.height;
+	if (above >= 12) return { left: clampLeft(target.left), top: above };
+	return { left: clampLeft(target.left + target.width - card.width - GAP), top: clampTop(target.top + target.height - card.height - GAP) };
 }
 
 export function TourCard({
@@ -69,15 +166,43 @@ export function TourCard({
 }) {
 	const step = steps[index];
 	const last = index === steps.length - 1;
+	const cardRef = useRef<HTMLElement>(null);
+	const [layout, setLayout] = useState<{ hole: Box | null; card: { left: number; top: number } } | null>(null);
 
-	useEffect(() => {
-		if (!step?.target) return;
-		const element = document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`);
-		if (!element) return;
-		element.setAttribute("data-tour-active", "");
-		const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-		element.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
-		return () => element.removeAttribute("data-tour-active");
+	useLayoutEffect(() => {
+		if (!step) return;
+		let frame = 0;
+		const measure = () => {
+			const element = step.target ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`) : null;
+			const rect = element?.getBoundingClientRect();
+			const hole =
+				rect && rect.width > 0 && rect.height > 0
+					? { top: rect.top - PAD, left: rect.left - PAD, width: rect.width + PAD * 2, height: rect.height + PAD * 2 }
+					: null;
+			const card = cardRef.current?.getBoundingClientRect();
+			setLayout({ hole, card: placeCard(hole, { width: card?.width ?? CARD_WIDTH, height: card?.height ?? 240 }) });
+		};
+		const schedule = () => {
+			cancelAnimationFrame(frame);
+			frame = requestAnimationFrame(measure);
+		};
+		const element = step.target ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`) : null;
+		element?.scrollIntoView({ block: "nearest" });
+		measure();
+		const observer = new ResizeObserver(schedule);
+		if (element) observer.observe(element);
+		if (cardRef.current) observer.observe(cardRef.current);
+		const mutations = new MutationObserver(schedule);
+		mutations.observe(document.body, { childList: true, subtree: true });
+		window.addEventListener("resize", schedule);
+		window.addEventListener("scroll", schedule, true);
+		return () => {
+			mutations.disconnect();
+			cancelAnimationFrame(frame);
+			observer.disconnect();
+			window.removeEventListener("resize", schedule);
+			window.removeEventListener("scroll", schedule, true);
+		};
 	}, [step]);
 
 	useEffect(() => {
@@ -89,44 +214,61 @@ export function TourCard({
 	}, [onClose]);
 
 	if (!step) return null;
+	const hole = layout?.hole ?? null;
 
 	return (
-		<section
-			role="dialog"
-			aria-modal="false"
-			aria-labelledby="tour-title"
-			aria-live="polite"
-			className="fixed z-50 bottom-3 right-3 left-3 sm:left-auto sm:w-[24rem] rounded-2xl border-2 border-line bg-raised p-4 flex flex-col gap-2 shadow-[0_16px_40px_rgba(0,0,0,0.7)]"
-		>
-			<div className="flex flex-row items-baseline justify-between gap-2">
-				<h2 id="tour-title" className="text-lg font-bold">
-					{step.title}
-				</h2>
-				<span className="text-secondary-font-color text-sm whitespace-nowrap">
-					{index + 1} of {steps.length}
-				</span>
-			</div>
-			<p>{step.body}</p>
-			{step.offersExample && (
-				<button type="button" onClick={onExample} className={`${button} self-start`}>
-					Add ubiquitin
-				</button>
-			)}
-			<div className="flex flex-row items-center gap-2 pt-1">
-				<button type="button" onClick={onClose} className="underline text-secondary-font-color hover:text-font-color cursor-pointer">
-					End tour
-				</button>
-				<div className="ml-auto flex flex-row gap-2">
-					{index > 0 && (
-						<button type="button" onClick={() => onIndex(index - 1)} className={button}>
-							Back
-						</button>
-					)}
-					<button type="button" autoFocus onClick={() => (last ? onClose() : onIndex(index + 1))} className={primaryButton}>
-						{last ? "Done" : "Next"}
-					</button>
+		<>
+			<div
+				aria-hidden
+				className="fixed z-40 pointer-events-none rounded-2xl motion-safe:transition-[top,left,width,height] motion-safe:duration-300 ease-out"
+				style={
+					hole
+						? { ...hole, boxShadow: "0 0 0 2px rgba(255, 251, 235, 0.55), 0 0 0 200vmax rgba(0, 0, 0, 0.68)" }
+						: { top: "50%", left: "50%", width: 0, height: 0, boxShadow: "0 0 0 200vmax rgba(0, 0, 0, 0.68)" }
+				}
+			/>
+			<section
+				ref={cardRef}
+				role="dialog"
+				aria-modal="false"
+				aria-labelledby="tour-title"
+				aria-live="polite"
+				style={layout ? { left: layout.card.left, top: layout.card.top } : { visibility: "hidden" }}
+				className="fixed z-50 w-[min(24rem,calc(100vw-24px))] rounded-2xl border-2 border-line bg-raised p-4 flex flex-col gap-2 shadow-[0_16px_40px_rgba(0,0,0,0.7)] motion-safe:transition-[top,left] motion-safe:duration-300 ease-out"
+			>
+				<div className="flex flex-row items-baseline justify-between gap-2">
+					<h2 id="tour-title" className="text-lg font-bold">
+						{step.title}
+					</h2>
+					<span className="text-secondary-font-color text-sm whitespace-nowrap">
+						{index + 1} of {steps.length}
+					</span>
 				</div>
-			</div>
-		</section>
+				<div aria-hidden className="h-1 rounded-full bg-line/15 overflow-hidden">
+					<div className="h-full bg-line rounded-full" style={{ width: `${((index + 1) / steps.length) * 100}%` }} />
+				</div>
+				<p>{step.body}</p>
+				{step.offersExample && (
+					<button type="button" onClick={onExample} className={`${button} self-start`}>
+						Add ubiquitin
+					</button>
+				)}
+				<div className="flex flex-row items-center gap-2 pt-1">
+					<button type="button" onClick={onClose} className="underline text-secondary-font-color hover:text-font-color cursor-pointer">
+						End tour
+					</button>
+					<div className="ml-auto flex flex-row gap-2">
+						{index > 0 && (
+							<button type="button" onClick={() => onIndex(index - 1)} className={button}>
+								Back
+							</button>
+						)}
+						<button type="button" autoFocus onClick={() => (last ? onClose() : onIndex(index + 1))} className={primaryButton}>
+							{last ? "Done" : "Next"}
+						</button>
+					</div>
+				</div>
+			</section>
+		</>
 	);
 }

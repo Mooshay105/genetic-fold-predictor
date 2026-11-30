@@ -1,6 +1,7 @@
 "use client";
 
-import Link from "next/link";
+import { useAuth } from "@clerk/nextjs";
+import { useAccountDialogs } from "./account-dialogs";
 import { useState } from "react";
 import { AdvancedDialog, AdvancedTab } from "./advanced-dialog";
 import { BatchDialog } from "./batch-dialog";
@@ -17,7 +18,6 @@ import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { Model } from "@/utils/actions";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
 import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
-import { Experience } from "@/utils/preferences";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
 import {
@@ -35,7 +35,9 @@ function predictLabel(p: Predictor): string {
 	return "Predict";
 }
 
-export function Workbench({ p, onTour }: { p: Predictor; onTour: (experience: Experience) => void }) {
+export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: () => void; onLearn: () => void }) {
+	const { openSettings } = useAccountDialogs();
+	const { isSignedIn } = useAuth();
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
 	const openAdvanced = (tab: AdvancedTab) => {
 		setAdvancedTab(tab);
@@ -46,6 +48,7 @@ export function Workbench({ p, onTour }: { p: Predictor; onTour: (experience: Ex
 	return (
 		<div className="flex flex-col md:h-dvh">
 			<SiteHeader
+				home={isSignedIn ? "/" : "/workbench"}
 				actions={
 					<button type="button" data-tour="jobs" onClick={() => p.setServerOpen(true)} className={button}>
 						Jobs{activeJobs > 0 ? ` (${activeJobs} running)` : ""}
@@ -116,8 +119,8 @@ export function Workbench({ p, onTour }: { p: Predictor; onTour: (experience: Ex
 						</MenuCheckbox>
 					</Menu>
 					<Menu label="Help">
-						<MenuItem onSelect={() => onTour("scientist")}>Take the tour</MenuItem>
-						<MenuItem onSelect={() => onTour("learner")}>Protein folding basics</MenuItem>
+						<MenuItem onSelect={onAppTour}>Take the app tour</MenuItem>
+						<MenuItem onSelect={onLearn}>Learn protein folding...</MenuItem>
 						<MenuSeparator />
 						<MenuLink href={SERVER_GUIDE_URL} external>
 							Set up a fold-server
@@ -247,7 +250,7 @@ export function Workbench({ p, onTour }: { p: Predictor; onTour: (experience: Ex
 						)}
 
 						{p.isSingleSequenceWarning && p.inputs.length > 0 && (
-							<div className="flex flex-row items-center justify-between gap-2 text-xs text-amber-300/90 border border-amber-400/30 rounded-lg px-2 py-1">
+							<div data-tour="msa" className="flex flex-row items-center justify-between gap-2 text-xs text-amber-300/90 border border-amber-400/30 rounded-lg px-2 py-1">
 								<span>Single-sequence mode, no MSA.</span>
 								<button
 									type="button"
@@ -284,9 +287,9 @@ export function Workbench({ p, onTour }: { p: Predictor; onTour: (experience: Ex
 						{p.localOnly && (
 							<p className="text-xs text-secondary-font-color">
 								Private mode is on: sequences go only to your fold-server.{" "}
-								<Link href="/settings/fold-servers" className="underline hover:text-font-color">
+								<button type="button" onClick={() => openSettings("fold-servers")} className="underline hover:text-font-color cursor-pointer">
 									Change
-								</Link>
+								</button>
 							</p>
 						)}
 					</div>

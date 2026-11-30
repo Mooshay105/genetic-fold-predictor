@@ -2,6 +2,7 @@ import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Script from "next/script";
+import { AccountDialogsProvider } from "./components/account-dialogs";
 import { FontProvider } from "./components/font";
 import { DEFAULT_FONT, FONT_COOKIE, parseFont } from "@/utils/preferences";
 import "./styles.css";
@@ -49,7 +50,9 @@ export default async function RootLayout({
 			</head>
 			<body className="text-font-color bg-background">
 				<ClerkProvider appearance={CLERK_APPEARANCE} signInFallbackRedirectUrl="/" signUpFallbackRedirectUrl="/">
-					<FontProvider initialFont={font}>{children}</FontProvider>
+					<FontProvider initialFont={font}>
+						<AccountDialogsProvider>{children}</AccountDialogsProvider>
+					</FontProvider>
 				</ClerkProvider>
 				<Script
 					src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"

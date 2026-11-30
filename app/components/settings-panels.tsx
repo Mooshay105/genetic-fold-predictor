@@ -1,15 +1,19 @@
 "use client";
 
-import { OrganizationSwitcher, useUser } from "@clerk/nextjs";
-import Link from "next/link";
+import { OrganizationSwitcher, useClerk, useUser } from "@clerk/nextjs";
+import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { useAccountDialogs } from "./account-dialogs";
 import { useFont } from "./font";
+import { ServerIcon } from "./icons";
+import { OrgServersPanel } from "./org-servers-panel";
 import { ExperienceChoices } from "./tour";
 import { button, control } from "./ui";
 import { useFoldServer } from "./use-fold-server";
 import { useLocalOnly } from "./use-local-only";
 import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
 import { FONTS, Font, readPreferences } from "@/utils/preferences";
+import { Course } from "@/utils/tour";
 
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
 	return (
@@ -28,6 +32,14 @@ export function PreferencesPanel() {
 	const { user } = useUser();
 	const experience = user ? readPreferences(user.unsafeMetadata).experience : null;
 	const [saving, setSaving] = useState(false);
+	const router = useRouter();
+	const clerk = useClerk();
+	const { close } = useAccountDialogs();
+	const startTour = (course: Course) => {
+		close();
+		clerk.closeUserProfile();
+		router.push(`/?tour=${course}`);
+	};
 	const [message, setMessage] = useState("");
 
 	const saveExperience = async (next: typeof experience) => {
@@ -71,16 +83,19 @@ export function PreferencesPanel() {
 			{user && (
 				<Section
 					title="Guidance"
-					description="What you picked when you signed up. Changing it does not start a tour; use the button below for that."
+					description="What you picked when you signed up. Changing it does not start a tour; use the buttons below for that."
 				>
 					<ExperienceChoices value={experience} onChoose={saveExperience} disabled={saving} />
 					<div className="flex flex-row flex-wrap gap-2">
-						<Link href="/?tour=scientist" className={button}>
+						<button type="button" onClick={() => startTour("app")} className={button}>
 							Take the app tour
-						</Link>
-						<Link href="/?tour=learner" className={button}>
-							Learn the folding basics
-						</Link>
+						</button>
+						<button type="button" onClick={() => startTour("lite")} className={button}>
+							Short folding course
+						</button>
+						<button type="button" onClick={() => startTour("full")} className={button}>
+							Full folding course
+						</button>
 					</div>
 				</Section>
 			)}
@@ -98,6 +113,7 @@ export function FoldServerPanel() {
 	const [localOnly, setLocalOnly] = useLocalOnly();
 	const [link, setLink] = useState("");
 	const { isSignedIn } = useUser();
+	const { openOrganization } = useAccountDialogs();
 
 	return (
 		<div className="flex flex-col">
@@ -203,16 +219,16 @@ export function FoldServerPanel() {
 					description="Members of an organization share its fold-servers without needing the server's link. Admins add and manage them in the organization's settings."
 				>
 					<div className="flex flex-row flex-wrap items-center gap-3">
-						<OrganizationSwitcher
-							hidePersonal
-							organizationProfileMode="navigation"
-							organizationProfileUrl="/organization"
-							afterSelectOrganizationUrl="/settings/fold-servers"
-							afterCreateOrganizationUrl="/organization/fold-servers"
-						/>
-						<Link href="/organization/fold-servers" className={button}>
+						<OrganizationSwitcher hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname}>
+							<OrganizationSwitcher.OrganizationProfilePage label="Fold servers" url="fold-servers" labelIcon={<ServerIcon />}>
+								<OrgServersPanel />
+							</OrganizationSwitcher.OrganizationProfilePage>
+							<OrganizationSwitcher.OrganizationProfilePage label="general" />
+							<OrganizationSwitcher.OrganizationProfilePage label="members" />
+						</OrganizationSwitcher>
+						<button type="button" onClick={() => openOrganization("fold-servers")} className={button}>
 							Manage organization servers
-						</Link>
+						</button>
 					</div>
 				</Section>
 			)}

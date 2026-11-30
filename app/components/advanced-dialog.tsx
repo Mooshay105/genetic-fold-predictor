@@ -248,7 +248,7 @@ export function AdvancedDialog({
 
 					<div className="grid grid-cols-2 gap-3">
 						<label className="flex flex-col gap-1">
-							<span>Recycling steps (1–10)</span>
+							<span>Recycling steps (1–10; NVIDIA uses at most 6)</span>
 							<input
 								type="number"
 								min={1}
@@ -307,7 +307,7 @@ export function AdvancedDialog({
 							/>
 						</label>
 						<label className="flex flex-col gap-1">
-							<span>Random seed (optional)</span>
+							<span>Random seed (fold-server only)</span>
 							<input
 								type="number"
 								placeholder="Random"
