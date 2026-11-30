@@ -105,7 +105,7 @@ const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * Reads the link `fold-server start` prints, such as
- * `http://localhost:8765/?token=abc`, into a base URL and token.
+ * `http://localhost:8765/#token=abc` (or `?token=abc`), into a base URL and token.
  * @param text The pasted link.
  * @returns The connection, or why the link cannot be used.
  */
@@ -126,7 +126,7 @@ export function parseServerLink(text: string): ParsedLink {
 		};
 	}
 	const hash = new URLSearchParams(url.hash.replace(/^#/, ""));
-	const token = url.searchParams.get("token") ?? hash.get("token") ?? "";
+	const token = hash.get("token") || url.searchParams.get("token") || "";
 	if (token === "") {
 		return { ok: false, message: "The link has no token. Copy the whole link the server printed." };
 	}
@@ -141,7 +141,7 @@ export function parseServerLink(text: string): ParsedLink {
  * @returns The link.
  */
 export function serverLink(base: string, token: string): string {
-	return `${base.replace(/\/+$/, "")}/?token=${encodeURIComponent(token)}`;
+	return `${base.replace(/\/+$/, "")}/#token=${encodeURIComponent(token)}`;
 }
 
 /**

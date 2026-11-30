@@ -5,7 +5,7 @@ import { parseArgs } from "node:util";
 import { serverLink } from "../../utils/fold-server-api";
 import { boltzRunner, canLimitMemory, parseMemoryLimit } from "./boltz";
 import { canRun, dataDir, loadConfig, saveConfig } from "./config";
-import { DEFAULT_ORIGINS, createHandler } from "./http";
+import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
 import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
@@ -80,6 +80,7 @@ type BunServe = (options: {
 	port: number;
 	hostname: string;
 	idleTimeout: number;
+	maxRequestBodySize?: number;
 	fetch: (request: Request) => Promise<Response>;
 }) => { port: number; stop: () => void };
 
@@ -221,7 +222,7 @@ async function start() {
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	const handler = createHandler({ store, queue, token, origins, version: VERSION });
 
-	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, fetch: handler });
+	const api = bun.serve({ port, hostname: values.host, idleTimeout: 60, maxRequestBodySize: MAX_BODY_BYTES, fetch: handler });
 	log.info(`fold-server ${VERSION} API listening on ${bracket(values.host)}:${api.port}, data in ${dir}`);
 	printLink(token, publicUrl);
 
@@ -246,6 +247,7 @@ async function start() {
 
 	const canUpdate = isCompiledBinary(bun.main);
 	let update: UpdateStatus | null = null;
+	let updateStarting = false;
 	const updating = () => update !== null && ["installing", "waiting", "restarting"].includes(update.phase);
 	const runningName = () => {
 		const id = queue.runningId();
@@ -301,26 +303,33 @@ async function start() {
 	}
 
 	async function checkForEmergency() {
-		if (!canUpdate || stopping) return;
-		const { release, emergency } = await check();
-		lastCheckError = "";
-		if (!release) return;
-		if (!emergency || !emergencyUpdates) {
-			if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
-			announced = true;
-			return;
-		}
-		if (update && updating()) {
-			if (emergency === 1 && update.emergency !== 1) {
-				log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
-				update = { ...update, emergency: 1 };
-				if (update.phase === "waiting") await stopRunningJob();
+		if (!canUpdate || stopping || updateStarting) return;
+		updateStarting = true;
+		let toInstall: { release: Release; emergency: Emergency } | null = null;
+		try {
+			const { release, emergency } = await check();
+			lastCheckError = "";
+			if (!release) return;
+			if (!emergency || !emergencyUpdates) {
+				if (!announced) log.info(`fold-server ${release.version} is available. Update from the status page or run "fold-server update".`);
+				announced = true;
+				return;
 			}
-			return;
+			if (update && updating()) {
+				if (emergency === 1 && update.emergency !== 1) {
+					log.info(`A level 1 emergency update is out, so the update to ${update.version} no longer waits for the running job.`);
+					update = { ...update, emergency: 1 };
+					if (update.phase === "waiting") await stopRunningJob();
+				}
+				return;
+			}
+			if (update?.phase === "manual" && update.version === release.version) return;
+			update = { phase: "installing", version: release.version, emergency };
+			toInstall = { release, emergency };
+		} finally {
+			updateStarting = false;
 		}
-		if (update?.phase === "manual" && update.version === release.version) return;
-		update = { phase: "installing", version: release.version, emergency };
-		await install(release, emergency);
+		await install(toInstall.release, toInstall.emergency);
 	}
 
 	function watchForEmergencies() {
@@ -365,12 +374,17 @@ async function start() {
 			},
 			update: async () => {
 				if (!canUpdate) throw new Error("Updates only work for the installed binary.");
-				if (updating()) throw new Error("An update is already running.");
-				const { release } = await check();
-				if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
-				update = { phase: "installing", version: release.version, emergency: 0 };
-				void install(release, 0);
-				return { version: release.version };
+				if (updateStarting || updating()) throw new Error("An update is already running.");
+				updateStarting = true;
+				try {
+					const { release } = await check();
+					if (!release) throw new Error(`fold-server ${VERSION} is already up to date.`);
+					update = { phase: "installing", version: release.version, emergency: 0 };
+					void install(release, 0);
+					return { version: release.version };
+				} finally {
+					updateStarting = false;
+				}
 			},
 		});
 		const uiServer = bun.serve({ port: uiPort, hostname: values["ui-host"], idleTimeout: 30, fetch: uiHandler });

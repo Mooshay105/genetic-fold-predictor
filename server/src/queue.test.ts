@@ -135,3 +135,64 @@ test("finishing with nothing running resolves at once", async () => {
 	queue.wake();
 	expect(pending).toHaveLength(0);
 });
+
+test("marks the job failed and continues when writing the result throws", async () => {
+	const { store, queue, pending, logs } = setup();
+	const a = store.create("a", chains);
+	const b = store.create("b", chains);
+	let failFirst = true;
+	const realWrite = store.writeResult.bind(store);
+	store.writeResult = (id, text) => {
+		if (failFirst) {
+			failFirst = false;
+			throw new Error("disk full");
+		}
+		realWrite(id, text);
+	};
+	queue.wake();
+	pending[0].resolve("data_a");
+	await Bun.sleep(10);
+	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "disk full" });
+	expect(logs.some((line) => line.includes("failed: disk full"))).toBe(true);
+	expect(queue.runningId()).toBe(b.id);
+	pending[1].resolve("data_b");
+	await queue.idle();
+	expect(store.get(b.id)?.status).toBe("done");
+});
+
+test("marks the job failed when updating to done throws and avoids unhandled rejections", async () => {
+	const { store, queue, pending, logs } = setup();
+	const a = store.create("a", chains);
+	const realUpdate = store.update.bind(store);
+	store.update = (id, patch) => {
+		if (patch.status === "done") throw new Error("cannot save done");
+		return realUpdate(id, patch);
+	};
+	queue.wake();
+	pending[0].resolve("data_a");
+	await queue.idle();
+	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "cannot save done" });
+	expect(logs.some((line) => line.includes("cannot save done"))).toBe(true);
+
+	const b = store.create("b", chains);
+	store.update = (id, patch) => {
+		if (patch.status === "done" || patch.status === "failed") throw new Error("readonly disk");
+		return realUpdate(id, patch);
+	};
+	queue.wake();
+	pending[1].resolve("data_b");
+	await queue.idle();
+	expect(logs.some((line) => line.includes(`job ${b.id} failed to save error: readonly disk`))).toBe(true);
+});
+
+test("closing does not reset a job that has already finished or been deleted", async () => {
+	const { store, queue, pending } = setup();
+	const a = store.create("a", chains);
+	queue.wake();
+	pending[0].resolve("data_a");
+	await Promise.resolve();
+	expect(queue.runningId()).toBe(a.id);
+	expect(store.get(a.id)?.status).toBe("done");
+	await queue.close();
+	expect(store.get(a.id)?.status).toBe("done");
+});

@@ -141,7 +141,7 @@ export function toUiJob(job: Job): UiJob {
  * @returns True for loopback addresses.
  */
 export function isLoopback(host: string): boolean {
-	return host === "localhost" || host === "::1" || host.startsWith("127.");
+	return host === "localhost" || host === "127.0.0.1" || host === "::1";
 }
 
 function json(status: number, body: unknown): Response {

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Job, JobChain } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
-import { createHandler } from "./http";
+import { MAX_BODY_BYTES, createHandler } from "./http";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 
@@ -47,19 +47,28 @@ function setup() {
 		const text = await response.text();
 		return { status: response.status, headers: response.headers, body: text ? JSON.parse(text) : undefined };
 	};
-	return { store, queue, pending, call };
+	return { store, queue, handle, pending, call };
 }
 
 test("writes Boltz YAML with single-sequence MSAs for proteins", () => {
 	expect(toBoltzYaml([protein, dna], false)).toBe(
-		"version: 1\nsequences:\n  - protein:\n      id: A\n      sequence: MGREEPLNHV\n      msa: empty\n  - dna:\n      id: B\n      sequence: ACGT\n",
+		'version: 1\nsequences:\n  - protein:\n      id: "A"\n      sequence: "MGREEPLNHV"\n      msa: empty\n  - dna:\n      id: "B"\n      sequence: "ACGT"\n',
 	);
 	expect(toBoltzYaml([protein], true)).not.toContain("msa: empty");
 });
 
-test("writes RNA chains without an MSA", () => {
+test("writes RNA chains without an MSA and quotes YAML 1.1 keywords", () => {
 	const rna: JobChain = { id: "C", type: "rna", sequence: "ACGU" };
-	expect(toBoltzYaml([rna], false)).toBe("version: 1\nsequences:\n  - rna:\n      id: C\n      sequence: ACGU\n");
+	expect(toBoltzYaml([rna], false)).toBe('version: 1\nsequences:\n  - rna:\n      id: "C"\n      sequence: "ACGU"\n');
+	const tricky: JobChain[] = [
+		{ id: "N", type: "protein", sequence: "NO" },
+		{ id: "Y", type: "protein", sequence: "YES" },
+		{ id: "a", type: "protein", sequence: "NAN" },
+	];
+	const yaml = toBoltzYaml(tricky, true);
+	expect(yaml).toContain('      id: "N"\n      sequence: "NO"\n');
+	expect(yaml).toContain('      id: "Y"\n      sequence: "YES"\n');
+	expect(yaml).toContain('      id: "a"\n      sequence: "NAN"\n');
 });
 
 test("explains a boltz script whose venv Python is gone", () => {
@@ -170,4 +179,73 @@ test("jobs survive a restart, and a running job goes back in the queue", async (
 	const reopened = new JobStore(dir).get(job.id);
 	expect(reopened?.status).toBe("queued");
 	expect(reopened?.chains).toEqual([protein]);
+});
+
+test("rejects PATCH with 409 when the job finishes while the request body is read", async () => {
+	const { handle, call, pending, queue, store } = setup();
+	const job = (await call("POST", "/api/jobs", { name: "race", chains: [protein] })).body as Job;
+	const stream = new ReadableStream<Uint8Array>({
+		async start(controller) {
+			pending[0].resolve("data_finished");
+			await queue.idle();
+			controller.enqueue(new TextEncoder().encode(JSON.stringify({ name: "late", chains: [protein, dna] })));
+			controller.close();
+		},
+	});
+	const response = await handle(
+		new Request(`http://localhost:8765/api/jobs/${job.id}`, {
+			method: "PATCH",
+			headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+			body: stream,
+		}),
+	);
+	expect(response.status).toBe(409);
+	expect(store.get(job.id)?.status).toBe("done");
+	expect(store.readResult(job.id)).toBe("data_finished");
+});
+
+test("rejects PATCH with 409 or 404 when the job completes or disappears during queue.stop", async () => {
+	const store = new JobStore(dir);
+	const doneJob = store.create("finishing", [protein]);
+	store.update(doneJob.id, { status: "running" });
+	const goneJob = store.create("vanishing", [protein]);
+	store.update(goneJob.id, { status: "running" });
+	const fakeQueue = {
+		wake() {},
+		async stop(id: string) {
+			if (id === doneJob.id) store.update(id, { status: "done" });
+			if (id === goneJob.id) store.delete(id);
+		},
+	} as unknown as JobQueue;
+	const handle = createHandler({ store, queue: fakeQueue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+
+	const doneResponse = await handle(
+		new Request(`http://localhost:8765/api/jobs/${doneJob.id}`, {
+			method: "PATCH",
+			headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+			body: JSON.stringify({ chains: [protein, dna] }),
+		}),
+	);
+	expect(doneResponse.status).toBe(409);
+	expect(store.get(doneJob.id)?.status).toBe("done");
+	expect(store.get(doneJob.id)?.chains).toEqual([protein]);
+
+	const goneResponse = await handle(
+		new Request(`http://localhost:8765/api/jobs/${goneJob.id}`, {
+			method: "PATCH",
+			headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+			body: JSON.stringify({ chains: [protein, dna] }),
+		}),
+	);
+	expect(goneResponse.status).toBe(404);
+	expect(store.get(goneJob.id)).toBeUndefined();
+});
+
+test("measures request body size in UTF-8 bytes against MAX_BODY_BYTES", async () => {
+	const { call } = setup();
+	const text = "é".repeat(Math.floor(MAX_BODY_BYTES / 2) + 10);
+	expect(text.length).toBeLessThan(MAX_BODY_BYTES);
+	expect(Buffer.byteLength(text, "utf8")).toBeGreaterThan(MAX_BODY_BYTES);
+	const response = await call("POST", "/api/jobs", { name: text, chains: [protein] });
+	expect(response.status).toBe(413);
 });

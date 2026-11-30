@@ -103,7 +103,7 @@ with code 75, so the unit needs `Restart=on-failure` or `Restart=always`
 fold-server start            # add --cpu if the machine has no GPU (much slower)
 ```
 
-It prints a link like `http://127.0.0.1:8765/?token=...`. On the site, open
+It prints a link like `http://127.0.0.1:8765/#token=...`. On the site, open
 **My server**, paste the link and press **Connect**. The link holds the access
 token, so treat it like a password. `fold-server token --rotate` makes a new one
 and invalidates old links.

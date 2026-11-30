@@ -25,20 +25,23 @@ export class JobQueue {
 		const controller = new AbortController();
 		this.store.update(job.id, { status: "running", startedAt: new Date().toISOString(), error: undefined, finishedAt: undefined });
 		this.log(`job ${job.id} (${job.name}) started`);
-		const done = this.runner(job.id, job.chains, controller.signal).then(
-			(text) => {
+		const done = this.runner(job.id, job.chains, controller.signal)
+			.then((text) => {
 				if (controller.signal.aborted) return;
 				this.store.writeResult(job.id, text);
 				this.store.update(job.id, { status: "done", finishedAt: new Date().toISOString() });
 				this.log(`job ${job.id} done`);
-			},
-			(error: unknown) => {
+			})
+			.catch((error: unknown) => {
 				if (controller.signal.aborted) return;
 				const message = errorText(error);
-				this.store.update(job.id, { status: "failed", finishedAt: new Date().toISOString(), error: message });
+				try {
+					this.store.update(job.id, { status: "failed", finishedAt: new Date().toISOString(), error: message });
+				} catch (updateError) {
+					this.log(`job ${job.id} failed to save error: ${errorText(updateError)}`);
+				}
 				this.log(`job ${job.id} failed: ${message}`);
-			},
-		);
+			});
 		this.current = { id: job.id, controller, done };
 		done.finally(() => {
 			this.current = null;
@@ -69,7 +72,9 @@ export class JobQueue {
 		if (!current) return;
 		current.controller.abort();
 		await current.done;
-		this.store.update(current.id, { status: "queued", startedAt: undefined });
+		if (this.store.get(current.id)?.status === "running") {
+			this.store.update(current.id, { status: "queued", startedAt: undefined });
+		}
 	}
 
 	idle(): Promise<void> {

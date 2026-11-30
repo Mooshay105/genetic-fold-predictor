@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { assetName } from "./src/update";
@@ -104,4 +104,22 @@ test("--service writes a restarting user unit and enables it", () => {
 	const again = installWith({ PATH: `${fakes}:${process.env.PATH}` }, "--service");
 	expect(again.stdout).toContain("Keeping your existing");
 	expect(readFileSync(calls, "utf8")).toContain("systemctl --user restart fold-server.service");
+});
+
+test("resolves a relative install dir to an absolute path and cleans up staging files", () => {
+	publish("#!/bin/sh\necho 0.2.5\n");
+	const result = spawnSync("sh", [SCRIPT, "--dir", "nested/bin"], {
+		cwd: dir,
+		encoding: "utf8",
+		env: {
+			...process.env,
+			HOME: dir,
+			XDG_CONFIG_HOME: join(dir, "config"),
+			FOLD_SERVER_BASE_URL: `file://${release}`,
+		},
+	});
+	expect(result.status).toBe(0);
+	const expectedDir = join(dir, "nested", "bin");
+	expect(result.stdout).toContain(`Installed fold-server 0.2.5 to ${expectedDir}/fold-server`);
+	expect(readdirSync(expectedDir)).toEqual(["fold-server"]);
 });

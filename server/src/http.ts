@@ -15,7 +15,7 @@ export const DEFAULT_ORIGINS = [
 ];
 
 /** Largest request body the API reads, in bytes. */
-const MAX_BODY_BYTES = 1_000_000;
+export const MAX_BODY_BYTES = 1_000_000;
 
 /** What the request handler needs. */
 export type HandlerOptions = {
@@ -48,7 +48,7 @@ function sameToken(given: string, expected: string): boolean {
 
 async function readBody(request: Request): Promise<Record<string, unknown>> {
 	const text = await request.text();
-	if (text.length > MAX_BODY_BYTES) throw new HttpError(413, "request body is too large");
+	if (Buffer.byteLength(text, "utf8") > MAX_BODY_BYTES) throw new HttpError(413, "request body is too large");
 	try {
 		const body = JSON.parse(text);
 		if (body && typeof body === "object" && !Array.isArray(body)) return body;
@@ -100,8 +100,6 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		const id = path[1];
 		if (path.length === 2 && method === "GET") return json(200, findJob(id));
 		if (path.length === 2 && method === "PATCH") {
-			const job = findJob(id);
-			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			const body = await readBody(request);
 			const patch: JobPatch = {};
 			if (body.name !== undefined) {
@@ -114,9 +112,13 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				if (!chains.ok) throw new HttpError(400, chains.message);
 				patch.chains = chains.chains;
 			}
+			const job = findJob(id);
+			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			const requeue = job.status !== "queued" && (patch.chains !== undefined || job.status === "failed");
 			if (requeue) {
 				await queue.stop(id);
+				const current = findJob(id);
+				if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
 				Object.assign(patch, { status: "queued", startedAt: undefined, finishedAt: undefined, error: undefined });
 			}
 			store.update(id, patch);

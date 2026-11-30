@@ -77,8 +77,8 @@ test("accepts IPv6 localhost and strips trailing slashes from the path", () => {
 	expect(parseServerLink("https://host.example/?token=")).toMatchObject({ ok: false });
 });
 
-test("builds links with an encoded token and no doubled slash", () => {
-	expect(serverLink("http://localhost:8765///", "a b&c")).toBe("http://localhost:8765/?token=a%20b%26c");
+test("builds links with an encoded token in the fragment and no doubled slash", () => {
+	expect(serverLink("http://localhost:8765///", "a b&c")).toBe("http://localhost:8765/#token=a%20b%26c");
 });
 
 test("the API limits sit exactly at NVIDIA's documented maximums", () => {

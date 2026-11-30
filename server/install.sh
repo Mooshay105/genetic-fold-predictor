@@ -67,7 +67,8 @@ sha256() {
 }
 
 tmp="$(mktemp -d)"
-trap 'rm -rf "$tmp"' EXIT
+staged=""
+trap 'rm -rf "$tmp" ${staged:+"$staged"}' EXIT
 trap 'exit 1' INT TERM
 
 say "Downloading $asset..."
@@ -83,7 +84,11 @@ chmod 755 "$tmp/$asset"
 version="$("$tmp/$asset" --version)" || fail "the downloaded binary does not run on this machine"
 
 mkdir -p "$INSTALL_DIR"
-mv -f "$tmp/$asset" "$INSTALL_DIR/fold-server"
+INSTALL_DIR="$(cd -- "$INSTALL_DIR" && pwd)"
+staged="$(mktemp "$INSTALL_DIR/.fold-server.new.XXXXXX")"
+cp "$tmp/$asset" "$staged"
+chmod 755 "$staged"
+mv -f "$staged" "$INSTALL_DIR/fold-server"
 say "Installed fold-server $version to $INSTALL_DIR/fold-server"
 
 case ":$PATH:" in

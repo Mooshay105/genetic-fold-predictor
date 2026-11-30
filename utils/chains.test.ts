@@ -22,8 +22,9 @@ import { MoleculeType } from "./types";
 
 test("nextChainId steps and wraps", () => {
 	expect(nextChainId("A")).toBe("B");
-	expect(nextChainId("Z")).toBe("A");
-	expect(nextChainId("z")).toBe("a");
+	expect(nextChainId("Z")).toBe("a");
+	expect(nextChainId("a")).toBe("b");
+	expect(nextChainId("z")).toBe("A");
 });
 
 test("cleanSequence strips whitespace and upper-cases", () => {
@@ -150,12 +151,15 @@ test("RNA presets add RNA chains, and unknown types fall back to protein", () =>
 	expect(odd[0].type).toBe("protein");
 });
 
-test("relabels from A and appends after the last ID, wrapping at Z", () => {
-	const inputs = Array.from({ length: 27 }, () => makeInput("protein", "MG", "?"));
+test("relabels from A through Z and a through z, wrapping after 52 chains", () => {
+	const inputs = Array.from({ length: 53 }, () => makeInput("protein", "MG", "?"));
 	const labelled = relabelChains(inputs);
 	expect(labelled[0].id).toBe("A");
 	expect(labelled[25].id).toBe("Z");
-	expect(labelled[26].id).toBe("A");
+	expect(labelled[26].id).toBe("a");
+	expect(labelled[51].id).toBe("z");
+	expect(labelled[52].id).toBe("A");
+	expect(new Set(labelled.slice(0, 52).map((input) => input.id)).size).toBe(52);
 	expect(appendChain([makeInput("dna", "AC", "Q")], "rna", "AC")[1].id).toBe("R");
 	expect(MIN_SEQUENCE_LENGTH).toBe(2);
 });

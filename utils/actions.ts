@@ -1,5 +1,7 @@
 "use server";
 
+import { makeInput } from "./chains";
+import { API_MAX_CHAIN_LENGTH, API_MAX_CHAINS, exceedsApiLimits, readChains } from "./fold-server-api";
 import { PredictionInput } from "./types";
 
 /** Structure prediction models the app can call. */
@@ -113,6 +115,18 @@ export async function predictStructure(
 	if (model !== "boltz2" && model !== "openfold3") {
 		return { ok: false, status: 400, message: "Unknown model." };
 	}
+	const parsed = readChains(predictionInputs);
+	if (!parsed.ok) {
+		return { ok: false, status: 400, message: parsed.message };
+	}
+	if (exceedsApiLimits(parsed.chains)) {
+		return {
+			ok: false,
+			status: 400,
+			message: `NVIDIA's API accepts at most ${API_MAX_CHAINS} chains of up to ${API_MAX_CHAIN_LENGTH} letters each.`,
+		};
+	}
+	const inputs = parsed.chains.map((chain) => makeInput(chain.type, chain.sequence, chain.id));
 	const key = process.env.NVIDIA_API_KEY;
 	if (!key) {
 		console.error("Prediction: NVIDIA_API_KEY is not set");
@@ -132,7 +146,7 @@ export async function predictStructure(
 		response = await fetch(ENDPOINTS[model], {
 			method: "POST",
 			headers,
-			body: JSON.stringify(buildBody(model, predictionInputs)),
+			body: JSON.stringify(buildBody(model, inputs)),
 		});
 		while (response.status === 202) {
 			const requestId = response.headers.get("nvcf-reqid");
