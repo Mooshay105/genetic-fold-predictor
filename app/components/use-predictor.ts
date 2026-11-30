@@ -96,9 +96,10 @@ export function usePredictor() {
 	const [notice, setNotice] = useState("");
 	const [serverOpen, setServerOpen] = useState(false);
 	const [serverBusy, setServerBusy] = useState(false);
-	const [editingJob, setEditingJob] = useState<Job | null>(null);
+	const [editing, setEditing] = useState<{ job: Job; serverUrl: string } | null>(null);
 	const connection = server.connection;
 	const refreshServer = server.refresh;
+	const editingJob = editing && editing.serverUrl === connection?.url ? editing.job : null;
 
 	const totalResidues = useMemo(
 		() => inputs.reduce((sum, input) => sum + input.sequence.length, 0),
@@ -225,13 +226,13 @@ export function usePredictor() {
 	const editJob = useCallback((job: Job) => {
 		setInputs(relabelChains(job.chains.map((chain) => makeInput(chain.type, chain.sequence, chain.id))));
 		setName(job.name);
-		setEditingJob(job);
+		if (connection) setEditing({ job, serverUrl: connection.url });
 		setServerOpen(false);
 		setError("");
 		setNotice("");
-	}, []);
+	}, [connection]);
 
-	const cancelEdit = useCallback(() => setEditingJob(null), []);
+	const cancelEdit = useCallback(() => setEditing(null), []);
 
 	const saveJob = useCallback(async () => {
 		if (!connection || !editingJob) return;
@@ -240,7 +241,7 @@ export function usePredictor() {
 		setServerBusy(true);
 		try {
 			const job = await updateJob(connection, editingJob.id, { name: jobName(name), chains: toJobChains(chains) });
-			setEditingJob(null);
+			setEditing(null);
 			setNotice(`Saved your changes to "${job.name}". ${job.status === "queued" ? "It is back in the queue." : ""}`.trim());
 			refreshServer();
 		} catch (error) {
@@ -277,7 +278,7 @@ export function usePredictor() {
 			setServerBusy(true);
 			try {
 				await deleteJob(connection, job.id);
-				setEditingJob((current) => (current?.id === job.id ? null : current));
+				setEditing((current) => (current?.job.id === job.id ? null : current));
 				await refreshServer();
 			} catch (error) {
 				setError(`Oops! Could not delete the job. ${errorMessage(error)}`);

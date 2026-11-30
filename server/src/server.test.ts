@@ -112,6 +112,15 @@ test("answers CORS preflights for allowed origins only", async () => {
 	expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
 	const other = await handle(new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: "https://evil.example" } }));
 	expect(other.headers.get("Access-Control-Allow-Origin")).toBeNull();
+	const pna = { "Access-Control-Request-Private-Network": "true" };
+	const allowedPna = await handle(
+		new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: ORIGIN, ...pna } }),
+	);
+	expect(allowedPna.headers.get("Access-Control-Allow-Private-Network")).toBe("true");
+	const otherPna = await handle(
+		new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: "https://evil.example", ...pna } }),
+	);
+	expect(otherPna.headers.get("Access-Control-Allow-Private-Network")).toBeNull();
 });
 
 test("queues jobs, runs them in order and serves the structure", async () => {

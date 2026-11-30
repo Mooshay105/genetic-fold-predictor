@@ -2,6 +2,9 @@ import { Runner } from "./boltz";
 import { JobStore } from "./store";
 import { errorText } from "./log";
 
+/** How long to wait before trying to start a job again after its status could not be saved, in milliseconds. */
+const START_RETRY_MS = 30_000;
+
 /**
  * Runs queued jobs one at a time, oldest first. Call `wake` after adding or
  * requeueing a job, and `stop` before editing or deleting the running one.
@@ -16,6 +19,7 @@ export class JobQueue {
 		private readonly store: JobStore,
 		private readonly runner: Runner,
 		private readonly log: (message: string) => void = () => {},
+		private readonly retryMs: number = START_RETRY_MS,
 	) {}
 
 	wake() {
@@ -26,10 +30,8 @@ export class JobQueue {
 		try {
 			this.store.update(job.id, { status: "running", startedAt: new Date().toISOString(), error: undefined, finishedAt: undefined });
 		} catch (error) {
-			this.log(`job ${job.id} failed to start: ${errorText(error)}`);
-			try {
-				this.store.update(job.id, { status: "queued", startedAt: undefined });
-			} catch {}
+			this.log(`job ${job.id} failed to start: ${errorText(error)}; trying again in ${Math.round(this.retryMs / 1000)} s`);
+			setTimeout(() => this.wake(), this.retryMs).unref?.();
 			return;
 		}
 		this.log(`job ${job.id} (${job.name}) started`);

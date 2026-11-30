@@ -36,7 +36,8 @@ export class JobStore {
 		}
 		let saved: Job[] = [];
 		try {
-			saved = JSON.parse(readFileSync(this.file, "utf8"));
+			const parsed: unknown = JSON.parse(readFileSync(this.file, "utf8"));
+			if (Array.isArray(parsed)) saved = parsed;
 		} catch {}
 		for (const job of saved) {
 			this.jobs.set(job.id, !this.readOnly && job.status === "running" ? { ...job, status: "queued" } : job);
@@ -65,7 +66,7 @@ export class JobStore {
 			updatedAt: now,
 		};
 		this.jobs.set(job.id, job);
-		this.save();
+		this.commit(job.id, undefined);
 		return this.withPosition(job);
 	}
 
@@ -78,15 +79,17 @@ export class JobStore {
 			if (next[key] === undefined) delete next[key];
 		}
 		this.jobs.set(id, next);
-		this.save();
+		this.commit(id, job);
 		return this.withPosition(next);
 	}
 
 	delete(id: string): boolean {
 		this.assertWritable();
-		if (!this.jobs.delete(id)) return false;
+		const job = this.jobs.get(id);
+		if (!job) return false;
+		this.jobs.delete(id);
+		this.commit(id, job);
 		rmSync(this.resultPath(id), { force: true });
-		this.save();
 		return true;
 	}
 
@@ -112,6 +115,16 @@ export class JobStore {
 			return readFileSync(this.resultPath(id), "utf8");
 		} catch {
 			return undefined;
+		}
+	}
+
+	private commit(id: string, previous: Job | undefined) {
+		try {
+			this.save();
+		} catch (error) {
+			if (previous) this.jobs.set(id, previous);
+			else this.jobs.delete(id);
+			throw error;
 		}
 	}
 

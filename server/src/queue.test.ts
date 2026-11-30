@@ -252,22 +252,24 @@ test("logs and stays idle when store.update throws in wake, including from done.
 	expect(logs.some((line) => line.includes(`job ${b.id} failed to start: no space left`))).toBe(true);
 });
 
-test("puts a job back in the queue when saving its running status fails after the change", () => {
-	const { store, queue, pending } = setup();
+test("leaves a job queued and tries again later when saving its running status fails", async () => {
+	const store = new JobStore(mkdtempSync(join(tmpdir(), "fold-queue-")));
+	const pending: unknown[] = [];
+	const runner: Runner = () => new Promise((resolve) => pending.push(resolve));
+	const queue = new JobQueue(store, runner, () => {}, 5);
 	const a = store.create("a", chains);
-	const realUpdate = store.update.bind(store);
-	let failStart = true;
-	store.update = (id, patch) => {
-		const job = realUpdate(id, patch);
-		if (patch.status === "running" && failStart) throw new Error("disk full");
-		return job;
+	const saving = store as unknown as { save: () => void };
+	const realSave = saving.save.bind(store);
+	saving.save = () => {
+		throw new Error("disk full");
 	};
 
 	queue.wake();
 	expect(store.get(a.id)?.status).toBe("queued");
+	expect(queue.runningId()).toBeUndefined();
 
-	failStart = false;
-	queue.wake();
-	expect(pending).toHaveLength(1);
+	saving.save = realSave;
+	await Bun.sleep(20);
 	expect(queue.runningId()).toBe(a.id);
+	expect(pending).toHaveLength(1);
 });

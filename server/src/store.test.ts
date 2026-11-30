@@ -22,6 +22,9 @@ afterEach(() => {
 test("starts empty when jobs.json is missing or corrupt", () => {
 	expect(new JobStore(dir).list()).toEqual([]);
 	writeFileSync(join(dir, "jobs.json"), "[{ broken");
+	expect(new JobStore(dir).list()).toEqual([]);	writeFileSync(join(dir, "jobs.json"), "null");
+	expect(new JobStore(dir).list()).toEqual([]);
+	writeFileSync(join(dir, "jobs.json"), "{}");
 	expect(new JobStore(dir).list()).toEqual([]);
 });
 
@@ -120,4 +123,27 @@ test("fold-server jobs lists running jobs without rewriting jobs.json", () => {
 	expect(result.status).toBe(0);
 	expect(result.stdout).toContain(`${running.id}  running`);
 	expect(readFileSync(join(dir, "jobs.json"), "utf8")).toBe(before);
+});
+
+test("undoes a change in memory when saving it fails, and keeps results until a delete is saved", () => {
+	const store = new JobStore(dir);
+	const job = store.create("a", chains);
+	store.writeResult(job.id, "data_a");
+	const saving = store as unknown as { save: () => void };
+	const realSave = saving.save.bind(store);
+	saving.save = () => {
+		throw new Error("disk full");
+	};
+
+	expect(() => store.create("b", chains)).toThrow("disk full");
+	expect(store.list()).toHaveLength(1);
+	expect(() => store.update(job.id, { name: "renamed" })).toThrow("disk full");
+	expect(store.get(job.id)?.name).toBe("a");
+	expect(() => store.delete(job.id)).toThrow("disk full");
+	expect(store.get(job.id)).toBeDefined();
+	expect(store.readResult(job.id)).toBe("data_a");
+
+	saving.save = realSave;
+	expect(store.delete(job.id)).toBe(true);
+	expect(store.readResult(job.id)).toBeUndefined();
 });

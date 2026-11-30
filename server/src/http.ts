@@ -143,8 +143,9 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 
 	return async (request) => {
 		const origin = request.headers.get("Origin");
+		const allowed = origin !== null && origins.includes(origin);
 		const cors: Record<string, string> =
-			origin && origins.includes(origin)
+			allowed && origin
 				? {
 						"Access-Control-Allow-Origin": origin,
 						"Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
@@ -160,7 +161,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 
 		if (request.method === "OPTIONS") {
 			const response = new Response(null, { status: 204 });
-			if (request.headers.get("Access-Control-Request-Private-Network") === "true") {
+			if (allowed && request.headers.get("Access-Control-Request-Private-Network") === "true") {
 				response.headers.set("Access-Control-Allow-Private-Network", "true");
 			}
 			return withCors(response);
