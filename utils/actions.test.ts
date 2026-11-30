@@ -46,14 +46,21 @@ function stubFetch(responses: Response[]) {
 	return calls;
 }
 
-test("sends polymers to Boltz-2 and returns the mmCIF structure", async () => {
+test("sends polymers to Boltz-2 and returns the mmCIF structure, models, confidence and provenance", async () => {
 	const calls = stubFetch([
 		new Response(JSON.stringify({ structures: [{ structure: "data_model", format: "mmcif" }], confidence_scores: [0.9] })),
 	]);
 
 	const result = await predictStructure("boltz2", [protein, dna]);
 
-	expect(result).toEqual({ ok: true, structure: { text: "data_model", format: "cif" } });
+	expect(result.ok).toBe(true);
+	if (result.ok) {
+		expect(result.structure).toEqual({ text: "data_model", format: "cif" });
+		expect(result.models).toHaveLength(1);
+		expect(result.confidence?.confidenceScore).toBe(0.9);
+		expect(result.provenance?.model).toBe("boltz2");
+		expect(result.provenance?.backend).toBe("nvidia-cloud");
+	}
 	expect(calls[0].url).toContain("mit/boltz2/predict");
 	const body = JSON.parse(calls[0].init?.body as string);
 	expect(body.output_format).toBe("mmcif");
@@ -63,14 +70,70 @@ test("sends polymers to Boltz-2 and returns the mmCIF structure", async () => {
 	]);
 });
 
+test("sends ligands, affinity, cyclic, modifications, constraints and inference options to Boltz-2", async () => {
+	const calls = stubFetch([
+		new Response(
+			JSON.stringify({
+				structures: [
+					{ structure: "data_m0", format: "mmcif" },
+					{ structure: "data_m1", format: "mmcif" },
+				],
+				confidence_scores: [0.92, 0.84],
+				affinities: { B: { affinity_pred_value: -1.4, affinity_probability_binary: 0.87 } },
+			}),
+		),
+	]);
+	const ligand: PredictionInput = {
+		type: "ligand",
+		id: "B",
+		sequence: "ATP",
+		ligandFormat: "ccd",
+		predictAffinity: true,
+		output_format: "pdb",
+	};
+	const cyclicProt: PredictionInput = {
+		...protein,
+		cyclic: true,
+		modifications: [{ position: 2, ccd: "SEP" }],
+	};
+
+	const result = await predictStructure(
+		"boltz2",
+		[cyclicProt, ligand],
+		{ recyclingSteps: 5, samplingSteps: 80, diffusionSamples: 2, stepScale: 1.5, usePotentials: true },
+		[{ type: "pocket", binder: "B", contacts: [["A", 5]], maxDistance: 6 }],
+	);
+
+	expect(result.ok).toBe(true);
+	if (result.ok) {
+		expect(result.models).toHaveLength(2);
+		expect(result.confidence?.affinity?.predValue).toBe(-1.4);
+		expect(result.confidence?.affinity?.probabilityBinary).toBe(0.87);
+	}
+	const body = JSON.parse(calls[0].init?.body as string);
+	expect(body.polymers[0]).toMatchObject({ id: "A", cyclic: true, modifications: [{ position: 2, ccd: "SEP" }] });
+	expect(body.ligands).toEqual([{ id: "B", ccd: "ATP", predict_affinity: true }]);
+	expect(body.constraints).toEqual([{ constraint_type: "pocket", binder: "B", contacts: [{ id: "A", residue_index: 5 }], max_distance: 6 }]);
+	expect(body.recycling_steps).toBe(5);
+	expect(body.sampling_steps).toBe(80);
+	expect(body.diffusion_samples).toBe(2);
+	expect(body.step_scale).toBe(1.5);
+	expect(body.use_potentials).toBe(true);
+});
+
 test("sends molecules to OpenFold3 and returns the PDB structure", async () => {
 	const calls = stubFetch([
-		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1 N MET A 1" }] }] })),
+		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1 N MET A 1", ptm: 0.88 }] }] })),
 	]);
 
 	const result = await predictStructure("openfold3", [protein]);
 
-	expect(result).toEqual({ ok: true, structure: { text: "ATOM 1 N MET A 1", format: "pdb" } });
+	expect(result.ok).toBe(true);
+	if (result.ok) {
+		expect(result.structure).toEqual({ text: "ATOM 1 N MET A 1", format: "pdb" });
+		expect(result.confidence?.ptm).toBe(0.88);
+		expect(result.provenance?.model).toBe("openfold3");
+	}
 	expect(calls[0].url).toContain("openfold3/predict");
 	const body = JSON.parse(calls[0].init?.body as string);
 	expect(body.inputs[0].molecules).toEqual([protein]);
@@ -154,7 +217,7 @@ test("sends RNA chains to Boltz-2 without an MSA", async () => {
 
 	await predictStructure("boltz2", [rna]);
 
-	expect(JSON.parse(calls[0].init?.body as string).polymers).toEqual([{ id: "C", molecule_type: "rna", sequence: "ACGU" }]);
+	expect(JSON.parse(calls[0].init?.body as string).polymers).toEqual([{ id: "A", molecule_type: "rna", sequence: "ACGU" }]);
 });
 
 test("reports a network failure as status 0", async () => {

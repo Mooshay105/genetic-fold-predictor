@@ -1,7 +1,42 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { exportBoltzYaml } from "../../utils/bio-formats";
+import { downsampleMatrix, normalizeConfidence, parseResidues } from "../../utils/confidence";
 import { JobChain } from "../../utils/fold-server-api";
+import {
+	ConfidenceMetrics,
+	Constraint,
+	JobProgress,
+	PredictionOptions,
+	StructureModel,
+	TemplateInput,
+} from "../../utils/types";
+import { npyToMatrix, parseNpz } from "./npz";
+
+/** Full input passed to a runner for one job. */
+export type RunnerJobInput = {
+	chains: JobChain[];
+	options?: PredictionOptions;
+	constraints?: Constraint[];
+	templates?: TemplateInput[];
+	gpuDevice?: string;
+	onProgress?: (progress: JobProgress) => void;
+};
+
+/** Full output returned by a runner: coordinate models, confidence metrics, PAE, YAML, and engine version. */
+export type BoltzRunResult = {
+	/** Top-ranked mmCIF coordinate text. */
+	text: string;
+	/** All ranked models produced by Boltz (`model_0`..`model_N`). */
+	models: StructureModel[];
+	/** Confidence metrics for the top-ranked model. */
+	confidence?: ConfidenceMetrics;
+	/** Exact YAML input written for Boltz. */
+	yaml: string;
+	/** Boltz CLI version string when detectable. */
+	engineVersion?: string;
+};
 
 /** How to run the `boltz` command. */
 export type BoltzOptions = {
@@ -9,8 +44,12 @@ export type BoltzOptions = {
 	command: string;
 	/** Hardware Boltz runs on. */
 	accelerator: "gpu" | "cpu";
-	/** Whether to build MSAs with the public ColabFold server, which sends sequences off this machine. */
+	/** Whether to build MSAs with an MSA server by default. */
 	msaServer: boolean;
+	/** Optional custom/local MMseqs2 MSA server URL (avoids sending sequences to public ColabFold). */
+	msaServerUrl?: string;
+	/** MSA pairing strategy for multimers (`greedy` or `complete`). */
+	msaPairingStrategy?: "greedy" | "complete";
 	/** Folder that holds each job's temporary input and output. */
 	workDir: string;
 	/**
@@ -28,8 +67,16 @@ export type BoltzOptions = {
 	abortKillMs?: number;
 };
 
-/** Folds a job's chains and returns the mmCIF text; rejects when aborted or when Boltz fails. */
-export type Runner = (id: string, chains: JobChain[], signal: AbortSignal) => Promise<string>;
+/**
+ * Folds a job and returns either the top mmCIF string (for simple test stubs)
+ * or a full `BoltzRunResult`. Rejects when aborted or when Boltz fails.
+ */
+export type Runner = (
+	id: string,
+	chains: JobChain[],
+	signal: AbortSignal,
+	extra?: Omit<RunnerJobInput, "chains">,
+) => Promise<string | BoltzRunResult>;
 
 /** Number of trailing Boltz output characters kept for error messages. */
 const LOG_TAIL = 2000;
@@ -38,19 +85,25 @@ const LOG_TAIL = 2000;
 const ABORT_KILL_MS = 5_000;
 
 /**
- * Writes chains as a Boltz input YAML file. Without the MSA server, protein
- * chains use `msa: empty` (single-sequence mode), matching the site.
- * @param chains The chains to fold.
- * @param msaServer Whether Boltz will fetch MSAs itself.
- * @returns The YAML text.
+ * Writes chains (and optional constraints, custom MSA paths, templates) as a Boltz-2 input YAML file.
+ * Without the MSA server, protein chains without a custom MSA use `msa: empty` (single-sequence mode).
  */
-export function toBoltzYaml(chains: JobChain[], msaServer: boolean): string {
-	const lines = ["version: 1", "sequences:"];
-	for (const chain of chains) {
-		lines.push(`  - ${chain.type}:`, `      id: ${JSON.stringify(chain.id)}`, `      sequence: ${JSON.stringify(chain.sequence)}`);
-		if (chain.type === "protein" && !msaServer) lines.push("      msa: empty");
-	}
-	return `${lines.join("\n")}\n`;
+export function toBoltzYaml(
+	chains: JobChain[],
+	msaServer: boolean,
+	extra: {
+		constraints?: Constraint[];
+		msaPaths?: Record<string, string>;
+		templatePaths?: { path: string; chainId?: string }[];
+	} = {},
+): string {
+	return exportBoltzYaml({
+		chains,
+		msaServer,
+		constraints: extra.constraints,
+		msaPaths: extra.msaPaths,
+		templatePaths: extra.templatePaths,
+	});
 }
 
 /**
@@ -59,20 +112,119 @@ export function toBoltzYaml(chains: JobChain[], msaServer: boolean): string {
  * @returns The path to the `_model_0.cif` file, or undefined when there is none or the folder is missing.
  */
 export function findModel(dir: string): string | undefined {
-	if (!existsSync(dir)) return undefined;
+	return findModels(dir).find((m) => m.index === 0)?.path;
+}
+
+/**
+ * Finds all ranked model files (`_model_<idx>.cif` or `.pdb`) Boltz wrote under `dir`, sorted by rank.
+ */
+export function findModels(dir: string): { index: number; path: string; format: "cif" | "pdb"; parentDir: string; stem: string }[] {
+	if (!existsSync(dir)) return [];
+	const found: { index: number; path: string; format: "cif" | "pdb"; parentDir: string; stem: string }[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
-		if (entry.isFile() && entry.name.endsWith("_model_0.cif")) {
-			return join(entry.parentPath, entry.name);
+		if (!entry.isFile()) continue;
+		const match = /^(.+)_model_(\d+)\.(cif|pdb)$/.exec(entry.name);
+		if (!match) continue;
+		found.push({
+			stem: match[1],
+			index: Number.parseInt(match[2], 10),
+			format: match[3] as "cif" | "pdb",
+			parentDir: entry.parentPath,
+			path: join(entry.parentPath, entry.name),
+		});
+	}
+	return found.sort((a, b) => a.index - b.index);
+}
+
+/**
+ * Reads all ranked models and accompanying Boltz confidence/affinity/PAE files from `--out_dir`.
+ */
+export function collectBoltzOutputs(outDir: string): StructureModel[] {
+	const modelFiles = findModels(outDir);
+	if (modelFiles.length === 0) return [];
+
+	// Check for affinity JSON in the same prediction directory
+	let affinityRaw: Record<string, unknown> | undefined;
+	const predDir = modelFiles[0].parentDir;
+	try {
+		for (const file of readdirSync(predDir)) {
+			if (file.startsWith("affinity_") && file.endsWith(".json")) {
+				affinityRaw = JSON.parse(readFileSync(join(predDir, file), "utf8")) as Record<string, unknown>;
+				break;
+			}
+		}
+	} catch {}
+
+	const models: StructureModel[] = [];
+	for (const item of modelFiles) {
+		const text = readFileSync(item.path, "utf8");
+		let confRaw: Record<string, unknown> | undefined;
+		const confPath = join(item.parentDir, `confidence_${item.stem}_model_${item.index}.json`);
+		if (existsSync(confPath)) {
+			try {
+				confRaw = JSON.parse(readFileSync(confPath, "utf8")) as Record<string, unknown>;
+			} catch {}
+		}
+
+		// Read PAE matrix from pae_<stem>_model_<idx>.npz when present
+		const paePath = join(item.parentDir, `pae_${item.stem}_model_${item.index}.npz`);
+		let pae: number[][] | undefined;
+		let paeSize: number | undefined;
+		if (existsSync(paePath)) {
+			try {
+				const arrays = parseNpz(new Uint8Array(readFileSync(paePath)));
+				const arr = arrays.pae ?? Object.values(arrays)[0];
+				const matrix = arr ? npyToMatrix(arr) : undefined;
+				if (matrix && matrix.length > 0) {
+					paeSize = matrix.length;
+					pae = downsampleMatrix(matrix);
+				}
+			} catch {}
+		}
+
+		const residues = parseResidues(text, item.format);
+		const confidence = normalizeConfidence(
+			{ ...(confRaw ?? {}), ...(pae ? { pae, paeSize } : {}) },
+			affinityRaw,
+			residues.length > 0 ? residues : undefined,
+		);
+
+		models.push({
+			index: item.index,
+			text,
+			format: item.format,
+			...(Object.keys(confidence).length > 0 ? { confidence } : {}),
+		});
+	}
+	return models;
+}
+
+/**
+ * Parses a chunk of Boltz stdout/stderr into a structured `JobProgress` update, or `null` when unchanged.
+ */
+export function parseBoltzProgress(chunk: string): JobProgress | null {
+	const lines = chunk.split(/[\r\n]+/).map((l) => l.trim()).filter(Boolean);
+	let latest: JobProgress | null = null;
+	for (const line of lines) {
+		const lower = line.toLowerCase();
+		const pctMatch = /(\d{1,3})%/.exec(line);
+		const percent = pctMatch ? Math.min(100, Number.parseInt(pctMatch[1], 10)) : undefined;
+		if (lower.includes("msa") || lower.includes("colabfold") || lower.includes("mmseqs")) {
+			latest = { stage: "msa", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+		} else if (lower.includes("predict") || lower.includes("diffusion") || lower.includes("recycl")) {
+			latest = { stage: "predicting", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+		} else if (lower.includes("writing") || lower.includes("saving")) {
+			latest = { stage: "writing", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+		} else if (lower.includes("checking input") || lower.includes("processing")) {
+			latest = { stage: "processing", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
 		}
 	}
-	return undefined;
+	return latest;
 }
 
 /**
  * Reads the interpreter a script names on its first line, such as the venv
  * Python in a pip-installed `boltz`.
- * @param path Path to the script.
- * @returns The interpreter path, or undefined when there is no `#!` line.
  */
 export function shebangInterpreter(path: string): string | undefined {
 	try {
@@ -86,8 +238,6 @@ export function shebangInterpreter(path: string): string | undefined {
 
 /**
  * Explains why the `boltz` command could not be started.
- * @param command The command fold-server tried to run.
- * @returns A message saying what is missing and how to fix it.
  */
 export function missingBoltzMessage(command: string): string {
 	if (command.includes("/") && existsSync(command)) {
@@ -101,8 +251,6 @@ export function missingBoltzMessage(command: string): string {
 
 /**
  * Checks a `--max-memory` value.
- * @param value What the user passed.
- * @returns The systemd size (such as `75%` or `6G`), or undefined for `off`; throws when the value is not a size.
  */
 export function parseMemoryLimit(value: string): string | undefined {
 	const trimmed = value.trim();
@@ -114,12 +262,7 @@ export function parseMemoryLimit(value: string): string | undefined {
 }
 
 /**
- * Wraps a command so it runs in a new systemd user scope with a RAM limit;
- * memory over it is moved to swap instead of killing the command.
- * @param command The command to run.
- * @param args Its arguments.
- * @param limit The `MemoryMax` value, or undefined to run the command as is.
- * @returns The command and arguments to spawn.
+ * Wraps a command so it runs in a new systemd user scope with a RAM limit.
  */
 export function limitMemory(command: string, args: string[], limit: string | undefined): [string, string[]] {
 	if (!limit) return [command, args];
@@ -127,10 +270,7 @@ export function limitMemory(command: string, args: string[], limit: string | und
 }
 
 /**
- * Checks that `systemd-run --user --scope` works here, which needs systemd and
- * a user session bus.
- * @param run Runs a command and returns its exit status; defaults to running it for real.
- * @returns True when memory-limited scopes can be made.
+ * Checks that `systemd-run --user --scope` works here.
  */
 export function canLimitMemory(run: (command: string, args: string[]) => number | null = (command, args) => spawnSync(command, args, { stdio: "ignore", timeout: 10000 }).status): boolean {
 	if (process.platform !== "linux") return false;
@@ -142,14 +282,38 @@ export function canLimitMemory(run: (command: string, args: string[]) => number 
 }
 
 /**
- * Builds the arguments for `boltz predict`.
- * @param input Path to the YAML input file.
- * @param outDir Folder Boltz writes into.
- * @param options How to run Boltz.
- * @returns The argument list.
+ * Probes `boltz --version` once to record provenance, returning undefined if unavailable.
  */
-export function boltzArgs(input: string, outDir: string, options: BoltzOptions): string[] {
-	return [
+export function detectBoltzVersion(command: string): string | undefined {
+	try {
+		const res = spawnSync(command, ["--version"], { encoding: "utf8", timeout: 5000 });
+		if (res.status !== 0) return undefined;
+		const line = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim().split(/\r?\n/)[0]?.trim();
+		return line || undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Builds the arguments for `boltz predict`, honoring both server defaults and per-job options.
+ */
+export function boltzArgs(
+	input: string,
+	outDir: string,
+	options: BoltzOptions,
+	jobOptions?: PredictionOptions,
+): string[] {
+	const useMsaServer =
+		jobOptions?.msaMode === "server"
+			? true
+			: jobOptions?.msaMode === "single"
+				? false
+				: options.msaServer;
+	const recycling = jobOptions?.recyclingSteps ?? 3;
+	const samples = jobOptions?.diffusionSamples ?? 1;
+
+	const args = [
 		"predict",
 		input,
 		"--out_dir",
@@ -157,35 +321,95 @@ export function boltzArgs(input: string, outDir: string, options: BoltzOptions):
 		"--output_format",
 		"mmcif",
 		"--recycling_steps",
-		"3",
+		String(recycling),
 		"--diffusion_samples",
-		"1",
+		String(samples),
 		"--accelerator",
 		options.accelerator,
 		"--override",
-		...(options.msaServer ? ["--use_msa_server"] : []),
 	];
+	if (jobOptions?.samplingSteps !== undefined) {
+		args.push("--sampling_steps", String(jobOptions.samplingSteps));
+	}
+	if (jobOptions?.stepScale !== undefined) {
+		args.push("--step_scale", String(jobOptions.stepScale));
+	}
+	if (jobOptions?.seed !== undefined) {
+		args.push("--seed", String(jobOptions.seed));
+	}
+	if (jobOptions?.usePotentials) {
+		args.push("--use_potentials");
+	}
+	if (useMsaServer) {
+		args.push("--use_msa_server");
+		if (options.msaServerUrl) {
+			args.push("--msa_server_url", options.msaServerUrl);
+		}
+		if (options.msaPairingStrategy) {
+			args.push("--msa_pairing_strategy", options.msaPairingStrategy);
+		}
+	}
+	return args;
 }
 
 /**
- * Makes a runner that folds each job with the local `boltz predict` command.
- * @param options How to run Boltz.
- * @returns The runner.
+ * Makes a runner that folds each job with the local `boltz predict` command,
+ * returning all ranked models, confidence scores, PAE matrices, and exact input YAML.
  */
 export function boltzRunner(options: BoltzOptions): Runner {
-	return (id, chains, signal) =>
+	let cachedVersion: string | undefined | null = null;
+	return (id, chains, signal, extra) =>
 		new Promise((resolve, reject) => {
 			const dir = join(options.workDir, id);
 			rmSync(dir, { recursive: true, force: true });
 			mkdirSync(dir, { recursive: true });
+
+			// Write any custom MSA files into the job work directory
+			const msaPaths: Record<string, string> = {};
+			for (const chain of chains) {
+				if (chain.type === "protein" && chain.customMsa) {
+					const msaFile = join(dir, `msa_${chain.id}.${chain.customMsa.format}`);
+					writeFileSync(msaFile, chain.customMsa.content);
+					msaPaths[chain.id] = msaFile;
+				}
+			}
+
+			// Write any structural templates into the job work directory
+			const templatePaths: { path: string; chainId?: string }[] = [];
+			(extra?.templates ?? []).forEach((tpl, idx) => {
+				const tplFile = join(dir, `template_${idx}.${tpl.format}`);
+				writeFileSync(tplFile, tpl.text);
+				templatePaths.push({ path: tplFile, ...(tpl.chainId ? { chainId: tpl.chainId } : {}) });
+			});
+
+			const useMsaServer =
+				extra?.options?.msaMode === "server"
+					? true
+					: extra?.options?.msaMode === "single"
+						? false
+						: options.msaServer;
+
+			const yaml = toBoltzYaml(chains, useMsaServer, {
+				constraints: extra?.constraints,
+				msaPaths,
+				templatePaths,
+			});
 			const input = join(dir, `${id}.yaml`);
-			writeFileSync(input, toBoltzYaml(chains, options.msaServer));
+			writeFileSync(input, yaml);
 
 			let log = "";
-			const [program, args] = limitMemory(options.command, boltzArgs(input, join(dir, "out"), options), options.memoryLimit);
+			const [program, args] = limitMemory(
+				options.command,
+				boltzArgs(input, join(dir, "out"), options, extra?.options),
+				options.memoryLimit,
+			);
+			const env = extra?.gpuDevice !== undefined
+				? { ...process.env, CUDA_VISIBLE_DEVICES: extra.gpuDevice }
+				: process.env;
 			const child = spawn(program, args, {
 				stdio: ["ignore", "pipe", "pipe"],
 				detached: true,
+				env,
 			});
 			const killDelay = options.abortKillMs ?? ABORT_KILL_MS;
 			let forceKill: ReturnType<typeof setTimeout> | undefined;
@@ -208,12 +432,16 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				const text = chunk.toString();
 				log = (log + text).slice(-LOG_TAIL);
 				options.onOutput?.(id, text);
+				if (extra?.onProgress) {
+					const progress = parseBoltzProgress(text);
+					if (progress) extra.onProgress(progress);
+				}
 			};
 			child.stdout.on("data", collect);
 			child.stderr.on("data", collect);
 
 			let settled = false;
-			const finish = (error?: Error, text?: string) => {
+			const finish = (error?: Error, result?: BoltzRunResult) => {
 				if (settled) return;
 				settled = true;
 				if (forceKill) clearTimeout(forceKill);
@@ -221,7 +449,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				options.onExit?.(id);
 				rmSync(dir, { recursive: true, force: true });
 				if (error) reject(error);
-				else resolve(text ?? "");
+				else resolve(result!);
 			};
 
 			child.on("error", (error: NodeJS.ErrnoException) => {
@@ -235,15 +463,29 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				if (signal.aborted) return finish(new Error("aborted"));
 				if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
 					const limit = options.memoryLimit ? ` (the RAM limit is ${options.memoryLimit})` : "";
-					return finish(new Error(`Boltz was killed, most likely for running out of memory and swap${limit}. Add more swap, try fewer or shorter chains, or change --max-memory.`));
+					return finish(
+						new Error(
+							`Boltz was killed, most likely for running out of memory and swap${limit}. Add more swap, try fewer or shorter chains, or change --max-memory.`,
+						),
+					);
 				}
 				try {
-					const model = code === 0 ? findModel(join(dir, "out")) : undefined;
-					if (!model) {
+					const models = code === 0 ? collectBoltzOutputs(join(dir, "out")) : [];
+					if (models.length === 0) {
 						const tail = log.trim().split(/\r\n|\n|\r/).slice(-5).join("\n");
 						return finish(new Error(`Boltz exited with code ${code}. ${tail}`.trim()));
 					}
-					finish(undefined, readFileSync(model, "utf8"));
+					if (cachedVersion === null) {
+						cachedVersion = detectBoltzVersion(options.command);
+					}
+					const top = models[0];
+					finish(undefined, {
+						text: top.text,
+						models,
+						...(top.confidence ? { confidence: top.confidence } : {}),
+						yaml,
+						...(cachedVersion ? { engineVersion: cachedVersion } : {}),
+					});
 				} catch (error) {
 					finish(error instanceof Error ? error : new Error(String(error)));
 				}

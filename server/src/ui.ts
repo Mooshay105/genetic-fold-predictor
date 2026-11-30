@@ -1,5 +1,6 @@
 import { timingSafeEqual } from "node:crypto";
-import { Job, JobStatus } from "../../utils/fold-server-api";
+import { Job, JobStatus, JobSummary, ServerMsaMode, jobResidues } from "../../utils/fold-server-api";
+import { JobProgress } from "../../utils/types";
 import { LogLine, errorText } from "./log";
 import { ICON } from "./icon";
 import { SystemStats } from "./system";
@@ -17,8 +18,14 @@ export type UiJob = {
 	position?: number;
 	/** Number of chains. */
 	chains: number;
-	/** Total residues. */
+	/** Total polymer residues. */
 	residues: number;
+	/** Optional owner tag (multi-user mode). */
+	owner?: string;
+	/** Live progress stage when running. */
+	progress?: JobProgress;
+	/** Compact confidence summary when done. */
+	summary?: JobSummary;
 	/** When it was created. */
 	createdAt: string;
 	/** When the current or last run started. */
@@ -49,8 +56,14 @@ export type UiState = {
 		found: boolean;
 		/** CPU or GPU. */
 		accelerator: "cpu" | "gpu";
-		/** Whether the ColabFold MSA server is used. */
+		/** Whether an MSA server is enabled by default. */
 		msaServer: boolean;
+		/** MSA privacy mode (`none`, `local`, or `public-colabfold`). */
+		msaMode?: ServerMsaMode;
+		/** Number of concurrent worker slots. */
+		workers?: number;
+		/** Configured GPU device IDs. */
+		gpus?: string[];
 		/** Most RAM one job may use, or null when there is no limit. */
 		memoryLimit: string | null;
 	};
@@ -74,52 +87,28 @@ export type UiState = {
 
 /** Where an update started from the status page has got to. */
 export type UpdateStatus = {
-	/**
-	 * `installing` while the new binary downloads and is checked, `waiting` while
-	 * the running job finishes, `restarting` just before the restart, `manual`
-	 * when the service cannot restart itself, and `failed` when it went wrong.
-	 */
 	phase: "installing" | "waiting" | "restarting" | "manual" | "failed";
-	/** The version being installed. */
 	version: string;
-	/** Name of the job the restart waits for, in the `waiting` phase. */
 	waitingFor?: string | null;
-	/** Command that restarts the service, in the `manual` phase. */
 	command?: string;
-	/** What went wrong, in the `failed` phase. */
 	error?: string;
-	/** Emergency level of the update: 1 or 2 when the server started it by itself, 0 when someone asked for it. */
 	emergency?: Emergency;
 };
 
 /** What the status page handler needs. */
 export type UiOptions = {
-	/** Builds the current state. */
 	state: () => UiState;
-	/** Access token. */
 	token: string;
-	/** Whether requests must carry the token; false only when the UI listens on loopback. */
 	requireToken: boolean;
-	/** Looks up the latest release. */
 	checkUpdate: () => Promise<UpdateCheck>;
-	/**
-	 * Starts installing the latest release in the background and returns at
-	 * once, since the download can outlast the connection's idle timeout.
-	 * Progress shows up in `UiState.update`.
-	 */
 	update: () => Promise<{ version: string }>;
 };
 
-/** Host names allowed in the `Host` header when the UI needs no token, which blocks DNS rebinding. */
 const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
-
-/** Header the page sends with every request; browsers will not add it cross-site without a CORS preflight the UI never allows. */
 const UI_HEADER = "X-Fold-Server";
 
 /**
- * Turns a job into the summary the status page shows.
- * @param job The job.
- * @returns The summary.
+ * Turns a job into the summary the status page shows (omitting raw sequences).
  */
 export function toUiJob(job: Job): UiJob {
 	return {
@@ -128,7 +117,10 @@ export function toUiJob(job: Job): UiJob {
 		status: job.status,
 		position: job.position,
 		chains: job.chains.length,
-		residues: job.chains.reduce((sum, chain) => sum + chain.sequence.length, 0),
+		residues: jobResidues(job),
+		...(job.owner ? { owner: job.owner } : {}),
+		...(job.progress ? { progress: job.progress } : {}),
+		...(job.summary ? { summary: job.summary } : {}),
 		createdAt: job.createdAt,
 		startedAt: job.startedAt,
 		finishedAt: job.finishedAt,
@@ -138,8 +130,6 @@ export function toUiJob(job: Job): UiJob {
 
 /**
  * Tells whether a listen address only accepts connections from this machine.
- * @param host The `--ui-host` value.
- * @returns True for loopback addresses.
  */
 export function isLoopback(host: string): boolean {
 	return host === "localhost" || host === "127.0.0.1" || host === "::1";
@@ -167,8 +157,6 @@ function hostName(header: string | null): string {
 
 /**
  * Builds the fetch-style handler for the status page.
- * @param options State, token rules and update hooks.
- * @returns A function from request to response.
  */
 export function createUiHandler(options: UiOptions): (request: Request) => Promise<Response> {
 	return async (request) => {
@@ -254,8 +242,9 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
 th { color: var(--muted); font-weight: 500; font-size: 13px; }
 .table { overflow-x: auto; }
-.done { color: var(--ok); } .failed { color: var(--bad); } .running { color: var(--run); }
+.done { color: var(--ok); } .failed { color: var(--bad); } .running { color: var(--run); } .cancelled { color: var(--muted); }
 .error { color: var(--bad); font-size: 13px; overflow-wrap: anywhere; }
+.sub { color: var(--muted); font-size: 12px; }
 .notes { display: grid; gap: 12px; margin-top: 12px; }
 .notes article { border-top: 1px solid var(--line); padding-top: 10px; }
 .notes h3 { font-size: 15px; margin: 0 0 4px; display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: baseline; }
@@ -309,7 +298,7 @@ pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overf
 
 <section>
 <h2>Jobs</h2>
-<div class="table"><table><thead><tr><th>Name</th><th>Status</th><th>Size</th><th>Created</th><th>Time</th></tr></thead><tbody id="jobs"></tbody></table></div>
+<div class="table"><table><thead><tr><th>Name</th><th>Status</th><th>Size</th><th>Metrics</th><th>Created</th><th>Time</th></tr></thead><tbody id="jobs"></tbody></table></div>
 <p class="muted" id="no-jobs">No jobs yet.</p>
 </section>
 
@@ -416,8 +405,24 @@ function showAvailable(result) {
 
 function statusText(job) {
   if (job.status === "queued") return job.position ? "Queued, #" + (job.position + 1) + " in line" : "Queued, next up";
-  if (job.status === "running") return "Predicting";
+  if (job.status === "running") {
+    if (job.progress) {
+      const pct = job.progress.percent !== undefined ? " (" + job.progress.percent + "%)" : "";
+      return job.progress.stage + pct;
+    }
+    return "Predicting";
+  }
+  if (job.status === "cancelled") return "Cancelled";
   return job.status === "done" ? "Done" : "Failed";
+}
+
+function metricsText(job) {
+  if (!job.summary) return "";
+  const parts = [];
+  if (job.summary.meanPlddt !== undefined) parts.push("pLDDT " + job.summary.meanPlddt.toFixed(1));
+  if (job.summary.ptm !== undefined) parts.push("pTM " + job.summary.ptm.toFixed(2));
+  if (job.summary.iptm !== undefined) parts.push("ipTM " + job.summary.iptm.toFixed(2));
+  return parts.join(" · ");
 }
 
 function gb(bytes) { return (bytes / 1073741824).toFixed(1) + " GB"; }
@@ -450,9 +455,11 @@ function render(state) {
   $("version").textContent = "v" + state.version;
   if (restartingFrom && state.version !== restartingFrom) { restartingFrom = null; $("update-text").textContent = "Updated to v" + state.version + "."; $("update").hidden = true; $("check").disabled = false; }
   const counts = { queued: 0, running: 0, done: 0, failed: 0 };
-  for (const job of state.jobs) counts[job.status]++;
+  for (const job of state.jobs) { if (job.status in counts) counts[job.status]++; }
   for (const key in counts) $(key).textContent = counts[key];
-  $("details").textContent = "API on " + state.apiAddress + " · Boltz on " + state.boltz.accelerator.toUpperCase() + (state.boltz.msaServer ? " with the ColabFold MSA server" : ", single-sequence MSAs") + (state.boltz.memoryLimit ? " · up to " + state.boltz.memoryLimit + " RAM per job" : " · no RAM limit") + " · data in " + state.dataDir;
+  const msaDesc = state.boltz.msaMode === "local" ? "with local MSA server" : state.boltz.msaServer ? "with the ColabFold MSA server" : ", single-sequence MSAs";
+  const workerDesc = (state.boltz.workers && state.boltz.workers > 1) ? " · " + state.boltz.workers + " workers" + (state.boltz.gpus && state.boltz.gpus.length ? " (GPUs " + state.boltz.gpus.join(",") + ")" : "") : "";
+  $("details").textContent = "API on " + state.apiAddress + " · Boltz on " + state.boltz.accelerator.toUpperCase() + " " + msaDesc + workerDesc + (state.boltz.memoryLimit ? " · up to " + state.boltz.memoryLimit + " RAM per job" : " · no RAM limit") + " · data in " + state.dataDir;
   showSystem(state.system);
   $("boltz-warning").hidden = state.boltz.found;
   $("boltz-warning").textContent = 'The Boltz command "' + state.boltz.command + '" was not found, so jobs will fail. Install it with "pip install boltz" or pass --boltz.';
@@ -473,10 +480,11 @@ function render(state) {
   body.textContent = "";
   for (const job of state.jobs) {
     const row = document.createElement("tr");
-    const name = cell(row, job.name);
+    const name = cell(row, job.name + (job.owner ? " (" + job.owner + ")" : ""));
     if (job.error) { const e = document.createElement("div"); e.className = "error"; e.textContent = job.error; name.appendChild(e); }
     cell(row, statusText(job), job.status);
     cell(row, job.chains + (job.chains === 1 ? " chain, " : " chains, ") + job.residues + " res");
+    cell(row, metricsText(job), "sub");
     cell(row, new Date(job.createdAt).toLocaleString());
     cell(row, job.status === "queued" ? "" : duration(job.startedAt, job.finishedAt));
     body.appendChild(row);

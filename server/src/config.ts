@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, timingSafeEqual } from "node:crypto";
 import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -6,13 +6,20 @@ import type { Channel } from "./update";
 
 /** Settings saved in `config.json` in the data directory. */
 export type SavedConfig = {
-	/** Access token clients must send. */
+	/** Primary admin access token clients must send. */
 	token: string;
+	/** Optional per-user access tokens for shared lab servers (`username -> token`). */
+	users?: Record<string, string>;
 	/** The https URL a tunnel gives the server, remembered from the last `--public-url`. */
 	publicUrl?: string;
 	/** Update channel chosen with `--channel`; without one, the channel of the running version. */
 	channel?: Channel;
 };
+
+/** Authentication result for a bearer token. */
+export type TokenIdentity =
+	| { ok: true; role: "admin" | "user"; user: string }
+	| { ok: false };
 
 /**
  * Picks the folder that holds jobs, results and the token.
@@ -33,6 +40,29 @@ export function newToken(): string {
 	return randomBytes(24).toString("base64url");
 }
 
+function sameSecret(a: string, b: string): boolean {
+	const bufA = Buffer.from(a);
+	const bufB = Buffer.from(b);
+	return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+/**
+ * Authenticates a bearer token against the primary admin token and any configured per-user tokens
+ * using constant-time comparisons.
+ */
+export function resolveToken(given: string, adminToken: string, users?: Record<string, string>): TokenIdentity {
+	if (given === "") return { ok: false };
+	if (sameSecret(given, adminToken)) return { ok: true, role: "admin", user: "admin" };
+	if (users) {
+		for (const [name, userToken] of Object.entries(users)) {
+			if (typeof userToken === "string" && userToken.length >= 16 && sameSecret(given, userToken)) {
+				return { ok: true, role: "user", user: name };
+			}
+		}
+	}
+	return { ok: false };
+}
+
 /**
  * Reads `config.json`, creating it with a fresh token when missing or when
  * `rotate` is set. The file is readable only by the current user.
@@ -50,6 +80,7 @@ export function loadConfig(dir: string, rotate = false): SavedConfig {
 	if (!rotate && typeof saved.token === "string" && saved.token.length >= 16) return saved as SavedConfig;
 	const config: SavedConfig = {
 		token: newToken(),
+		...(saved.users && typeof saved.users === "object" && !Array.isArray(saved.users) ? { users: saved.users } : {}),
 		...(typeof saved.publicUrl === "string" ? { publicUrl: saved.publicUrl } : {}),
 		...(saved.channel === "stable" || saved.channel === "nightly" ? { channel: saved.channel } : {}),
 	};
