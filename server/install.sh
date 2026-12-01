@@ -5,17 +5,19 @@ REPO="Mooshay105/genetic-fold-predictor"
 BASE_URL="${FOLD_SERVER_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
 INSTALL_DIR="${FOLD_SERVER_INSTALL_DIR:-$HOME/.local/bin}"
 SERVICE=0
+NO_ENGINES=0
 
 usage() {
 	cat <<EOF
-Installs or updates fold-server, the self-hosted Boltz-2 queue for Genetic Fold Predictor.
+Installs or updates fold-server, the self-hosted folding queue for Genetic Fold Predictor.
 
-Usage: install.sh [--service] [--dir <folder>]
+Usage: install.sh [--service] [--dir <folder>] [--no-engines]
 
   --service       Also create and start a systemd user service (Linux only).
                   Options for the server come from FOLD_SERVER_ARGS, for example
                   FOLD_SERVER_ARGS="--cpu --public-url https://imac.example.ts.net"
   --dir <folder>  Where to put the binary (default ~/.local/bin)
+  --no-engines    Skip automatic installation of Python folding engines
 
 Run it again at any time to update to the latest release.
 EOF
@@ -27,6 +29,7 @@ fail() { printf 'install.sh: %s\n' "$*" >&2; exit 1; }
 while [ $# -gt 0 ]; do
 	case "$1" in
 		--service) SERVICE=1 ;;
+		--no-engines) NO_ENGINES=1 ;;
 		--dir) [ $# -ge 2 ] || fail "--dir needs a folder"; INSTALL_DIR="$2"; shift ;;
 		-h|--help) usage; exit 0 ;;
 		*) fail "unknown option $1 (see --help)" ;;
@@ -91,6 +94,11 @@ chmod 755 "$staged"
 mv -f "$staged" "$INSTALL_DIR/fold-server"
 say "Installed fold-server $version to $INSTALL_DIR/fold-server"
 
+if [ "$NO_ENGINES" = 0 ] && [ "${FOLD_SERVER_SKIP_ENGINES:-0}" != 1 ]; then
+	say "Checking and installing local folding engines..."
+	"$INSTALL_DIR/fold-server" engines install || say "Warning: some folding engines could not be installed automatically. Run '$INSTALL_DIR/fold-server engines install' later to retry."
+fi
+
 case ":$PATH:" in
 	*":$INSTALL_DIR:"*) ;;
 	*) say "Note: $INSTALL_DIR is not on your PATH. Add it, or run $INSTALL_DIR/fold-server directly." ;;
@@ -133,11 +141,9 @@ elif [ "$os" = linux ] && command -v systemctl >/dev/null 2>&1 \
 	systemctl --user restart fold-server.service && say "Restarted the running fold-server service."
 fi
 
-if ! command -v boltz >/dev/null 2>&1; then
+if [ "$NO_ENGINES" = 1 ] && ! command -v boltz >/dev/null 2>&1; then
 	say ""
-	say "Boltz is not on your PATH yet. fold-server needs it to fold anything:"
-	say "  python3 -m venv ~/boltz-env && ~/boltz-env/bin/pip install boltz"
-	say "Then start with: fold-server start --boltz ~/boltz-env/bin/boltz (add --cpu without an NVIDIA GPU)"
+	say "Skipped engine installation (--no-engines). Run '$INSTALL_DIR/fold-server engines install' to install Boltz, Chai-1, Protenix, OpenFold3, and ESMFold."
 fi
 
 say ""

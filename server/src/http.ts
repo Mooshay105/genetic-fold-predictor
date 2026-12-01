@@ -4,10 +4,12 @@ import {
 	ServerMsaMode,
 	readChains,
 	readConstraints,
+	readModel,
 	readName,
 	readOptions,
 	readTemplates,
 } from "../../utils/fold-server-api";
+import { LocalEngine, validateChainsForModel } from "../../utils/models";
 import { buildResultBundle } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
 import { errorText } from "./log";
@@ -42,6 +44,8 @@ export type HandlerOptions = {
 	msaMode?: ServerMsaMode;
 	/** Configured GPU device IDs reported by `/api/info`. */
 	gpus?: string[];
+	/** Installed local prediction engines reported by `/api/info`. */
+	engines?: LocalEngine[];
 	/** Status and updates for `/api/admin/*`, which only admins may call; without it those routes are not found. */
 	admin?: AdminOptions;
 };
@@ -78,7 +82,7 @@ function json(status: number, body: unknown): Response {
  * @returns A function from request to response.
  */
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
-	const { store, queue, token, users, origins, version, msaMode, gpus, admin } = options;
+	const { store, queue, token, users, origins, version, msaMode, gpus, engines, admin } = options;
 
 	function findJob(id: string): Job {
 		const job = store.get(id);
@@ -109,7 +113,8 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const info: ServerInfo = {
 				name: "fold-server",
 				version,
-				engine: "boltz2",
+				engine: engines?.[0] ?? "boltz2",
+				...(engines ? { engines } : {}),
 				...store.counts(),
 				workers: queue.workerCount(),
 				...(gpus && gpus.length > 0 ? { gpus } : {}),
@@ -128,6 +133,10 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
 			const chains = readChains(body.chains);
 			if (!chains.ok) throw new HttpError(400, chains.message);
+			const jobModel = readModel(body.model);
+			if (!jobModel.ok) throw new HttpError(400, jobModel.message);
+			const modelProblem = validateChainsForModel(jobModel.model ?? "boltz2", chains.chains);
+			if (modelProblem) throw new HttpError(400, modelProblem);
 			const jobOptions = readOptions(body.options);
 			if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
 			const constraints = readConstraints(body.constraints);
@@ -136,6 +145,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (!templates.ok) throw new HttpError(400, templates.message);
 
 			const job = store.create(name, chains.chains, {
+				...(jobModel.model ? { model: jobModel.model } : {}),
 				options: jobOptions.options,
 				constraints: constraints.constraints,
 				templates: templates.templates,
@@ -160,6 +170,11 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				if (!chains.ok) throw new HttpError(400, chains.message);
 				patch.chains = chains.chains;
 			}
+			if (body.model !== undefined) {
+				const jobModel = readModel(body.model);
+				if (!jobModel.ok) throw new HttpError(400, jobModel.message);
+				patch.model = jobModel.model;
+			}
 			if (body.options !== undefined) {
 				const jobOptions = readOptions(body.options);
 				if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
@@ -177,8 +192,13 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			}
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
+			const nextModel = patch.model ?? job.model ?? "boltz2";
+			const nextChains = patch.chains ?? job.chains;
+			const modelProblem = validateChainsForModel(nextModel, nextChains);
+			if (modelProblem) throw new HttpError(400, modelProblem);
 			const inputsChanged =
 				patch.chains !== undefined ||
+				patch.model !== undefined ||
 				patch.options !== undefined ||
 				patch.constraints !== undefined ||
 				patch.templates !== undefined;

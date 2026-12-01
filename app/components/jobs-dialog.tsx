@@ -71,7 +71,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 								<span className={`w-2 h-2 rounded-full ${server.info ? "bg-green-400" : "bg-red-400"}`} aria-hidden />
 								<span className="text-secondary-font-color min-w-0 truncate flex-1">
 									{server.info
-										? `${server.orgServer?.name ?? server.connection.url} · ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}${server.info.user ? ` · ${server.info.user}` : ""}`
+										? `${server.orgServer?.name ?? server.connection.url} · ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}${server.info.engines && server.info.engines.length > 0 ? ` · ${server.info.engines.map((e) => MODEL_LABELS[e]).join(", ")}` : ""}${server.info.user ? ` · ${server.info.user}` : ""}`
 										: `${server.orgServer?.name ?? server.connection.url} · not reachable`}
 								</span>
 								<button onClick={() => server.refresh()} disabled={busy} className={button}>
@@ -123,7 +123,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 										</div>
 										<div className="flex flex-row flex-wrap items-center gap-2 text-sm">
 											<span className="text-secondary-font-color flex-1 text-xs">
-												{job.chains.length} entit{job.chains.length === 1 ? "y" : "ies"}, {jobResidues(job)} residues
+												{MODEL_LABELS[job.model ?? "boltz2"]} · {job.chains.length} entit{job.chains.length === 1 ? "y" : "ies"}, {jobResidues(job)} residues
 												{job.summary?.meanPlddt !== undefined ? ` · pLDDT ${job.summary.meanPlddt.toFixed(1)}` : ""}
 												{job.summary?.ptm !== undefined ? ` · pTM ${job.summary.ptm.toFixed(2)}` : ""}
 												{job.summary?.iptm !== undefined ? ` · ipTM ${job.summary.iptm.toFixed(2)}` : ""}

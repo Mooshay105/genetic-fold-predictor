@@ -1,0 +1,239 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { JobChain } from "../../utils/fold-server-api";
+import { boltzArgs } from "./boltz";
+import {
+	DEFAULT_ENGINE_COMMANDS,
+	alphafold3Args,
+	chaiArgs,
+	collectChaiOutputs,
+	collectEngineOutputs,
+	commandForEngine,
+	detectEngines,
+	esmFoldArgs,
+	missingEngineMessage,
+	multiEngineRunner,
+	openfold3Args,
+	protenixArgs,
+	toAlphaFold3Json,
+	toChaiFasta,
+	toEsmFoldFasta,
+	toOpenFold3Json,
+	toProtenixJson,
+} from "./engines";
+
+const dirs: string[] = [];
+
+function tempDir(): string {
+	const dir = mkdtempSync(join(tmpdir(), "fold-engines-test-"));
+	dirs.push(dir);
+	return dir;
+}
+
+afterEach(() => {
+	while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+function writeExecutable(dir: string, name: string, script: string): string {
+	const path = join(dir, name);
+	writeFileSync(path, `#!/bin/sh\n${script}\n`);
+	chmodSync(path, 0o755);
+	return path;
+}
+
+const chains: JobChain[] = [
+	{ id: "A", type: "protein", sequence: "MKTAYIAKQRQ", modifications: [{ position: 2, ccd: "SEP" }] },
+	{ id: "B", type: "dna", sequence: "ACGTACGT" },
+	{ id: "C", type: "rna", sequence: "AUGCAUGC" },
+	{ id: "D", type: "ligand", sequence: "ATP", ligandFormat: "ccd" },
+];
+
+describe("engine formatters and argument builders", () => {
+	test("boltzArgs appends --model boltz1 only for Boltz-1", () => {
+		const baseOpts = { command: "boltz", accelerator: "gpu" as const, msaServer: false, workDir: "/tmp" };
+		expect(boltzArgs("in.yaml", "out", baseOpts, undefined, "boltz2")).not.toContain("--model");
+		const b1 = boltzArgs("in.yaml", "out", baseOpts, undefined, "boltz1");
+		expect(b1).toContain("--model");
+		expect(b1).toContain("boltz1");
+	});
+
+	test("toChaiFasta and chaiArgs format typed FASTA and CLI options", () => {
+		const fasta = toChaiFasta([
+			{ id: "A", type: "protein", sequence: "MKTAY", copies: 2, modifications: [{ position: 2, ccd: "SEP" }] },
+			{ id: "B", type: "ligand", sequence: "CCO", ligandFormat: "smiles" },
+		]);
+		expect(fasta).toContain(">protein|name=A_1\nM(SEP)TAY");
+		expect(fasta).toContain(">protein|name=A_2\nM(SEP)TAY");
+		expect(fasta).toContain(">ligand|name=B\nCCO");
+
+		const args = chaiArgs(
+			"/in.fasta",
+			"/out",
+			{ accelerator: "cpu", msaServer: true, msaServerUrl: "http://msa.local" },
+			{ recyclingSteps: 4, diffusionSamples: 3, samplingSteps: 100, seed: 7 },
+		);
+		expect(args).toEqual([
+			"fold",
+			"--num-trunk-recycles",
+			"4",
+			"--num-diffn-samples",
+			"3",
+			"--num-diffn-timesteps",
+			"100",
+			"--seed",
+			"7",
+			"--device",
+			"cpu",
+			"--use-msa-server",
+			"--msa-server-url",
+			"http://msa.local",
+			"/in.fasta",
+			"/out",
+		]);
+	});
+
+	test("toProtenixJson and protenixArgs build Protenix JSON and CLI flags", () => {
+		const parsed = JSON.parse(
+			toProtenixJson("job1", chains, [{ type: "bond", atom1: ["A", 1, "SG"], atom2: ["D", 1, "C1"] }]),
+		);
+		expect(parsed[0].name).toBe("job1");
+		expect(parsed[0].sequences[0].proteinChain.modifications).toEqual([{ ptmPosition: 2, ptmType: "CCD_SEP" }]);
+		expect(parsed[0].sequences[1]).toEqual({ dnaSequence: { sequence: "ACGTACGT", count: 1 } });
+		expect(parsed[0].sequences[2]).toEqual({ rnaSequence: { sequence: "AUGCAUGC", count: 1 } });
+		expect(parsed[0].sequences[3]).toEqual({ ligand: { ligand: "CCD_ATP", count: 1 } });
+		expect(parsed[0].covalent_bonds).toHaveLength(1);
+
+		const args = protenixArgs("/in.json", "/out", { msaServer: false }, { msaMode: "server", recyclingSteps: 5, samplingSteps: 60, diffusionSamples: 2, seed: 9 });
+		expect(args).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "true", "--cycle", "5", "--step", "60", "--sample", "2", "--seeds", "9"]);
+	});
+
+	test("toOpenFold3Json and openfold3Args build OpenFold3 query JSON", () => {
+		const parsed = JSON.parse(toOpenFold3Json("q1", chains, true, { A: "/tmp/a.a3m" }, 42));
+		expect(parsed.seeds).toEqual([42]);
+		expect(parsed.queries.q1.use_msas).toBe(true);
+		expect(parsed.queries.q1.chains[0].main_msa_file_paths).toEqual(["/tmp/a.a3m"]);
+		expect(parsed.queries.q1.chains[3]).toEqual({ molecule_type: "ligand", chain_ids: ["D"], ccd_codes: ["ATP"] });
+
+		expect(openfold3Args("/q.json", "/out", { msaServer: true }, { diffusionSamples: 3 })).toEqual([
+			"predict",
+			"--query-json",
+			"/q.json",
+			"--output-dir",
+			"/out",
+			"--use-msa-server",
+			"--num-diffusion-samples",
+			"3",
+		]);
+	});
+
+	test("toEsmFoldFasta and esmFoldArgs join multimers with colon linker", () => {
+		const fasta = toEsmFoldFasta("job1", [
+			{ id: "A", type: "protein", sequence: "MKTAY", copies: 2 },
+			{ id: "B", type: "protein", sequence: "ACDEF" },
+		]);
+		expect(fasta).toBe(">job1\nMKTAY:MKTAY:ACDEF\n");
+		expect(esmFoldArgs("/in.fa", "/out", { accelerator: "cpu" }, { recyclingSteps: 4 })).toEqual([
+			"-i",
+			"/in.fa",
+			"-o",
+			"/out",
+			"--num-recycles",
+			"4",
+			"--cpu-only",
+		]);
+	});
+
+	test("toAlphaFold3Json and alphafold3Args produce AlphaFold3 dialect JSON", () => {
+		const parsed = JSON.parse(toAlphaFold3Json("af3job", chains, 11));
+		expect(parsed.dialect).toBe("alphafold3");
+		expect(parsed.version).toBe(1);
+		expect(parsed.modelSeeds).toEqual([11]);
+		expect(parsed.sequences[3]).toEqual({ ligand: { id: "D", ccdCodes: ["ATP"] } });
+		expect(alphafold3Args("/in.json", "/out")).toEqual(["--json_path", "/in.json", "--output_dir", "/out"]);
+	});
+
+	test("detectEngines and commandForEngine map boltz1 and boltz2 to boltz", () => {
+		expect(commandForEngine("boltz1", DEFAULT_ENGINE_COMMANDS)).toBe("boltz");
+		expect(commandForEngine("chai1", DEFAULT_ENGINE_COMMANDS)).toBe("chai-lab");
+		const detected = detectEngines(DEFAULT_ENGINE_COMMANDS, (cmd) => cmd === "boltz" || cmd === "esm-fold");
+		expect(detected.available).toEqual(["boltz2", "boltz1", "esmfold"]);
+		expect(detected.status.chai1.found).toBe(false);
+		expect(missingEngineMessage("chai1", "chai-lab")).toContain("pip install chai_lab");
+	});
+});
+
+describe("engine collectors and multiEngineRunner", () => {
+	test("collectChaiOutputs and collectEngineOutputs parse structures and confidence files", () => {
+		const dir = tempDir();
+		const cif = "data_test\n_atom_site.group_PDB ATOM\n";
+		writeFileSync(join(dir, "pred.model_idx_1.cif"), cif);
+		writeFileSync(join(dir, "pred.model_idx_0.cif"), cif);
+		const chaiModels = collectChaiOutputs(dir);
+		expect(chaiModels).toHaveLength(2);
+		expect(chaiModels[0].index).toBe(0);
+
+		const dir2 = tempDir();
+		writeFileSync(
+			join(dir2, "sample_0_model.cif"),
+			"data_s0\nloop_\n_atom_site.group_PDB\n_atom_site.label_atom_id\n_atom_site.label_comp_id\n_atom_site.auth_asym_id\n_atom_site.auth_seq_id\n_atom_site.B_iso_or_equiv\nATOM CA MET A 1 88.0\n",
+		);
+		writeFileSync(
+			join(dir2, "sample_0_confidences_aggregated.json"),
+			JSON.stringify({ ptm: 0.87, iptm: 0.82, sample_ranking_score: 0.85, avg_plddt: 88.0 }),
+		);
+		const generic = collectEngineOutputs(dir2);
+		expect(generic).toHaveLength(1);
+		expect(generic[0].confidence?.ptm).toBe(0.87);
+		expect(generic[0].confidence?.confidenceScore).toBe(0.85);
+	});
+
+	test("multiEngineRunner runs stubbed chai1, esmfold, and boltz1 scripts without spawning real models", async () => {
+		const dir = tempDir();
+		const fakeBoltz = writeExecutable(
+			dir,
+			"fake-boltz",
+			'if [ "$1" = "--version" ]; then echo "boltz 2.0"; exit 0; fi\nout=""\nwhile [ $# -gt 0 ]; do if [ "$1" = "--out_dir" ]; then out="$2"; shift; fi; shift; done\nmkdir -p "$out"\necho "data_boltz1" > "$out/job_model_0.cif"',
+		);
+		const fakeChai = writeExecutable(
+			dir,
+			"fake-chai",
+			'if [ "$1" = "--version" ]; then echo "chai 0.6"; exit 0; fi\nout=""\nfor arg in "$@"; do out="$arg"; done\nmkdir -p "$out"\necho "data_chai" > "$out/pred.model_idx_0.cif"',
+		);
+		const fakeEsm = writeExecutable(
+			dir,
+			"fake-esm",
+			'if [ "$1" = "--version" ]; then echo "esmfold 1.0"; exit 0; fi\nout=""\nwhile [ $# -gt 0 ]; do if [ "$1" = "-o" ]; then out="$2"; shift; fi; shift; done\nmkdir -p "$out"\nprintf "ATOM      1  CA  MET A   1       1.000   2.000   3.000  1.00 91.00           C  \\nEND\\n" > "$out/j1.pdb"',
+		);
+
+		const runner = multiEngineRunner({
+			commands: {
+				...DEFAULT_ENGINE_COMMANDS,
+				boltz: fakeBoltz,
+				chai1: fakeChai,
+				esmfold: fakeEsm,
+			},
+			accelerator: "cpu",
+			msaServer: false,
+			workDir: join(dir, "work"),
+		});
+
+		const proteinOnly: JobChain[] = [{ id: "A", type: "protein", sequence: "MKTAYIAKQRQ" }];
+
+		const b1 = await runner("b1", proteinOnly, new AbortController().signal, { model: "boltz1" });
+		expect(typeof b1 !== "string" && b1.text.trim()).toBe("data_boltz1");
+
+		const c1 = await runner("c1", proteinOnly, new AbortController().signal, { model: "chai1" });
+		expect(typeof c1 !== "string" && c1.text.trim()).toBe("data_chai");
+		expect(typeof c1 !== "string" && c1.format).toBe("cif");
+
+		const esm = await runner("e1", proteinOnly, new AbortController().signal, { model: "esmfold" });
+		expect(typeof esm !== "string" && esm.format).toBe("pdb");
+		expect(typeof esm !== "string" && esm.confidence?.complexPlddt).toBe(91);
+
+		await expect(
+			runner("e2", [{ id: "A", type: "dna", sequence: "ACGTACGT" }], new AbortController().signal, { model: "esmfold" }),
+		).rejects.toThrow("only supports protein");
+	});
+});

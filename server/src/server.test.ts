@@ -375,3 +375,53 @@ test("measures request body size in UTF-8 bytes against MAX_BODY_BYTES", async (
 	const response = await call("POST", "/api/jobs", { name: text, chains: [protein] });
 	expect(response.status).toBe(413);
 });
+
+test("reports available engines and validates per-job local model", async () => {
+	const store = new JobStore(dir);
+	const seenModels: (string | undefined)[] = [];
+	const queue = new JobQueue(store, async (_id, _chains, _signal, extra) => {
+		seenModels.push(extra?.model);
+		return {
+			text: "ATOM      1  CA  MET A   1       1.000   2.000   3.000  1.00 90.00           C  \nEND\n",
+			format: "pdb",
+			models: [{ index: 0, text: "ATOM      1  CA  MET A   1       1.000   2.000   3.000  1.00 90.00           C  \nEND\n", format: "pdb" }],
+		};
+	});
+	const handle = createHandler({
+		store,
+		queue,
+		token: TOKEN,
+		origins: [ORIGIN],
+		version: "0.0.0",
+		engines: ["boltz2", "boltz1", "chai1", "esmfold"],
+	});
+	const call = async (method: string, path: string, body?: unknown) => {
+		const response = await handle(
+			new Request(`http://localhost:8765${path}`, {
+				method,
+				headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			}),
+		);
+		const text = await response.text();
+		return { status: response.status, body: text ? JSON.parse(text) : undefined };
+	};
+
+	const info = await call("GET", "/api/info");
+	expect(info.status).toBe(200);
+	expect(info.body.engines).toEqual(["boltz2", "boltz1", "chai1", "esmfold"]);
+
+	expect((await call("POST", "/api/jobs", { name: "bad", model: "openfold2", chains: [protein] })).status).toBe(400);
+	expect((await call("POST", "/api/jobs", { name: "bad-dna", model: "esmfold", chains: [dna] })).status).toBe(400);
+
+	const created = await call("POST", "/api/jobs", { name: "fast", model: "esmfold", chains: [protein] });
+	expect(created.status).toBe(201);
+	expect(created.body.model).toBe("esmfold");
+	await queue.idle();
+	expect(seenModels).toEqual(["esmfold"]);
+
+	const structure = await call("GET", `/api/jobs/${created.body.id}/structure`);
+	expect(structure.status).toBe(200);
+	expect(structure.body.format).toBe("pdb");
+	expect(structure.body.provenance.model).toBe("esmfold");
+});
