@@ -141,6 +141,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						<MenuSeparator />
 						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
+						<MenuLink href="/privacy">Privacy &amp; cookies</MenuLink>
 					</Menu>
 				</nav>
 			</SiteHeader>

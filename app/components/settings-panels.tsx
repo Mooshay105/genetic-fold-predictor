@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAccountDialogs } from "./account-dialogs";
+import { ConsentChoice } from "./analytics";
 import { useFont } from "./font";
 import { OrgServersPanel } from "./org-servers-panel";
 import { ExperienceChoices } from "./tour";
@@ -77,6 +78,13 @@ export function PreferencesPanel() {
 						</button>
 					))}
 				</div>
+			</Section>
+
+			<Section title="Usage analytics" description="Whether PostHog may set a cookie to count your visits.">
+				<ConsentChoice />
+				<Link href="/privacy" className="underline text-secondary-font-color hover:text-font-color self-start">
+					Privacy policy
+				</Link>
 			</Section>
 
 			{user && (

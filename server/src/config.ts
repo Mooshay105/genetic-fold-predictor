@@ -17,6 +17,10 @@ export type SavedConfig = {
 	channel?: Channel;
 	/** Display name set with `fold-server name`, put in the printed link so the site can fill it in. */
 	name?: string;
+	/** Random UUID the heartbeat is sent under, made on the first start with the heartbeat on. */
+	installId?: string;
+	/** `false` after `--no-telemetry`, until `--telemetry` turns the heartbeat back on. */
+	telemetry?: boolean;
 };
 
 /** Authentication result for a bearer token. */
@@ -102,6 +106,8 @@ export function loadConfig(dir: string, rotate = false): SavedConfig {
 		...(typeof saved.publicUrl === "string" ? { publicUrl: saved.publicUrl } : {}),
 		...(saved.channel === "stable" || saved.channel === "nightly" ? { channel: saved.channel } : {}),
 		...(typeof saved.name === "string" ? { name: saved.name } : {}),
+		...(typeof saved.installId === "string" ? { installId: saved.installId } : {}),
+		...(saved.telemetry === false ? { telemetry: false } : {}),
 	};
 	saveConfig(dir, config);
 	return config;
