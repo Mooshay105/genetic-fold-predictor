@@ -12,7 +12,16 @@ import {
 	readConstraints,
 	readOptions,
 } from "./fold-server-api";
+import {
+	CloudModel,
+	MODEL_LABELS,
+	PredictionModel,
+	isCloudModel,
+	isPredictionModel,
+	validateChainsForModel,
+} from "./models";
 import { fetchColabfoldMsa } from "./msa";
+import { NVIDIA_STATUS_MESSAGES, fetchNvidiaMsa, limitMsaDatabases, postNvidiaNim } from "./nvidia";
 import {
 	ConfidenceMetrics,
 	Constraint,
@@ -23,7 +32,7 @@ import {
 } from "./types";
 
 /** Structure prediction models the app can call. */
-export type Model = "boltz2" | "openfold3";
+export type Model = PredictionModel;
 
 /** A predicted structure file. */
 export type Structure = {
@@ -44,34 +53,13 @@ export type PredictionResult =
 	  }
 	| { ok: false; status: number; message: string };
 
-const ENDPOINTS: Record<Model, string> = {
+const ENDPOINTS: Record<CloudModel, string> = {
 	boltz2: "https://health.api.nvidia.com/v1/biology/mit/boltz2/predict",
 	openfold3: "https://health.api.nvidia.com/v1/biology/openfold/openfold3/predict",
 };
 
 /** Most recycling steps NVIDIA's hosted Boltz-2 accepts; fold-server allows more. */
 const NVIDIA_MAX_RECYCLING_STEPS = 6;
-
-const STATUS_ENDPOINT = "https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/";
-
-/** Seconds NVIDIA holds each request open before answering 202 and leaving us to poll. */
-const POLL_SECONDS = 60;
-
-/** Total time to wait for a prediction, kept under the page's `maxDuration` of 300 s. */
-const DEADLINE_MS = 280_000;
-
-/** Friendly explanations for HTTP statuses the NVIDIA API returns. */
-const STATUS_MESSAGES: Record<number, string> = {
-	401: "The server's NVIDIA API key is missing or was rejected.",
-	402: "The NVIDIA account is out of credits.",
-	403: "The NVIDIA API key is not allowed to use this model.",
-	404: "The model was not found on NVIDIA's API.",
-	422: "The model rejected the input.",
-	429: "Too many requests to NVIDIA right now. Wait a moment and try again.",
-	500: "NVIDIA's service had an internal error. Try again later, or switch model.",
-	503: "The model is unavailable right now. Try again later, or switch model.",
-	504: "The model timed out. Try fewer or shorter chains.",
-};
 
 function buildOpenFoldMolecule(input: PredictionInput): Record<string, unknown> {
 	if (input.type === "ligand") {
@@ -87,13 +75,13 @@ function buildOpenFoldMolecule(input: PredictionInput): Record<string, unknown> 
 		type: input.type,
 		sequence: input.sequence,
 		id: input.id,
-		...(input.msa ? { msa: input.msa } : {}),
+		...(input.msa ? { msa: limitMsaDatabases(input.msa) } : {}),
 		output_format: "pdb",
 	};
 }
 
 function buildBody(
-	model: Model,
+	model: CloudModel,
 	inputs: PredictionInput[],
 	options?: PredictionOptions,
 	constraints?: Constraint[],
@@ -127,7 +115,7 @@ function buildBody(
 						})),
 					}
 				: {}),
-			...(input.msa ? { msa: input.msa } : {}),
+			...(input.msa ? { msa: limitMsaDatabases(input.msa) } : {}),
 		}));
 
 	const ligands = inputs
@@ -180,7 +168,7 @@ function indexedMetric(container: Record<string, unknown>, key: string, index: n
 	return index === 0 ? value : undefined;
 }
 
-function readModels(model: Model, json: unknown): StructureModel[] {
+function readModels(model: CloudModel, json: unknown): StructureModel[] {
 	const data = (json ?? {}) as Record<string, unknown>;
 	if (model === "openfold3") {
 		const outputs = data.outputs as { structures_with_scores?: Record<string, unknown>[] }[] | undefined;
@@ -205,9 +193,10 @@ function readModels(model: Model, json: unknown): StructureModel[] {
 
 	const structures = (data.structures as Record<string, unknown>[] | undefined) ?? [];
 	const models: StructureModel[] = [];
-	const affinityRaw = (data.affinities && typeof data.affinities === "object"
-		? Object.values(data.affinities as Record<string, Record<string, unknown>>)[0]
-		: undefined) ?? (data.affinity as Record<string, unknown> | undefined);
+	const affinityRaw =
+		(data.affinities && typeof data.affinities === "object"
+			? Object.values(data.affinities as Record<string, Record<string, unknown>>)[0]
+			: undefined) ?? (data.affinity as Record<string, unknown> | undefined);
 
 	structures.forEach((entry, index) => {
 		const text = entry?.structure;
@@ -238,30 +227,14 @@ function readModels(model: Model, json: unknown): StructureModel[] {
 	return models;
 }
 
-function summarise(detail: string): string {
-	const [head] = detail.split(/\s*Traceback \(most recent call last\)/);
-	const clean = head.replace(/\s+/g, " ").trim();
-	return clean.length > 200 ? `${clean.slice(0, 197)}...` : clean;
-}
-
-function rawDetail(body: string): string {
-	try {
-		const json = JSON.parse(body);
-		const detail = json.detail ?? json.message ?? json.error ?? json.title;
-		if (typeof detail === "string") return detail;
-		if (Array.isArray(detail)) {
-			return detail
-				.map((item) => (typeof item === "string" ? item : (item?.msg ?? JSON.stringify(item))))
-				.join("; ");
-		}
-		if (detail !== undefined) return JSON.stringify(detail);
-	} catch {}
-	return body.trim();
-}
-
 /**
  * Sends chains (polymers and ligands) to a structure prediction model on NVIDIA's hosted API
  * and returns all ranked structures with confidence metrics and provenance.
+ * @param model Target cloud prediction model.
+ * @param predictionInputs Molecule chains to fold.
+ * @param predictionOptions Optional inference hyperparameters and MSA mode.
+ * @param predictionConstraints Optional pocket/bond constraints (Boltz-2).
+ * @returns Ranked structures with confidence metrics and provenance, or an error object.
  */
 export async function predictStructure(
 	model: Model,
@@ -269,8 +242,11 @@ export async function predictStructure(
 	predictionOptions?: PredictionOptions,
 	predictionConstraints?: Constraint[],
 ): Promise<PredictionResult> {
-	if (model !== "boltz2" && model !== "openfold3") {
-		return { ok: false, status: 400, message: "Unknown model." };
+	if (!isCloudModel(model)) {
+		const message = isPredictionModel(model)
+			? `${MODEL_LABELS[model]} is only available on a local fold-server.`
+			: "Unknown model.";
+		return { ok: false, status: 400, message };
 	}
 	const parsed = readChains(predictionInputs);
 	if (!parsed.ok) {
@@ -284,6 +260,10 @@ export async function predictStructure(
 	if (!parsedConstraints.ok) {
 		return { ok: false, status: 400, message: parsedConstraints.message };
 	}
+	const compatibilityError = validateChainsForModel(model, parsed.chains);
+	if (compatibilityError) {
+		return { ok: false, status: 400, message: compatibilityError };
+	}
 	if (exceedsApiLimits(parsed.chains)) {
 		return {
 			ok: false,
@@ -295,7 +275,7 @@ export async function predictStructure(
 	const key = process.env.NVIDIA_API_KEY;
 	if (!key) {
 		console.error("Prediction: NVIDIA_API_KEY is not set");
-		return { ok: false, status: 401, message: STATUS_MESSAGES[401] };
+		return { ok: false, status: 401, message: NVIDIA_STATUS_MESSAGES[401] };
 	}
 
 	const options = parsedOptions.options;
@@ -311,22 +291,40 @@ export async function predictStructure(
 		}),
 	);
 
-	// Optionally fetch real MSAs from ColabFold MMseqs2 server for protein chains without a custom MSA
-	const msaCache = new Map<string, string>();
+	const colabfoldCache = new Map<string, string>();
+	const nvidiaMsaCache = new Map<string, Record<string, { a3m: { alignment: string; format: "a3m" } }>>();
 	let usedCustomMsa = false;
 	let usedServerMsa = false;
+	let usedNvidiaMsa = false;
+
 	for (const input of built) {
 		if (input.type !== "protein") continue;
 		if (input.customMsa) {
 			usedCustomMsa = true;
 			continue;
 		}
-		if (options?.msaMode === "server") {
-			let a3m = msaCache.get(input.sequence);
+		if (options?.msaMode === "nvidia") {
+			let alignments = nvidiaMsaCache.get(input.sequence);
+			if (!alignments) {
+				const msaResult = await fetchNvidiaMsa(input.sequence, key);
+				if (!msaResult.ok) {
+					return {
+						ok: false,
+						status: msaResult.status,
+						message: `NVIDIA MSA Search failed: ${msaResult.message}`,
+					};
+				}
+				alignments = msaResult.alignments;
+				nvidiaMsaCache.set(input.sequence, alignments);
+			}
+			input.msa = alignments;
+			usedNvidiaMsa = true;
+		} else if (options?.msaMode === "server") {
+			let a3m = colabfoldCache.get(input.sequence);
 			if (!a3m) {
 				try {
 					a3m = await fetchColabfoldMsa(input.sequence);
-					msaCache.set(input.sequence, a3m);
+					colabfoldCache.set(input.sequence, a3m);
 				} catch (error) {
 					const msg = error instanceof Error ? error.message : "Could not build MSA.";
 					return { ok: false, status: 502, message: `MSA generation failed: ${msg}` };
@@ -338,64 +336,35 @@ export async function predictStructure(
 	}
 
 	const expanded = expandChainCopies(built);
-
-	const headers = {
-		Authorization: `Bearer ${key}`,
-		Accept: "application/json",
-		"Content-Type": "application/json",
-		"NVCF-POLL-SECONDS": String(POLL_SECONDS),
-	};
 	const started = Date.now();
-
-	let response: Response;
-	try {
-		response = await fetch(ENDPOINTS[model], {
-			method: "POST",
-			headers,
-			body: JSON.stringify(buildBody(model, expanded, options, constraints)),
-		});
-		while (response.status === 202) {
-			const requestId = response.headers.get("nvcf-reqid");
-			if (!requestId) break;
-			if (Date.now() - started + POLL_SECONDS * 1000 > DEADLINE_MS) {
-				console.error(`Prediction (${model}): gave up waiting for ${requestId}`);
-				return { ok: false, status: 504, message: STATUS_MESSAGES[504] };
-			}
-			response = await fetch(`${STATUS_ENDPOINT}${requestId}`, { headers });
-		}
-	} catch (error) {
-		console.error(`Prediction (${model}): request failed`, error);
-		return { ok: false, status: 0, message: "Could not reach the NVIDIA API." };
-	}
-
-	const body = await response.text();
-
-	if (response.status !== 200) {
-		const detail = summarise(rawDetail(body));
-		console.error(
-			`Prediction (${model}): HTTP ${response.status} ${response.statusText}: ${rawDetail(body).slice(0, 2000)}`,
-		);
-		const summary = STATUS_MESSAGES[response.status] ?? `The model returned HTTP ${response.status}.`;
-		return {
-			ok: false,
-			status: response.status,
-			message: detail && !summary.includes(detail) ? `${summary} (${detail})` : summary,
-		};
-	}
+	const call = await postNvidiaNim(
+		ENDPOINTS[model],
+		buildBody(model, expanded, options, constraints),
+		key,
+		model,
+	);
+	if (!call.ok) return call;
 
 	try {
-		const models = readModels(model, JSON.parse(body));
+		const models = readModels(model, JSON.parse(call.body));
 		const top = models[0];
+		const msaMode: RunProvenance["msaMode"] = usedNvidiaMsa
+			? "nvidia"
+			: usedServerMsa
+				? "server"
+				: usedCustomMsa
+					? "custom"
+					: "single";
 		const provenance: RunProvenance = {
 			model,
 			backend: "nvidia-cloud",
 			timestamp: new Date().toISOString(),
 			durationMs: Date.now() - started,
-			msaMode: usedServerMsa ? "server" : usedCustomMsa ? "custom" : "single",
+			msaMode,
 			...(options ? { options } : {}),
 			yaml: exportBoltzYaml({
 				chains: built,
-				msaServer: usedServerMsa,
+				msaServer: usedServerMsa || usedNvidiaMsa,
 				constraints,
 			}),
 		};
@@ -407,7 +376,7 @@ export async function predictStructure(
 			provenance,
 		};
 	} catch (error) {
-		console.error(`Prediction (${model}): unexpected response`, error, body.slice(0, 500));
+		console.error(`Prediction (${model}): unexpected response`, error, call.body.slice(0, 500));
 		return { ok: false, status: 200, message: "The model returned a response without a structure." };
 	}
 }

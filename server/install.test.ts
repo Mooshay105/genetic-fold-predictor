@@ -123,3 +123,15 @@ test("resolves a relative install dir to an absolute path and cleans up staging 
 	expect(result.stdout).toContain(`Installed fold-server 0.2.5 to ${expectedDir}/fold-server`);
 	expect(readdirSync(expectedDir)).toEqual(["fold-server"]);
 });
+
+test("runs fold-server engines install by default and skips it with --no-engines", () => {
+	const logFile = join(dir, "invocations.txt");
+	publish(`#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.2.5; exit 0; fi\necho "$*" >> "${logFile}"\n`);
+
+	expect(install().status).toBe(0);
+	expect(readFileSync(logFile, "utf8")).toContain("engines install");
+
+	rmSync(logFile);
+	expect(install("--no-engines").status).toBe(0);
+	expect(existsSync(logFile)).toBe(false);
+});

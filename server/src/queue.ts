@@ -105,6 +105,7 @@ export class JobQueue {
 
 			const startedMs = Date.now();
 			const done = this.runner(job.id, job.chains, controller.signal, {
+				model: job.model,
 				options: job.options,
 				constraints: job.constraints,
 				templates: job.templates,
@@ -119,6 +120,8 @@ export class JobQueue {
 						this.store.update(job.id, { status: "done", finishedAt, progress: undefined });
 					} else {
 						const runResult: BoltzRunResult = output;
+						const jobModel = job.model ?? "boltz2";
+						const format = runResult.format ?? runResult.models[0]?.format ?? "cif";
 						const hasCustomMsa = job.chains.some((c) => c.type === "protein" && Boolean(c.customMsa));
 						const usedServerMsa =
 							job.options?.msaMode === "server"
@@ -127,22 +130,22 @@ export class JobQueue {
 									? false
 									: this.defaultMsaServer;
 						const provenance: RunProvenance = {
-							model: "boltz2",
+							model: jobModel,
 							backend: "fold-server",
 							...(runResult.engineVersion ? { engineVersion: runResult.engineVersion } : {}),
 							timestamp: finishedAt,
 							durationMs: Date.now() - startedMs,
 							msaMode: usedServerMsa ? "server" : hasCustomMsa ? "custom" : "single",
 							...(job.options ? { options: job.options } : {}),
-							yaml: runResult.yaml,
+							...(runResult.yaml ? { yaml: runResult.yaml } : {}),
 						};
 						const topConfidence = runResult.confidence ?? runResult.models[0]?.confidence;
 						const bundle: JobStructure = {
 							text: runResult.text,
-							format: "cif",
+							format,
 							models: runResult.models,
 							...(topConfidence ? { confidence: topConfidence } : {}),
-							yaml: runResult.yaml,
+							...(runResult.yaml ? { yaml: runResult.yaml } : {}),
 							provenance,
 						};
 						this.store.writeBundle(job.id, bundle);

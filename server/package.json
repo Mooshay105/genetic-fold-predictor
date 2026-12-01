@@ -1,8 +1,8 @@
 {
   "name": "fold-server",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
-  "description": "Self-hosted Boltz-2 queue for Genetic Fold Predictor",
+  "description": "Self-hosted folding queue for Genetic Fold Predictor",
   "license": "GPL-3.0-only",
   "type": "module",
   "bin": {

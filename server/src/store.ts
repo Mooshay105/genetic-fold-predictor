@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Job, JobChain, JobStructure } from "../../utils/fold-server-api";
+import { LocalEngine } from "../../utils/models";
 import { Constraint, PredictionOptions, TemplateInput } from "../../utils/types";
 
 /** Fields a job store can change on a job. */
@@ -9,6 +10,7 @@ export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position">>;
 
 /** Extra optional inputs when creating a job. */
 export type CreateJobExtras = {
+	model?: LocalEngine;
 	options?: PredictionOptions;
 	constraints?: Constraint[];
 	templates?: TemplateInput[];
@@ -70,6 +72,7 @@ export class JobStore {
 			id: randomBytes(6).toString("hex"),
 			name,
 			status: "queued",
+			...(extras.model ? { model: extras.model } : {}),
 			chains,
 			...(extras.options ? { options: extras.options } : {}),
 			...(extras.constraints ? { constraints: extras.constraints } : {}),

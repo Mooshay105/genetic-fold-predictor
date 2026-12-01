@@ -7,6 +7,7 @@ import { AdvancedDialog, AdvancedTab } from "./advanced-dialog";
 import { BatchDialog } from "./batch-dialog";
 import { ChainList, TypeSelect } from "./chain-editor";
 import { ConfidencePanel } from "./confidence-panel";
+import { DesignDialog, DesignTab } from "./design-dialog";
 import { PlusIcon, SearchIcon } from "./icons";
 import { JobsDialog } from "./jobs-dialog";
 import { Menu, MenuCheckbox, MenuItem, MenuLink, MenuSeparator } from "./menu";
@@ -18,6 +19,7 @@ import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { Model } from "@/utils/actions";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
 import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
+import { isCloudModel } from "@/utils/models";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
 import {
@@ -31,7 +33,7 @@ import {
 function predictLabel(p: Predictor): string {
 	if (p.editingJob) return "Save job";
 	if (p.loading) return "Predicting...";
-	if (p.localOnly) return "Queue on fold-server";
+	if (p.localOnly || !isCloudModel(p.model)) return "Queue on fold-server";
 	return "Predict";
 }
 
@@ -39,9 +41,14 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 	const { openSettings } = useAccountDialogs();
 	const { isSignedIn } = useAuth();
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
+	const [designTab, setDesignTab] = useState<DesignTab>("rfdiffusion");
 	const openAdvanced = (tab: AdvancedTab) => {
 		setAdvancedTab(tab);
 		p.setAdvancedOpen(true);
+	};
+	const openDesign = (tab: DesignTab) => {
+		setDesignTab(tab);
+		p.setDesignOpen(true);
 	};
 	const activeJobs = p.server.info ? p.server.info.queued + p.server.info.running : 0;
 
@@ -103,6 +110,17 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							Queue chains on fold-server
 						</MenuItem>
 						<MenuItem onSelect={() => p.setServerOpen(true)}>Jobs and history...</MenuItem>
+					</Menu>
+					<Menu label="Design">
+						<MenuItem onSelect={() => openDesign("rfdiffusion")} disabled={p.loading}>
+							RFdiffusion backbone...
+						</MenuItem>
+						<MenuItem onSelect={() => openDesign("proteinmpnn")} disabled={p.loading}>
+							ProteinMPNN sequence...
+						</MenuItem>
+						<MenuItem onSelect={() => openDesign("rfd4-proteina")} disabled={p.loading}>
+							RFD4-Proteina co-design...
+						</MenuItem>
 					</Menu>
 					<Menu label="View">
 						<MenuCheckbox
@@ -252,13 +270,24 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						{p.isSingleSequenceWarning && p.inputs.length > 0 && (
 							<div data-tour="msa" className="flex flex-row items-center justify-between gap-2 text-xs text-amber-300/90 border border-amber-400/30 rounded-lg px-2 py-1">
 								<span>Single-sequence mode, no MSA.</span>
-								<button
-									type="button"
-									onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "server" }))}
-									className="underline hover:text-amber-200 cursor-pointer whitespace-nowrap"
-								>
-									Use an MMseqs2 MSA
-								</button>
+								<div className="flex flex-row items-center gap-2 whitespace-nowrap">
+									{!p.localOnly && isCloudModel(p.model) && (
+										<button
+											type="button"
+											onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "nvidia" }))}
+											className="underline hover:text-amber-200 cursor-pointer"
+										>
+											Use NVIDIA MSA
+										</button>
+									)}
+									<button
+										type="button"
+										onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "server" }))}
+										className="underline hover:text-amber-200 cursor-pointer"
+									>
+										Use MMseqs2 MSA
+									</button>
+								</div>
 							</div>
 						)}
 
@@ -270,11 +299,17 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								onChange={(event) => p.setModel(event.target.value as Model)}
 								className={`${control} py-1.5`}
 							>
-								{Object.entries(MODEL_LABELS).map(([value, label]) => (
-									<option key={value} value={value}>
-										{label}
-									</option>
-								))}
+								<optgroup label="NVIDIA Cloud & Fold Server">
+									<option value="boltz2">{MODEL_LABELS.boltz2}</option>
+									<option value="openfold3">{MODEL_LABELS.openfold3}</option>
+								</optgroup>
+								<optgroup label="Fold Server (Local)">
+									<option value="boltz1">{MODEL_LABELS.boltz1}</option>
+									<option value="chai1">{MODEL_LABELS.chai1}</option>
+									<option value="protenix">{MODEL_LABELS.protenix}</option>
+									<option value="esmfold">{MODEL_LABELS.esmfold}</option>
+									<option value="alphafold3">{MODEL_LABELS.alphafold3}</option>
+								</optgroup>
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
@@ -363,7 +398,12 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								<div className="w-10 h-10 rounded-full border-4 border-line/20 border-t-line motion-safe:animate-spin" />
 								<p className="text-secondary-font-color text-center px-4">
 									Folding {p.totalChains === 1 ? "1 chain" : `${p.totalChains} chains`} with {MODEL_LABELS[p.model]}
-									{p.options.msaMode === "server" ? " and an MMseqs2 MSA" : ""}. This can take a few minutes.
+									{p.options.msaMode === "nvidia"
+										? " and NVIDIA MSA Search"
+										: p.options.msaMode === "server"
+											? " and an MMseqs2 MSA"
+											: ""}
+									. This can take a few minutes.
 								</p>
 								<button type="button" onClick={p.cancelCloudPrediction} className={button}>
 									Cancel
@@ -379,6 +419,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 			<UniprotDialog p={p} />
 			<JobsDialog p={p} />
 			<AdvancedDialog p={p} tab={advancedTab} setTab={setAdvancedTab} />
+			<DesignDialog p={p} tab={designTab} setTab={setDesignTab} />
 			<BatchDialog p={p} />
 		</div>
 	);

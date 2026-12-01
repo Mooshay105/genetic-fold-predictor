@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { exportBoltzYaml } from "../../utils/bio-formats";
 import { downsampleMatrix, normalizeConfidence, parseResidues } from "../../utils/confidence";
 import { JobChain } from "../../utils/fold-server-api";
+import { LocalEngine } from "../../utils/models";
 import {
 	ConfidenceMetrics,
 	Constraint,
@@ -17,6 +18,7 @@ import { npyToMatrix, parseNpz } from "./npz";
 /** Full input passed to a runner for one job. */
 export type RunnerJobInput = {
 	chains: JobChain[];
+	model?: LocalEngine;
 	options?: PredictionOptions;
 	constraints?: Constraint[];
 	templates?: TemplateInput[];
@@ -24,17 +26,19 @@ export type RunnerJobInput = {
 	onProgress?: (progress: JobProgress) => void;
 };
 
-/** Full output returned by a runner: coordinate models, confidence metrics, PAE, YAML, and engine version. */
+/** Full output returned by a runner: coordinate models, confidence metrics, PAE, optional YAML, and engine version. */
 export type BoltzRunResult = {
-	/** Top-ranked mmCIF coordinate text. */
+	/** Top-ranked coordinate text. */
 	text: string;
-	/** All ranked models produced by Boltz (`model_0`..`model_N`). */
+	/** File format of the top-ranked model (defaults to `cif`). */
+	format?: "cif" | "pdb";
+	/** All ranked models produced by the engine (`model_0`..`model_N`). */
 	models: StructureModel[];
 	/** Confidence metrics for the top-ranked model. */
 	confidence?: ConfidenceMetrics;
-	/** Exact YAML input written for Boltz. */
-	yaml: string;
-	/** Boltz CLI version string when detectable. */
+	/** Exact Boltz YAML input when applicable. */
+	yaml?: string;
+	/** Engine CLI version string when detectable. */
 	engineVersion?: string;
 };
 
@@ -303,6 +307,7 @@ export function boltzArgs(
 	outDir: string,
 	options: BoltzOptions,
 	jobOptions?: PredictionOptions,
+	model?: "boltz1" | "boltz2",
 ): string[] {
 	const useMsaServer =
 		jobOptions?.msaMode === "server"
@@ -328,6 +333,9 @@ export function boltzArgs(
 		options.accelerator,
 		"--override",
 	];
+	if (model === "boltz1") {
+		args.push("--model", "boltz1");
+	}
 	if (jobOptions?.samplingSteps !== undefined) {
 		args.push("--sampling_steps", String(jobOptions.samplingSteps));
 	}
@@ -389,7 +397,13 @@ export function boltzRunner(options: BoltzOptions): Runner {
 						? false
 						: options.msaServer;
 
-			const yaml = toBoltzYaml(chains, useMsaServer, {
+			const boltzModel = extra?.model === "boltz1" ? "boltz1" : "boltz2";
+			const effectiveChains =
+				boltzModel === "boltz1"
+					? chains.map((c) => (c.predictAffinity ? { ...c, predictAffinity: undefined } : c))
+					: chains;
+
+			const yaml = toBoltzYaml(effectiveChains, useMsaServer, {
 				constraints: extra?.constraints,
 				msaPaths,
 				templatePaths,
@@ -400,7 +414,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			let log = "";
 			const [program, args] = limitMemory(
 				options.command,
-				boltzArgs(input, join(dir, "out"), options, extra?.options),
+				boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel),
 				options.memoryLimit,
 			);
 			const env = extra?.gpuDevice !== undefined
@@ -481,6 +495,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 					const top = models[0];
 					finish(undefined, {
 						text: top.text,
+						format: top.format,
 						models,
 						...(top.confidence ? { confidence: top.confidence } : {}),
 						yaml,

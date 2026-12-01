@@ -439,3 +439,65 @@ test("rejects inputs that exceed NVIDIA API limits, are too short, or have inval
 	expect(await predictStructure("openfold3", badResidues)).toMatchObject({ ok: false, status: 400 });
 	expect(calls).toHaveLength(0);
 });
+
+test("uses NVIDIA BioNeMo MSA Search when msaMode is nvidia and caches identical sequences", async () => {
+	const calls = stubFetch([
+		new Response(
+			JSON.stringify({
+				alignments: {
+					uniref30_2302: { a3m: { alignment: ">1\nMGREEPLNHV\n>2\nMGREEPLNHI\n", format: "a3m" } },
+				},
+			}),
+		),
+		new Response(JSON.stringify({ structures: [{ structure: "data_model", format: "mmcif" }], confidence_scores: [0.95] })),
+	]);
+	const chainB: PredictionInput = { type: "protein", sequence: "MGREEPLNHV", id: "B", output_format: "pdb" };
+
+	const result = await predictStructure("boltz2", [protein, chainB], { msaMode: "nvidia" });
+
+	expect(result.ok).toBe(true);
+	if (result.ok) {
+		expect(result.provenance?.msaMode).toBe("nvidia");
+	}
+	expect(calls).toHaveLength(2);
+	expect(calls[0].url).toContain("colabfold/msa-search/predict");
+	expect(calls[1].url).toContain("mit/boltz2/predict");
+	const body = JSON.parse(calls[1].init?.body as string);
+	expect(body.polymers[0].msa).toEqual({
+		uniref30_2302: { a3m: { alignment: ">1\nMGREEPLNHV\n>2\nMGREEPLNHI\n", format: "a3m" } },
+	});
+});
+
+test("caps NVIDIA MSA Search alignments to 3 databases for OpenFold3", async () => {
+	const calls = stubFetch([
+		new Response(
+			JSON.stringify({
+				alignments: {
+					pdb70_220313: { a3m: { alignment: ">1\nMGREEPLNHV\n", format: "a3m" } },
+					uniref30_2302: { a3m: { alignment: ">1\nMGREEPLNHV\n", format: "a3m" } },
+					colabfold_envdb_202108: { a3m: { alignment: ">1\nMGREEPLNHV\n", format: "a3m" } },
+					small_bfd: { a3m: { alignment: ">1\nMGREEPLNHV\n", format: "a3m" } },
+				},
+			}),
+		),
+		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1 N MET A 1", ptm: 0.9 }] }] })),
+	]);
+
+	const result = await predictStructure("openfold3", [protein], { msaMode: "nvidia" });
+
+	expect(result.ok).toBe(true);
+	const openfoldBody = JSON.parse(calls[1].init?.body as string);
+	const msaKeys = Object.keys(openfoldBody.inputs[0].molecules[0].msa);
+	expect(msaKeys).toHaveLength(3);
+	expect(msaKeys).toContain("uniref30_2302");
+	expect(msaKeys).toContain("colabfold_envdb_202108");
+	expect(msaKeys).toContain("small_bfd");
+	expect(msaKeys).not.toContain("pdb70_220313");
+});
+
+test("rejects local-only models without calling NVIDIA", async () => {
+	const calls = stubFetch([]);
+	expect(await predictStructure("chai1", [protein])).toMatchObject({ ok: false, status: 400 });
+	expect(await predictStructure("esmfold", [protein])).toMatchObject({ ok: false, status: 400 });
+	expect(calls).toHaveLength(0);
+});
