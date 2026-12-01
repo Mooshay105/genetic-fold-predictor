@@ -414,6 +414,15 @@ test("reports available engines and validates per-job local model", async () => 
 	expect((await call("POST", "/api/jobs", { name: "bad", model: "openfold2", chains: [protein] })).status).toBe(400);
 	expect((await call("POST", "/api/jobs", { name: "bad-dna", model: "esmfold", chains: [dna] })).status).toBe(400);
 
+	const notInstalled = await call("POST", "/api/jobs", { name: "nope", model: "protenix", chains: [protein] });
+	expect(notInstalled.status).toBe(400);
+	expect(notInstalled.body.error).toContain("not installed on this server");
+
+	expect(notInstalled.body.error).toContain("fold-server engines install");
+	const alphafold = await call("POST", "/api/jobs", { name: "af", model: "alphafold3", chains: [protein] });
+	expect(alphafold.status).toBe(400);
+	expect(alphafold.body.error).toContain("--alphafold3");
+
 	const created = await call("POST", "/api/jobs", { name: "fast", model: "esmfold", chains: [protein] });
 	expect(created.status).toBe(201);
 	expect(created.body.model).toBe("esmfold");
@@ -423,5 +432,10 @@ test("reports available engines and validates per-job local model", async () => 
 	const structure = await call("GET", `/api/jobs/${created.body.id}/structure`);
 	expect(structure.status).toBe(200);
 	expect(structure.body.format).toBe("pdb");
+
+	const waiting = store.create("waiting", [protein], { model: "esmfold" });
+	const patched = await call("PATCH", `/api/jobs/${waiting.id}`, { model: "protenix" });
+	expect(patched.status).toBe(400);
+	expect(patched.body.error).toContain("not installed on this server");
 	expect(structure.body.provenance.model).toBe("esmfold");
 });

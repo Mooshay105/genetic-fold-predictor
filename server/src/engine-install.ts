@@ -4,8 +4,8 @@ import { join } from "node:path";
 import { canRun } from "./config";
 import { DEFAULT_ENGINE_COMMANDS, EngineCommands } from "./engines";
 
-/** Keys in `EngineCommands` that can be installed automatically from PyPI. */
-export type ManagedEngineKey = Exclude<keyof EngineCommands, "alphafold3">;
+/** Keys in `EngineCommands` that `fold-server` can install into its own virtual environments. ESMFold needs a matching OpenFold build and a CUDA compiler, so it is installed by hand. */
+export type ManagedEngineKey = Exclude<keyof EngineCommands, "alphafold3" | "esmfold">;
 
 /** Installation specification for one PyPI-managed local folding engine. */
 export type ManagedEngineSpec = {
@@ -32,7 +32,7 @@ export type CommandRunner = (command: string, args: string[]) => Promise<Subproc
 
 /** Options for `installManagedEngines`. */
 export type InstallEnginesOptions = {
-	/** Limit installation to specific engine keys (e.g. `["boltz", "chai1"]`). */
+	/** Engines to install (e.g. `["boltz", "chai1"]`). Nothing is installed when this is empty or missing. */
 	only?: string[];
 	/** Re-run `pip install --upgrade` even when the engine is already present. */
 	upgrade?: boolean;
@@ -56,16 +56,112 @@ export type InstallEnginesReport = {
 	failed: { key: ManagedEngineKey; error: string }[];
 };
 
-/** All open-source PyPI engines managed automatically by `fold-server`. */
+/** Open-source PyPI engines `fold-server` can install on request, each into its own venv with its own PyTorch (several GB each). */
 export const MANAGED_ENGINE_SPECS: readonly ManagedEngineSpec[] = [
 	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz"] },
 	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab"] },
 	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"] },
 	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3"] },
-	{ key: "esmfold", label: "ESMFold", bin: "esm-fold", packages: ["fair-esm[esmfold]"] },
 ];
 
 const SPEC_BY_KEY = new Map<string, ManagedEngineSpec>(MANAGED_ENGINE_SPECS.map((s) => [s.key, s]));
+
+const SPEC_ALIASES: Record<string, ManagedEngineKey> = {
+	boltz1: "boltz",
+	boltz2: "boltz",
+	chai: "chai1",
+	chailab: "chai1",
+	openfold: "openfold3",
+};
+
+/**
+ * Looks up a managed engine by key, alias or model name.
+ * @param name A name such as `boltz2`, `Chai-1`, `chai_lab` or `protenix`; case, hyphens, underscores and spaces are ignored.
+ * @returns The engine's spec, or undefined when it is not managed.
+ */
+export function findManagedEngine(name: string): ManagedEngineSpec | undefined {
+	const normalized = name.toLowerCase().replace(/[-_\s]/g, "");
+	return SPEC_BY_KEY.get(SPEC_ALIASES[normalized] ?? normalized);
+}
+
+/**
+ * Lists the managed engines that are neither on `PATH` nor in a managed venv.
+ * @param dataDir `fold-server` data directory.
+ * @param probe Optional availability probe for tests.
+ * @returns Specs of the engines that are missing.
+ */
+export function missingManagedEngines(dataDir: string, probe: (command: string) => boolean = canRun): ManagedEngineSpec[] {
+	return MANAGED_ENGINE_SPECS.filter((spec) => !probe(spec.bin) && !probe(managedEngineBin(dataDir, spec)));
+}
+
+/**
+ * Turns what the user typed at the engine prompt into the engines to install.
+ * @param answer Text such as `all`, `1,3`, `chai1 protenix`, or an empty line.
+ * @param choices The engines that were offered, in the order they were numbered.
+ * @returns The chosen specs, and any words that matched nothing.
+ */
+export function parseEngineSelection(
+	answer: string,
+	choices: readonly ManagedEngineSpec[],
+): { chosen: ManagedEngineSpec[]; unknown: string[] } {
+	const words = answer
+		.toLowerCase()
+		.split(/[\s,]+/)
+		.filter(Boolean);
+	if (words.length === 0 || words.includes("none") || words.includes("n") || words.includes("no")) {
+		return { chosen: [], unknown: [] };
+	}
+	if (words.includes("all") || words.includes("a")) return { chosen: [...choices], unknown: [] };
+	const chosen: ManagedEngineSpec[] = [];
+	const unknown: string[] = [];
+	for (const word of words) {
+		const spec = /^\d+$/.test(word) ? choices[Number(word) - 1] : findManagedEngine(word);
+		if (!spec || !choices.includes(spec)) unknown.push(word);
+		else if (!chosen.includes(spec)) chosen.push(spec);
+	}
+	return { chosen, unknown };
+}
+
+/**
+ * Asks the user, on the terminal, which of the offered engines to install. Nothing is installed
+ * without an answer, and an empty answer installs nothing.
+ * @param choices Engines that are not installed yet.
+ * @param ask Reads one line of input after showing a prompt.
+ * @param log Prints a line of text.
+ * @returns The engines the user picked.
+ */
+export async function promptForEngines(
+	choices: readonly ManagedEngineSpec[],
+	ask: (question: string) => Promise<string>,
+	log: (message: string) => void,
+): Promise<ManagedEngineSpec[]> {
+	if (choices.length === 0) return [];
+	log("These folding engines are not installed. Each goes into its own Python venv with its own PyTorch,");
+	log("so expect several GB of downloads and a few minutes per engine:");
+	choices.forEach((spec, index) => log(`  ${index + 1}. ${spec.label}`));
+	for (;;) {
+		const answer = await ask("Install which? (numbers or names, 'all', or Enter for none): ");
+		const { chosen, unknown } = parseEngineSelection(answer, choices);
+		if (unknown.length === 0) return chosen;
+		log(`Not an engine in the list: ${unknown.join(", ")}`);
+	}
+}
+
+/**
+ * Reads one line from the terminal.
+ * @param question Prompt to show.
+ * @returns What the user typed.
+ */
+export async function askOnTerminal(question: string): Promise<string> {
+	const { createInterface } = await import("node:readline/promises");
+	const rl = createInterface({ input: process.stdin, output: process.stdout });
+	const closed = new Promise<string>((resolve) => rl.once("close", () => resolve("")));
+	try {
+		return await Promise.race([rl.question(question), closed]);
+	} finally {
+		rl.close();
+	}
+}
 
 /**
  * Returns the isolated venv directory for one managed engine inside `dataDir`.
@@ -109,6 +205,10 @@ export function resolveEngineCommands(
 		if (spec) {
 			const managed = managedEngineBin(dataDir, spec);
 			if (probe(managed)) return managed;
+		}
+		if (key === "esmfold") {
+			const legacy = join(dataDir, "engines", "esmfold", "bin", "esm-fold");
+			if (probe(legacy)) return legacy;
 		}
 		return fallback;
 	};
@@ -166,15 +266,9 @@ export async function installManagedEngines(
 	const python = options.python ?? "python3";
 	const upgrade = options.upgrade ?? false;
 
-	const specs = options.only && options.only.length > 0
-		? options.only
-				.map((name) => {
-					const normalized = name.toLowerCase();
-					if (normalized === "boltz2" || normalized === "boltz1") return SPEC_BY_KEY.get("boltz");
-					return SPEC_BY_KEY.get(normalized);
-				})
-				.filter((s, idx, arr): s is ManagedEngineSpec => Boolean(s) && arr.indexOf(s) === idx)
-		: [...MANAGED_ENGINE_SPECS];
+	const specs = (options.only ?? [])
+		.map(findManagedEngine)
+		.filter((spec, index, all): spec is ManagedEngineSpec => Boolean(spec) && all.indexOf(spec) === index);
 
 	const report: InstallEnginesReport = { installed: [], skipped: [], failed: [] };
 	if (specs.length === 0) return report;

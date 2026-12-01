@@ -101,3 +101,22 @@ describe("nvidia helpers", () => {
 		expect(seenHeaders?.Authorization).toBe("Bearer secret");
 	});
 });
+
+describe("error detail objects", () => {
+	test("extractNvidiaErrorDetail reads the message of an error object", () => {
+		expect(extractNvidiaErrorDetail(JSON.stringify({ error: { code: "request_too_large", message: "Too big" } }))).toBe("Too big");
+	});
+});
+
+describe("shared deadline", () => {
+	test("postNvidiaNim answers 504 without sending when the shared clock is already out of time", async () => {
+		let called = false;
+		globalThis.fetch = (async () => {
+			called = true;
+			return new Response("{}");
+		}) as typeof fetch;
+		const res = await postNvidiaNim("https://example.test/nim", {}, "secret", "demo", undefined, Date.now() - 270_000);
+		expect(res).toMatchObject({ ok: false, status: 504 });
+		expect(called).toBe(false);
+	});
+});

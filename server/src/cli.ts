@@ -9,7 +9,14 @@ import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { dataDir, loadConfig, newToken, saveConfig } from "./config";
-import { installManagedEngines, resolveEngineCommands } from "./engine-install";
+import {
+	askOnTerminal,
+	findManagedEngine,
+	installManagedEngines,
+	missingManagedEngines,
+	promptForEngines,
+	resolveEngineCommands,
+} from "./engine-install";
 import { EngineCommands, detectEngines, multiEngineRunner } from "./engines";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer, errorText } from "./log";
@@ -63,9 +70,11 @@ Usage:
   fold-server user list             List configured lab users
   fold-server user revoke <name>    Revoke a user's access token
   fold-server update [--channel stable|nightly] [--no-engines]
-                                    Install the latest release on your channel and any missing local engines
+                                    Install the latest release on your channel; on a terminal it then asks which
+                                    missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
-                                    Install or list managed local folding engines
+                                    List the folding engines, or install the named ones (boltz, chai1, protenix,
+                                    openfold3). Without names, asks on a terminal. ESMFold and AlphaFold3 are manual
   fold-server token --rotate        Make a new admin token (old admin links stop working)
 
 Options:
@@ -83,7 +92,7 @@ Options:
   --openfold3 <cmd>   The run_openfold command for OpenFold3 (default "run_openfold")
   --esmfold <cmd>     The esm-fold command for ESMFold (default "esm-fold")
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
-  --no-engines        Skip automatic Python engine installs during 'fold-server update'
+  --no-engines        Do not ask about installing folding engines during 'fold-server update'
   --model <engine>    Engine for 'fold-server submit' (${LOCAL_ENGINES.join(", ")})
   --cpu               Run predictions on the CPU instead of a GPU (much slower)
   --gpus <list>       Comma-separated GPU IDs for parallel workers (e.g. "0,1,2,3"; sets CUDA_VISIBLE_DEVICES)
@@ -244,19 +253,51 @@ async function runEnginesCommand() {
 		return;
 	}
 	if (sub === "install") {
-		const only = positionals.slice(2);
-		const report = await installManagedEngines(dir, {
-			only: only.length > 0 ? only : undefined,
-			log: (line) => console.log(line),
-		});
+		const names = positionals.slice(2);
+		const unknown = names.filter((name) => !findManagedEngine(name));
+		if (unknown.length > 0) fail(`cannot install ${unknown.join(", ")} here; installable engines: boltz, chai1, protenix, openfold3 (ESMFold and AlphaFold3 are installed by hand)`);
+		let only = names;
+		if (names.length === 0) {
+			const missing = missingManagedEngines(dir);
+			if (missing.length === 0) {
+				console.log("All installable folding engines are already installed.");
+				return;
+			}
+			if (!process.stdin.isTTY) {
+				console.log(`Not installed: ${missing.map((spec) => spec.key).join(", ")}. Run 'fold-server engines install <names>' to install some.`);
+				return;
+			}
+			only = (await promptForEngines(missing, askOnTerminal, (line) => console.log(line))).map((spec) => spec.key);
+			if (only.length === 0) {
+				console.log("Nothing installed.");
+				return;
+			}
+		}
+		const report = await installManagedEngines(dir, { only, log: (line) => console.log(line) });
 		if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
 		if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
 		if (report.failed.length > 0) {
 			console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+			process.exitCode = 1;
 		}
+		if (report.installed.length > 0) console.log("Restart fold-server so it picks up the new engines.");
 		return;
 	}
 	fail("usage: fold-server engines <install [names...]|list>");
+}
+
+async function offerEngines() {
+	if (values["no-engines"]) return;
+	const missing = missingManagedEngines(dir);
+	if (missing.length === 0) return;
+	if (!process.stdin.isTTY) {
+		console.log(`Folding engines not installed: ${missing.map((spec) => spec.key).join(", ")}. Run 'fold-server engines install' to choose some.`);
+		return;
+	}
+	const chosen = await promptForEngines(missing, askOnTerminal, (line) => console.log(line));
+	if (chosen.length === 0) return;
+	const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), log: (line) => console.log(line) });
+	if (report.failed.length > 0) console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
 }
 
 async function runUpdate() {
@@ -268,18 +309,14 @@ async function runUpdate() {
 	if (channelFlag && channelFlag !== config.channel) saveConfig(dir, { ...config, channel: channelFlag });
 	if (!release || release.version === VERSION) {
 		console.log(release || !switching ? `fold-server ${VERSION} is up to date on the ${channel} channel.` : `The ${channel} channel has no releases yet.`);
-		if (!values["no-engines"]) {
-			await installManagedEngines(dir, { log: (line) => console.log(line) });
-		}
+		await offerEngines();
 		return;
 	}
 	if (compareVersions(release.version, VERSION) < 0) console.log(`Going back to ${release.version}, which is older than ${VERSION}, the newest release on the ${channel} channel.`);
 	console.log(`Installing fold-server ${release.version} (${channel}) over ${process.execPath}...`);
 	if (release.notice) console.log(`\n${release.notice}\n`);
 	await installRelease(release, process.execPath);
-	if (!values["no-engines"]) {
-		await installManagedEngines(dir, { log: (line) => console.log(line) });
-	}
+	await offerEngines();
 	console.log(`Installed ${release.version}. Restart the server to use it (systemctl --user restart fold-server if it runs as a service).`);
 }
 
@@ -471,9 +508,6 @@ async function start() {
 			const version = await installRelease(release, process.execPath);
 			log.info(`Installed fold-server ${version}.`);
 			const urgency = mostUrgent([emergency, update?.emergency ?? 0]);
-			if (!values["no-engines"] && urgency !== 1) {
-				await installManagedEngines(dir, { log: (line) => log.info(line) });
-			}
 			const service = mainService();
 			if (service && !service.restarts) {
 				const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;

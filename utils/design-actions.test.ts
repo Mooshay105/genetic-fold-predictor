@@ -72,14 +72,13 @@ describe("bio-formats design helpers", () => {
 describe("design actions", () => {
 	test("runRfdiffusion validates inputs and returns generated backbone PDB", async () => {
 		const calls = stubFetch([
-			new Response(JSON.stringify({ output_pdb: "ATOM      1  CA  ALA A   1\nEND\n", confidence_score: 0.88 })),
+			new Response(JSON.stringify({ output_pdb: "ATOM      1  CA  ALA A   1\nEND\n", elapsed_ms: 1200 })),
 		]);
 		const res = await runRfdiffusion({ contigs: "80-120", hotspotRes: ["A50"], diffusionSteps: 40 });
 		expect(res.ok).toBe(true);
 		if (res.ok) {
 			expect(res.structure.format).toBe("pdb");
 			expect(res.structure.text).toContain("ATOM");
-			expect(res.confidenceScore).toBe(0.88);
 		}
 		expect(calls[0].url).toContain("ipd/rfdiffusion/generate");
 		expect(JSON.parse(calls[0].init?.body as string)).toEqual({
@@ -89,7 +88,9 @@ describe("design actions", () => {
 		});
 
 		expect(await runRfdiffusion({ contigs: "" })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 5 })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 51 })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 0 })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80-120", inputPdb: "A".repeat(900_001) })).toMatchObject({ ok: false, status: 400 });
 	});
 
 	test("runProteinMpnn designs sequences from backbone PDB", async () => {
@@ -124,39 +125,64 @@ describe("design actions", () => {
 		expect(await runProteinMpnn({ inputPdb: "ATOM", numSeqPerTarget: 99 })).toMatchObject({ ok: false, status: 400 });
 	});
 
-	test("runRfd4Proteina co-generates structure and sequence", async () => {
+	test("runRfd4Proteina sends an annotated mmCIF and reads designs", async () => {
 		const calls = stubFetch([
 			new Response(
 				JSON.stringify({
 					task: "generation",
-					outputs: [
+					designs: [
 						{
 							design_id: "d1",
+							replicate_index: 0,
 							sequence: "MKTAYIAKQRQ",
-							structure: "data_d1\n_atom_site.id\n",
-							aggregated_metrics: { ligand_interface: 0.9 },
+							structure: { format: "mmcif", filename: "d1.cif", content: "data_d1\n_atom_site.id\n" },
+							metrics: { "clash_metrics.frac_atoms_clashing_1p5A": 0 },
 						},
+						{ design_id: "d2", replicate_index: 1, sequence: null, structure: null },
 					],
 					warnings: ["test warning"],
 				}),
 			),
 		]);
-		const res = await runRfd4Proteina({ task: "generation", contigs: "100", numReplicates: 2 });
+		const res = await runRfd4Proteina({ task: "generation", inputCif: "data_in\n_atom_site.id\n", numReplicates: 2 });
 		expect(res.ok).toBe(true);
 		if (res.ok) {
 			expect(res.designs).toHaveLength(1);
 			expect(res.designs[0].designId).toBe("d1");
-			expect(res.designs[0].structure?.format).toBe("cif");
+			expect(res.designs[0].structure).toEqual({ text: "data_d1\n_atom_site.id\n", format: "cif" });
+			expect(res.designs[0].metrics).toEqual({ "clash_metrics.frac_atoms_clashing_1p5A": 0 });
 			expect(res.warnings).toEqual(["test warning"]);
 		}
 		expect(calls[0].url).toContain("ipd/rfd4-proteina/generative");
-		expect(await runRfd4Proteina({ task: "bad" as "generation" })).toMatchObject({ ok: false, status: 400 });
+		expect(JSON.parse(calls[0].init?.body as string)).toEqual({
+			task: "generation",
+			input: { format: "annotated_cif", file: { filename: "input.cif", content: "data_in\n_atom_site.id" } },
+			sampling: { num_replicates: 2 },
+		});
+		expect(await runRfd4Proteina({ task: "bad" as "generation", inputCif: "x" })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "  " })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "x", numReplicates: 9 })).toMatchObject({ ok: false, status: 400 });
+	});
+
+	test("design actions reject wrongly typed or oversized input without calling NVIDIA", async () => {
+		const calls = stubFetch([]);
+		const bad = (value: unknown) => value as never;
+		expect(await runRfdiffusion({ contigs: bad(5) })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80", inputPdb: bad({}) })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80", hotspotRes: bad("A50") })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80", hotspotRes: bad([1]) })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfdiffusion({ contigs: "80", hotspotRes: Array.from({ length: 201 }, () => "A1") })).toMatchObject({ ok: false, status: 400 });
+		expect(await runProteinMpnn({ inputPdb: bad(["x"]) })).toMatchObject({ ok: false, status: 400 });
+		expect(await runProteinMpnn({ inputPdb: "A".repeat(900_001) })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfd4Proteina({ task: "generation", inputCif: bad(1) })).toMatchObject({ ok: false, status: 400 });
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "A".repeat(900_001) })).toMatchObject({ ok: false, status: 400 });
+		expect(calls).toHaveLength(0);
 	});
 
 	test("returns 401 when NVIDIA_API_KEY is missing", async () => {
 		delete process.env.NVIDIA_API_KEY;
 		expect(await runRfdiffusion({ contigs: "80-100" })).toMatchObject({ ok: false, status: 401 });
 		expect(await runProteinMpnn({ inputPdb: "ATOM" })).toMatchObject({ ok: false, status: 401 });
-		expect(await runRfd4Proteina({ task: "generation" })).toMatchObject({ ok: false, status: 401 });
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_x" })).toMatchObject({ ok: false, status: 401 });
 	});
 });

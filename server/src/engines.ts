@@ -2,7 +2,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { normalizeConfidence, parseResidues } from "../../utils/confidence";
-import { JobChain } from "../../utils/fold-server-api";
+import { JobChain, wantsMsaServer } from "../../utils/fold-server-api";
 import { LOCAL_ENGINES, LocalEngine, MODEL_LABELS, validateChainsForModel } from "../../utils/models";
 import { Constraint, PredictionOptions, StructureModel } from "../../utils/types";
 import {
@@ -123,13 +123,19 @@ export function missingEngineMessage(engine: LocalEngine, command: string): stri
 	return `Could not find "${command}" for ${MODEL_LABELS[engine]}. ${INSTALL_HINTS[engine]}`;
 }
 
-function chainLetters(startIndex: number, count: number): string[] {
-	const out: string[] = [];
-	for (let i = 0; i < count; i++) {
-		const idx = startIndex + i;
-		out.push(idx < 26 ? String.fromCharCode(65 + idx) : String.fromCharCode(97 + ((idx - 26) % 26)));
+function allocateChainIds(chain: JobChain, count: number, used: Set<string>): string[] {
+	if (count === 1 && !used.has(chain.id)) {
+		used.add(chain.id);
+		return [chain.id];
 	}
-	return out;
+	const ids: string[] = [];
+	for (let i = 0; ids.length < count && i < 52; i++) {
+		const letter = i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(97 + i - 26);
+		if (used.has(letter)) continue;
+		used.add(letter);
+		ids.push(letter);
+	}
+	return ids;
 }
 
 function applyInlineModifications(chain: JobChain): string {
@@ -179,12 +185,7 @@ export function chaiArgs(
 	options: Pick<MultiEngineOptions, "accelerator" | "msaServer" | "msaServerUrl">,
 	jobOptions?: PredictionOptions,
 ): string[] {
-	const useMsa =
-		jobOptions?.msaMode === "server"
-			? true
-			: jobOptions?.msaMode === "single"
-				? false
-				: options.msaServer;
+	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
 	const args = [
 		"fold",
 		"--num-trunk-recycles",
@@ -282,7 +283,9 @@ export function toProtenixJson(name: string, chains: JobChain[], constraints?: C
 }
 
 /**
- * Builds CLI arguments for `protenix pred`.
+ * Builds CLI arguments for `protenix pred`. Protenix runs with its own recycling and diffusion
+ * settings, because the workbench always sends starting values for those that are weaker than
+ * Protenix's defaults, and it has no documented flag for the number of samples. Only the seed is passed.
  * @param jsonPath Input JSON file path.
  * @param outDir Output directory path.
  * @param options Server engine options.
@@ -295,30 +298,8 @@ export function protenixArgs(
 	options: Pick<MultiEngineOptions, "msaServer">,
 	jobOptions?: PredictionOptions,
 ): string[] {
-	const useMsa =
-		jobOptions?.msaMode === "server"
-			? true
-			: jobOptions?.msaMode === "single"
-				? false
-				: options.msaServer;
-	const args = [
-		"pred",
-		"-i",
-		jsonPath,
-		"-o",
-		outDir,
-		"--use_msa",
-		useMsa ? "true" : "false",
-	];
-	if (jobOptions?.recyclingSteps !== undefined) {
-		args.push("--cycle", String(jobOptions.recyclingSteps));
-	}
-	if (jobOptions?.samplingSteps !== undefined) {
-		args.push("--step", String(jobOptions.samplingSteps));
-	}
-	if (jobOptions?.diffusionSamples !== undefined) {
-		args.push("--sample", String(jobOptions.diffusionSamples));
-	}
+	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
+	const args = ["pred", "-i", jsonPath, "-o", outDir, "--use_msa", useMsa ? "true" : "false"];
 	if (jobOptions?.seed !== undefined) {
 		args.push("--seeds", String(jobOptions.seed));
 	}
@@ -331,7 +312,6 @@ export function protenixArgs(
  * @param chains Job chains to serialize.
  * @param useMsaServer Whether OpenFold3 should use MSAs.
  * @param msaPaths Optional per-chain custom MSA file paths.
- * @param seed Optional integer random seed.
  * @returns Pretty-printed JSON string.
  */
 export function toOpenFold3Json(
@@ -339,13 +319,11 @@ export function toOpenFold3Json(
 	chains: JobChain[],
 	useMsaServer: boolean,
 	msaPaths: Record<string, string> = {},
-	seed?: number,
 ): string {
-	let cursor = 0;
+	const used = new Set<string>();
 	const entries = chains.map((chain) => {
 		const count = Math.max(1, chain.copies ?? 1);
-		const ids = count === 1 ? [chain.id] : chainLetters(cursor, count);
-		cursor += count;
+		const ids = allocateChainIds(chain, count, used);
 		if (chain.type === "ligand") {
 			const fmt = chain.ligandFormat ?? "smiles";
 			return {
@@ -370,7 +348,6 @@ export function toOpenFold3Json(
 					use_msas: useMsaServer || Object.keys(msaPaths).length > 0,
 				},
 			},
-			...(seed !== undefined ? { seeds: [seed] } : {}),
 		},
 		null,
 		2,
@@ -378,7 +355,7 @@ export function toOpenFold3Json(
 }
 
 /**
- * Builds CLI arguments for `run_openfold predict`.
+ * Builds CLI arguments for `run_openfold predict`. The seed cannot be set per job, so it is not passed.
  * @param jsonPath Input query JSON path.
  * @param outDir Output directory path.
  * @param options Server engine options.
@@ -391,14 +368,9 @@ export function openfold3Args(
 	options: Pick<MultiEngineOptions, "msaServer">,
 	jobOptions?: PredictionOptions,
 ): string[] {
-	const useMsa =
-		jobOptions?.msaMode === "server"
-			? true
-			: jobOptions?.msaMode === "single"
-				? false
-				: options.msaServer;
+	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
 	const args = ["predict", "--query-json", jsonPath, "--output-dir", outDir];
-	if (useMsa) args.push("--use-msa-server");
+	args.push(`--use-msa-server=${useMsa ? "True" : "False"}`);
 	if (jobOptions?.diffusionSamples !== undefined) {
 		args.push("--num-diffusion-samples", String(jobOptions.diffusionSamples));
 	}
@@ -452,11 +424,11 @@ export function esmFoldArgs(
  * @returns Pretty-printed JSON string.
  */
 export function toAlphaFold3Json(name: string, chains: JobChain[], seed?: number): string {
-	let cursor = 0;
+	const used = new Set<string>();
 	const sequences = chains.map((chain) => {
 		const count = Math.max(1, chain.copies ?? 1);
-		const ids = count === 1 ? chain.id : chainLetters(cursor, count);
-		cursor += count;
+		const allocated = allocateChainIds(chain, count, used);
+		const ids = allocated.length === 1 ? allocated[0] : allocated;
 		if (chain.type === "ligand") {
 			const fmt = chain.ligandFormat ?? "smiles";
 			return {
@@ -575,15 +547,16 @@ function findConfidenceJsonNear(parentDir: string, stem: string): Record<string,
 			`${stem}_summary_confidences.json`,
 			`${stem}_confidences.json`,
 			`summary_confidence_${stem}.json`,
+			`${stem.replace(/_sample_(\d+)$/, "_summary_confidence_sample_$1")}.json`,
 		];
 		for (const candidate of preferred) {
 			if (files.includes(candidate)) {
 				return JSON.parse(readFileSync(join(parentDir, candidate), "utf8")) as Record<string, unknown>;
 			}
 		}
-		const fuzzy = files.find((f) => /confidence/i.test(f) && (f.includes(stem) || /summary|aggregated/i.test(f)));
-		if (fuzzy) {
-			return JSON.parse(readFileSync(join(parentDir, fuzzy), "utf8")) as Record<string, unknown>;
+		const summaries = files.filter((f) => /confidence/i.test(f) && /summary|aggregated/i.test(f));
+		if (summaries.length === 1) {
+			return JSON.parse(readFileSync(join(parentDir, summaries[0]), "utf8")) as Record<string, unknown>;
 		}
 	} catch {}
 	return undefined;
@@ -692,12 +665,7 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 				}
 			}
 
-			const useMsa =
-				extra?.options?.msaMode === "server"
-					? true
-					: extra?.options?.msaMode === "single"
-						? false
-						: options.msaServer;
+			const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
 
 			let cliArgs: string[];
 			if (engine === "chai1") {
@@ -710,7 +678,7 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 				cliArgs = protenixArgs(jsonPath, outDir, options, extra?.options);
 			} else if (engine === "openfold3") {
 				const jsonPath = join(dir, `${id}.json`);
-				writeFileSync(jsonPath, toOpenFold3Json(id, chains, useMsa, msaPaths, extra?.options?.seed));
+				writeFileSync(jsonPath, toOpenFold3Json(id, chains, useMsa, msaPaths));
 				cliArgs = openfold3Args(jsonPath, outDir, options, extra?.options);
 			} else if (engine === "esmfold") {
 				const fastaPath = join(dir, `${id}.fasta`);

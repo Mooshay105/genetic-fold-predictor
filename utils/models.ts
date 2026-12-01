@@ -191,6 +191,29 @@ export function isLocalEngine(value: unknown): value is LocalEngine {
 }
 
 /**
+ * Explains how to get an engine onto a fold-server, which differs by engine.
+ * @param engine The engine that is missing.
+ * @returns A sentence for an error message.
+ */
+export function engineInstallHint(engine: LocalEngine): string {
+	if (engine === "esmfold" || engine === "alphafold3") {
+		return `${MODEL_LABELS[engine]} is set up by hand, not by "fold-server engines install": install it yourself, then start fold-server with --${engine === "esmfold" ? "esmfold" : "alphafold3"} <command> (see the Docs page).`;
+	}
+	return 'Install it with "fold-server engines install" on that machine, then restart fold-server.';
+}
+
+/**
+ * Tells whether a fold-server is known to lack an engine. Servers that do not report their engines
+ * (older versions) are given the benefit of the doubt.
+ * @param engine The engine a job would use.
+ * @param available The engines the server reported, if it reported any.
+ * @returns True when the server reported its engines and `engine` is not one of them.
+ */
+export function engineMissing(engine: LocalEngine, available: readonly LocalEngine[] | undefined): boolean {
+	return available !== undefined && !available.includes(engine);
+}
+
+/**
  * Validates whether the given chains are compatible with a prediction model's capabilities.
  * @param model Target prediction model.
  * @param chains Chains to check.
@@ -198,13 +221,16 @@ export function isLocalEngine(value: unknown): value is LocalEngine {
  */
 export function validateChainsForModel(
 	model: PredictionModel,
-	chains: readonly { type: MoleculeType; sequence: string; copies?: number }[],
+	chains: readonly { type: MoleculeType; sequence: string; copies?: number; ligandFormat?: string }[],
 ): string | null {
 	const spec = MODEL_CATALOG[model];
 	const unsupported = chains.find((c) => !spec.supportedMolecules.includes(c.type));
 	if (unsupported) {
 		const allowed = spec.supportedMolecules.join(", ");
 		return `${spec.label} only supports ${allowed} chains (not ${unsupported.type}).`;
+	}
+	if (model === "chai1" && chains.some((c) => c.type === "ligand" && c.ligandFormat === "ccd")) {
+		return "Chai-1 takes ligands as SMILES only (not CCD codes).";
 	}
 	const totalCopies = chains.reduce((sum, c) => sum + Math.max(1, c.copies ?? 1), 0);
 	if (spec.maxChains !== undefined && totalCopies > spec.maxChains) {

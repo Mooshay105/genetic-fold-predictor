@@ -17,11 +17,13 @@ curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/
 ```
 
 This downloads the latest full release for Linux or macOS (x64 or arm64), checks its
-SHA-256, puts `fold-server` in `~/.local/bin`, and runs `fold-server engines install`
-to set up isolated Python virtual environments under `~/.local/share/fold-server/engines/`
-for the open-source engines (**Boltz**, **Chai-1**, **Protenix**, **OpenFold3**, and **ESMFold**).
+SHA-256, puts `fold-server` in `~/.local/bin`, and then, if it has a terminal to ask on,
+runs `fold-server engines install`, which asks which engines you want. Nothing is
+installed without your answer. Each engine goes into its own Python virtual
+environment under `~/.local/share/fold-server/engines/` with its own PyTorch, so
+expect several GB of downloads per engine.
 
-Pass `--no-engines` if you want to skip automatic Python installs and manage your own environments:
+Pass `--no-engines` to skip the question and manage your own environments:
 
 ```sh
 curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
@@ -39,32 +41,34 @@ ones take hours.
 
 ## Local engines
 
-`fold-server` automatically discovers engines in this order:
+`fold-server` finds engines when it starts, in this order (restart it after installing one):
 1. An explicit CLI flag (`--boltz`, `--chai`, `--protenix`, `--openfold3`, `--esmfold`, `--alphafold3`).
 2. The executable on your `PATH`.
 3. The managed virtual environment under `<dataDir>/engines/<engine>/bin/`.
 
-| Engine | Package / Command | Auto-installed | Notes |
-| ------ | ----------------- | -------------- | ----- |
-| **Boltz-2 & Boltz-1** | `boltz` (`boltz`) | Yes | Proteins, DNA, RNA, ligands, affinity (Boltz-2), constraints, templates |
-| **Chai-1** | `chai_lab` (`chai-lab`) | Yes | Proteins, DNA, RNA, ligands, modified residues |
-| **Protenix** | `protenix` (`protenix`) | Yes | Open AlphaFold3 reproduction (proteins, DNA, RNA, ligands) |
-| **OpenFold3** | `openfold3` (`run_openfold`) | Yes | Open AlphaFold3-style complex prediction |
-| **ESMFold** | `fair-esm[esmfold]` (`esm-fold`) | Yes | Fast protein folding without MSA (may require CUDA/`nvcc` to build) |
-| **AlphaFold3** | local runner (`alphafold3`) | No | Requires approved DeepMind weights; pass `--alphafold3 <cmd>` |
+| Engine | Package / Command | `engines install` | Notes |
+| ------ | ----------------- | ----------------- | ----- |
+| **Boltz-2 & Boltz-1** | `boltz` (`boltz`) | Yes, on request | Proteins, DNA, RNA, ligands, affinity (Boltz-2), constraints, templates |
+| **Chai-1** | `chai_lab` (`chai-lab`) | Yes, on request | Proteins, DNA, RNA, ligands (SMILES only) |
+| **Protenix** | `protenix` (`protenix`) | Yes, on request | Open AlphaFold3 reproduction (proteins, DNA, RNA, ligands) |
+| **OpenFold3** | `openfold3` (`run_openfold`) | Yes, on request | Open AlphaFold3-style complex prediction; run `setup_openfold` once to download its weights |
+| **ESMFold** | `fair-esm[esmfold]` (`esm-fold`) | No | Fast protein folding without MSA. Install by hand: it needs a matching OpenFold build, a CUDA compiler (`nvcc`) and an older Python, then pass `--esmfold <path>` |
+| **AlphaFold3** | your own wrapper | No | Needs approved DeepMind weights. AlphaFold3 has no installed command: write a script that runs `python run_alphafold.py --model_dir=... --db_dir=... "$@"` and pass it as `--alphafold3 <script>`; fold-server adds `--json_path` and `--output_dir` |
 
 Manage engines at any time:
 
 ```sh
 fold-server engines list                 # show which engines are detected
-fold-server engines install              # install all missing open-source engines
-fold-server engines install chai1 boltz  # install specific engines only
+fold-server engines install              # asks which missing engines to install (needs a terminal)
+fold-server engines install chai1 boltz  # install the named engines without asking
 ```
 
 Each engine is installed into its own isolated virtual environment so conflicting
-PyTorch or dependency versions never interfere. If one optional engine fails to
-build on your machine (for example `fair-esm[esmfold]` without `nvcc`), the rest
-still install normally. Model weights download automatically on first use.
+PyTorch or dependency versions never interfere. If one engine fails to install, the
+others still do. Weights are fetched by each engine itself; check its own documentation
+for the first run. The Protenix, Chai-1 and OpenFold3 command lines follow their published
+documentation but have not been run against every version, so if a job fails, the
+job's error shows the engine's own output.
 
 ## Releases and channels
 
@@ -92,10 +96,12 @@ it; `start --channel <name>` also sets it. Settings > Fold servers shows the cha
 
 On the site, open **Settings > Fold servers** (as an admin of the organization
 the server belongs to) and press **Update and restart** under the server. It
-installs the new version and any missing managed engines; if a job is running,
+installs the new version (never new engines: those are only installed when you ask
+on the command line); if a job is running,
 it lets that job finish, starts nothing new, then restarts into the new version
-and carries on with the queue. Or run `fold-server update` (add `--no-engines`
-to skip Python engine installs) and restart the server yourself. Running the
+and carries on with the queue. Or run `fold-server update` and restart the server
+yourself; on a terminal it then asks about missing engines (add `--no-engines` to
+skip the question). Running the
 install script again also updates and restarts the service if one is running.
 Updates check the download against the release's `SHA256SUMS` and only replace
 the binary once the new one runs.
@@ -177,7 +183,7 @@ devices. Allow it in the site's permissions.
 | `fold-server start`                    | Start the server and print the link                               |
 | `fold-server link`                     | Print the link again                                              |
 | `fold-server engines list`             | Show detected and missing local folding engines                   |
-| `fold-server engines install [names]`  | Install missing open-source engines into isolated venvs           |
+| `fold-server engines install [names]`  | Install the named engines into isolated venvs, or ask which       |
 | `fold-server jobs`                     | List jobs, status, owner, and confidence metrics in the terminal  |
 | `fold-server submit <file>`            | Queue a `.fasta`/`.fa` or Boltz `.yaml` file (`--model <engine>`) |
 | `fold-server cancel <id>`              | Cancel a queued or running job                                    |
@@ -186,7 +192,7 @@ devices. Allow it in the site's permissions.
 | `fold-server user add <name>`          | Issue a per-user bearer token and shareable connection link       |
 | `fold-server user list`                | List configured lab user names                                    |
 | `fold-server user revoke <name>`       | Revoke a user's bearer token                                      |
-| `fold-server update`                   | Install the latest release and missing engines (`--no-engines`)   |
+| `fold-server update`                   | Install the latest release, then ask about missing engines        |
 | `fold-server token --rotate`           | Make a new admin access token                                     |
 
 | Option                   | Default                        | Meaning                                                                                   |
@@ -194,7 +200,7 @@ devices. Allow it in the site's permissions.
 | `--port`                 | `8765`                         | Port for the API the site talks to                                                        |
 | `--host`                 | `127.0.0.1`                    | Address for the API                                                                       |
 | `--no-emergency-updates` | off                            | Do not install emergency releases by themselves                                           |
-| `--no-engines`           | off                            | Skip automatic Python engine installs during `update`                                     |
+| `--no-engines`           | off                            | Do not ask about installing engines during `update`                                       |
 | `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                             |
 | `--public-url`           |                                | https URL a tunnel gives the server, used in the link and remembered                      |
 | `--origin`               |                                | Extra site origin allowed by CORS (repeatable)                                            |

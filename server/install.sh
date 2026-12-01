@@ -17,7 +17,7 @@ Usage: install.sh [--service] [--dir <folder>] [--no-engines]
                   Options for the server come from FOLD_SERVER_ARGS, for example
                   FOLD_SERVER_ARGS="--cpu --public-url https://imac.example.ts.net"
   --dir <folder>  Where to put the binary (default ~/.local/bin)
-  --no-engines    Skip automatic installation of Python folding engines
+  --no-engines    Do not ask about installing Python folding engines
 
 Run it again at any time to update to the latest release.
 EOF
@@ -95,8 +95,11 @@ mv -f "$staged" "$INSTALL_DIR/fold-server"
 say "Installed fold-server $version to $INSTALL_DIR/fold-server"
 
 if [ "$NO_ENGINES" = 0 ] && [ "${FOLD_SERVER_SKIP_ENGINES:-0}" != 1 ]; then
-	say "Checking and installing local folding engines..."
-	"$INSTALL_DIR/fold-server" engines install || say "Warning: some folding engines could not be installed automatically. Run '$INSTALL_DIR/fold-server engines install' later to retry."
+	if (: </dev/tty) 2>/dev/null; then
+		"$INSTALL_DIR/fold-server" engines install </dev/tty || say "Some folding engines could not be installed. Run '$INSTALL_DIR/fold-server engines install' to try again."
+	else
+		say "No terminal to ask on, so no folding engines were installed. Run '$INSTALL_DIR/fold-server engines install' to choose some."
+	fi
 fi
 
 case ":$PATH:" in
@@ -141,9 +144,19 @@ elif [ "$os" = linux ] && command -v systemctl >/dev/null 2>&1 \
 	systemctl --user restart fold-server.service && say "Restarted the running fold-server service."
 fi
 
-if [ "$NO_ENGINES" = 1 ] && ! command -v boltz >/dev/null 2>&1; then
+have_engine=0
+for pair in boltz:boltz chai1:chai-lab protenix:protenix openfold3:run_openfold esmfold:esm-fold; do
+	key="${pair%%:*}"
+	bin="${pair#*:}"
+	if command -v "$bin" >/dev/null 2>&1 || [ -x "${XDG_DATA_HOME:-$HOME/.local/share}/fold-server/engines/$key/bin/$bin" ]; then
+		have_engine=1
+	fi
+done
+if [ "$have_engine" = 0 ]; then
 	say ""
-	say "Skipped engine installation (--no-engines). Run '$INSTALL_DIR/fold-server engines install' to install Boltz, Chai-1, Protenix, OpenFold3, and ESMFold."
+	say "No folding engine was found in the usual places, so fold-server may not be able to fold anything yet."
+	say "See which it can use with '$INSTALL_DIR/fold-server engines list' and install some with:"
+	say "  $INSTALL_DIR/fold-server engines install"
 fi
 
 say ""

@@ -242,7 +242,7 @@ export function AdvancedDialog({
 							<option value="server">MMseqs2 MSA server (ColabFold / local fold-server MSA)</option>
 						</select>
 						<span className="text-xs text-secondary-font-color">
-							Note: NVIDIA MSA Search sends protein sequences to NVIDIA&apos;s API, and Cloud MMseqs2 sends them to api.colabfold.com. Enable Private / Local-only mode + a self-hosted{" "}
+							Note: NVIDIA MSA Search only works for NVIDIA Cloud runs; a fold-server job ignores it and uses the server&apos;s own MSA setting. It sends protein sequences to NVIDIA&apos;s API, and Cloud MMseqs2 sends them to api.colabfold.com. Enable Private / Local-only mode + a self-hosted{" "}
 							<code>fold-server --msa-server-url</code> to keep proprietary sequences on-premise.
 						</span>
 					</label>

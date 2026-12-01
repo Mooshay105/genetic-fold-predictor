@@ -15,7 +15,7 @@ type EngineDoc = {
 	packageName: string;
 	/** CLI override flag on `fold-server start`. */
 	flag: string;
-	/** Whether `install.sh` and `fold-server update` install it automatically. */
+	/** Whether `fold-server engines install` can set it up. */
 	autoInstall: string;
 	/** Short summary of capabilities and requirements. */
 	notes: string;
@@ -44,43 +44,43 @@ const LOCAL_ENGINE_DOCS: readonly EngineDoc[] = [
 		name: "Boltz-2 & Boltz-1",
 		packageName: "boltz (boltz)",
 		flag: "--boltz",
-		autoInstall: "Yes",
+		autoInstall: "On request",
 		notes: "Proteins, DNA, RNA, ligands, binding affinity (Boltz-2), pocket/bond constraints, and templates.",
 	},
 	{
 		name: "Chai-1",
 		packageName: "chai_lab (chai-lab)",
 		flag: "--chai",
-		autoInstall: "Yes",
-		notes: "Apache 2.0 multi-modal folding for proteins, DNA, RNA, ligands, and modified residues.",
+		autoInstall: "On request",
+		notes: "Apache 2.0 multi-modal folding for proteins, DNA, RNA, and ligands (SMILES only).",
 	},
 	{
 		name: "Protenix",
 		packageName: "protenix (protenix)",
 		flag: "--protenix",
-		autoInstall: "Yes",
+		autoInstall: "On request",
 		notes: "ByteDance open AlphaFold3 reproduction supporting proteins, nucleic acids, ligands, and covalent bonds.",
 	},
 	{
 		name: "OpenFold3",
 		packageName: "openfold3 (run_openfold)",
 		flag: "--openfold3",
-		autoInstall: "Yes",
-		notes: "Open AlphaFold3-style complex prediction for proteins, DNA, RNA, and small-molecule ligands.",
+		autoInstall: "On request",
+		notes: "Open AlphaFold3-style complex prediction for proteins, DNA, RNA, and small-molecule ligands. Run setup_openfold once to download its weights.",
 	},
 	{
 		name: "ESMFold",
 		packageName: "fair-esm[esmfold] (esm-fold)",
 		flag: "--esmfold",
-		autoInstall: "Yes",
-		notes: "Fast language-model protein folding with no MSA required (may require CUDA/nvcc to compile).",
+		autoInstall: "Manual",
+		notes: "Fast language-model protein folding with no MSA required. Needs a matching OpenFold build, a CUDA compiler and an older Python, so install it yourself and pass --esmfold.",
 	},
 	{
 		name: "AlphaFold3",
 		packageName: "alphafold3",
 		flag: "--alphafold3",
 		autoInstall: "Manual",
-		notes: "Requires your own approved Google DeepMind weights and local runner command.",
+		notes: "Needs your own approved Google DeepMind weights. It has no installed command: pass --alphafold3 a script that runs python run_alphafold.py with your --model_dir and --db_dir.",
 	},
 ];
 
@@ -88,13 +88,13 @@ const COMMAND_DOCS: readonly CommandDoc[] = [
 	{ command: "fold-server start", summary: "Start the server and print its connection link" },
 	{ command: "fold-server link", summary: "Print the admin connection link again" },
 	{ command: "fold-server engines list", summary: "Show which local folding engines are installed or missing" },
-	{ command: "fold-server engines install [names...]", summary: "Install missing open-source engines into isolated venvs" },
+	{ command: "fold-server engines install [names...]", summary: "Install the named engines into isolated venvs, or ask which ones" },
 	{ command: "fold-server jobs", summary: "List queued, running, and completed jobs in the terminal" },
 	{ command: "fold-server submit <file> [--model <engine>]", summary: "Queue a .fasta or Boltz .yaml file directly from the CLI" },
 	{ command: "fold-server export <id> [out.zip]", summary: "Export a completed job as a reproducible ZIP bundle" },
 	{ command: "fold-server cancel <id> / retry <id>", summary: "Cancel a running/queued job or requeue a failed one" },
 	{ command: "fold-server user add|list|revoke <name>", summary: "Create, inspect, or revoke per-user bearer links" },
-	{ command: "fold-server update [--channel stable|nightly]", summary: "Update fold-server and install any missing managed engines" },
+	{ command: "fold-server update [--channel stable|nightly]", summary: "Update fold-server, then ask about any missing engines" },
 	{ command: "fold-server token --rotate", summary: "Generate a new admin access token and invalidate old links" },
 ];
 
@@ -106,7 +106,7 @@ const OPTION_DOCS: readonly OptionDoc[] = [
 	{ flag: "--cpu", defaultValue: "off", meaning: "Run local engines on CPU instead of GPU (much slower)" },
 	{ flag: "--max-memory <size>", defaultValue: "75%", meaning: "Linux systemd RAM cap per job (overflow swaps instead of killing the server)" },
 	{ flag: "--msa-server / --msa-server-url", defaultValue: "off", meaning: "Use public ColabFold or a private local MMseqs2 MSA server by default" },
-	{ flag: "--no-engines", defaultValue: "off", meaning: "Skip automatic Python engine installs during install.sh or fold-server update" },
+	{ flag: "--no-engines", defaultValue: "off", meaning: "Do not ask about installing Python engines during install.sh or fold-server update" },
 	{ flag: "--channel <stable|nightly>", defaultValue: "current", meaning: "Switch update channel between prod full releases and main nightly builds" },
 	{ flag: "--data-dir <dir>", defaultValue: "~/.local/share/fold-server", meaning: "Directory storing jobs, results, tokens, and managed engine venvs" },
 ];
@@ -124,7 +124,7 @@ export default function DocsPage() {
 				</p>
 			</div>
 
-			<section id="cloud" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_1fr]">
+			<section id="cloud" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Cloud models &amp; design</h2>
 					<p className="text-secondary-font-color">Ready in the browser with no local setup.</p>
@@ -138,7 +138,7 @@ export default function DocsPage() {
 					<ul className="grid gap-3 sm:grid-cols-3">
 						<li className="border-l-2 border-line pl-3 flex flex-col gap-0.5">
 							<span className="font-bold">RFdiffusion</span>
-							<span className="text-sm text-secondary-font-color">De novo protein backbones, motif scaffolding, and binder design.</span>
+							<span className="text-sm text-secondary-font-color">De novo protein backbones, motif scaffolding, and binder design (up to 50 diffusion steps).</span>
 						</li>
 						<li className="border-l-2 border-line pl-3 flex flex-col gap-0.5">
 							<span className="font-bold">ProteinMPNN</span>
@@ -146,7 +146,7 @@ export default function DocsPage() {
 						</li>
 						<li className="border-l-2 border-line pl-3 flex flex-col gap-0.5">
 							<span className="font-bold">RFD4-Proteina</span>
-							<span className="text-sm text-secondary-font-color">Joint all-atom structure and sequence co-generation.</span>
+							<span className="text-sm text-secondary-font-color">Structure and sequence generation together. It needs an annotated mmCIF input file.</span>
 						</li>
 					</ul>
 					<p className="text-sm text-secondary-font-color">
@@ -155,7 +155,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="install" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_1fr]">
+			<section id="install" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Install fold-server</h2>
 					<p className="text-secondary-font-color">Linux &amp; macOS (x64 and arm64).</p>
@@ -163,8 +163,9 @@ export default function DocsPage() {
 				<div className="flex flex-col gap-3">
 					<p>
 						Run the installer on the computer with your GPU (or CPU). It verifies the release checksum, installs{" "}
-						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and automatically sets up isolated Python virtual environments under{" "}
-						<code className="font-mono">~/.local/share/fold-server/engines/</code> for each open-source engine.
+						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and then asks which folding engines you want. Each one you choose gets its own
+						Python virtual environment under <code className="font-mono">~/.local/share/fold-server/engines/</code> with its own PyTorch,
+						so expect several GB of downloads per engine. Nothing is installed without your answer.
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
 					<p className="text-sm text-secondary-font-color">
@@ -172,13 +173,13 @@ export default function DocsPage() {
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \\\n  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service`}</pre>
 					<p className="text-sm text-secondary-font-color">
-						Pass <code className="font-mono">--no-engines</code> to install only the binary and manage Python environments yourself:
+						Pass <code className="font-mono">--no-engines</code> to skip the question and manage Python environments yourself:
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines`}</pre>
 				</div>
 			</section>
 
-			<section id="engines" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_1fr]">
+			<section id="engines" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Local engines</h2>
 					<p className="text-secondary-font-color">Isolated venvs so dependencies never clash.</p>
@@ -186,7 +187,8 @@ export default function DocsPage() {
 				<div className="flex flex-col gap-3">
 					<p>
 						At startup, <code className="font-mono">fold-server</code> checks explicit CLI flags first, then <code className="font-mono">PATH</code>, then its managed virtual environments in{" "}
-						<code className="font-mono">&lt;dataDir&gt;/engines/</code>. Model weights download automatically the first time an engine runs.
+						<code className="font-mono">&lt;dataDir&gt;/engines/</code>. It looks again each time it starts, so restart it after installing an engine.
+						Engines fetch their own weights; see each project for its first-run steps.
 					</p>
 					<div className="overflow-x-auto border border-line/30 rounded-lg">
 						<table className="w-full text-sm">
@@ -216,7 +218,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="connect" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_1fr]">
+			<section id="connect" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Connect &amp; share</h2>
 					<p className="text-secondary-font-color">Personal use or shared lab organizations.</p>
@@ -241,21 +243,21 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="update" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_1fr]">
+			<section id="update" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Updating</h2>
 					<p className="text-secondary-font-color">In-app updates and release channels.</p>
 				</div>
 				<div className="flex flex-col gap-3">
 					<p>
-						Organization admins can click <strong>Update and restart</strong> in <em>Settings &gt; Fold servers</em>, or run{" "}
-						<code className="font-mono">fold-server update</code> on the machine. Updating verifies the SHA-256 checksum, replaces the binary, installs any missing managed engines, waits for a running job to finish, and restarts cleanly.
+						Organization admins can click <strong>Update and restart</strong> in <em>Settings &gt; Fold servers</em>. It verifies the SHA-256 checksum, replaces the binary, waits for a running job to finish, and restarts cleanly. It never installs engines. Or run{" "}
+						<code className="font-mono">fold-server update</code> on the machine: it replaces the binary (you restart the server yourself), then on a terminal asks whether to install any missing engines. Pass <code className="font-mono">--no-engines</code> to skip that question.
 					</p>
 					<pre className={codeCls}>{`fold-server update                     # latest release on current channel\nfold-server update --channel nightly   # switch to main nightly prereleases\nfold-server update --channel stable    # switch back to prod full releases`}</pre>
 				</div>
 			</section>
 
-			<section id="reference" className="grid gap-4 py-8 md:grid-cols-[14rem_1fr]">
+			<section id="reference" className="grid gap-4 py-8 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">CLI reference</h2>
 					<p className="text-secondary-font-color">Common commands and startup flags.</p>
