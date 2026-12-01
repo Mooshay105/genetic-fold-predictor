@@ -422,7 +422,11 @@ async function start() {
 	}
 	const channel = config.channel ?? channelOf(VERSION);
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
-	const engineCommands = resolveEngineCommands(dir, explicitEngineOverrides());
+	const overrides = explicitEngineOverrides();
+	const engineCommands = resolveEngineCommands(dir, overrides);
+	for (const [key, command] of Object.entries(overrides) as [keyof EngineCommands, string][]) {
+		if (engineCommands[key] !== command) log.info(`Warning: the ${key} command "${command}" from the command line does not run; using ${engineCommands[key]} instead.`);
+	}
 	const detected = detectEngines(engineCommands);
 	const boltzFound = detected.status.boltz2.found;
 	if (detected.available.length === 0) {

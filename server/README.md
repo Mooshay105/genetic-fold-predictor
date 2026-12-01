@@ -42,7 +42,7 @@ ones take hours.
 ## Local engines
 
 `fold-server` finds engines when it starts, in this order (restart it after installing one):
-1. An explicit CLI flag (`--boltz`, `--chai`, `--protenix`, `--openfold3`, `--esmfold`, `--alphafold3`).
+1. An explicit CLI flag (`--boltz`, `--chai`, `--protenix`, `--openfold3`, `--esmfold`, `--alphafold3`). If the command it names does not run, fold-server logs a warning and tries the next two places.
 2. The executable on your `PATH`.
 3. The managed virtual environment under `<dataDir>/engines/<engine>/bin/`.
 
@@ -66,7 +66,8 @@ fold-server engines install chai1 boltz  # install the named engines without ask
 Each engine is installed into its own isolated virtual environment so conflicting
 PyTorch or dependency versions never interfere. The engines' published requirements need an
 older Python than current Linux releases ship: Boltz and Chai-1 need Python 3.10 to 3.12,
-Protenix 3.11 to 3.13 and OpenFold3 3.12 or 3.13. `engines install` uses the newest
+Protenix exactly 3.11 (it pins `scikit-learn-extra`, which has wheels only up to 3.11, and a NumPy
+that needs 3.11 or newer) and OpenFold3 3.12 or 3.13. `engines install` uses the newest
 `python3.X` on your `PATH` that the engine supports, then `python3`, and refuses an
 unsupported version instead of letting pip build old packages from source. If your system
 Python is too new, install Python 3.12 (for example `uv python install 3.12`) or pass
