@@ -49,6 +49,14 @@ import {
 	loadRunHistory,
 	summarizeConfidence,
 } from "@/utils/history";
+import {
+	LocalEngine,
+	MODEL_CATALOG,
+	MODEL_LABELS,
+	isCloudModel,
+	isLocalEngine,
+	validateChainsForModel,
+} from "@/utils/models";
 import { fetchPdbEntry, fetchPdbStructure } from "@/utils/pdb";
 import { alignStructures } from "@/utils/structure-analysis";
 import {
@@ -95,11 +103,7 @@ export type RunInfo = {
 	model: Model;
 };
 
-/** Display names of the prediction models. */
-export const MODEL_LABELS: Record<Model, string> = {
-	boltz2: "Boltz-2",
-	openfold3: "OpenFold3",
-};
+export { MODEL_LABELS };
 
 function toJobChains(inputs: PredictionInput[]): JobChain[] {
 	return relabelChains(inputs).map((input) => ({
@@ -213,6 +217,7 @@ export function usePredictor() {
 	const [searchOpen, setSearchOpen] = useState(false);
 	const [advancedOpen, setAdvancedOpen] = useState(false);
 	const [batchOpen, setBatchOpen] = useState(false);
+	const [designOpen, setDesignOpen] = useState(false);
 	const [viewerStyle, setViewerStyle] = useState<ViewerStyle>(DEFAULT_VIEWER_STYLE);
 	const [hiddenChains, setHiddenChains] = useState<string[]>([]);
 	const [highlight, setHighlight] = useState<HighlightSelection | null>(null);
@@ -268,7 +273,9 @@ export function usePredictor() {
 	);
 	const isSingleSequenceWarning =
 		hasProteinWithoutCustomMsa &&
+		MODEL_CATALOG[model].supportsMsa &&
 		options.msaMode !== "server" &&
+		options.msaMode !== "nvidia" &&
 		!(localOnly && connection && server.info?.msaMode && server.info.msaMode !== "none");
 
 	const resetViewerAnnotations = useCallback(() => {
@@ -491,11 +498,18 @@ export function usePredictor() {
 	}, [inputs]);
 
 	const queueChains = useCallback(
-		async (chains: PredictionInput[], reason: string) => {
+		async (chains: PredictionInput[], reason: string, engineOverride?: LocalEngine) => {
 			if (!connection) return false;
+			const targetEngine: LocalEngine = engineOverride ?? (isLocalEngine(model) ? model : "boltz2");
+			const compatibility = validateChainsForModel(targetEngine, chains);
+			if (compatibility) {
+				setError(`${reason}${compatibility}`);
+				return false;
+			}
 			try {
 				const job = await createJob(connection, {
 					name: jobName(name),
+					model: targetEngine,
 					chains: toJobChains(chains),
 					options,
 					...(constraints.length > 0 ? { constraints } : {}),
@@ -503,7 +517,7 @@ export function usePredictor() {
 				});
 				const ahead = job.position ?? 0;
 				setNotice(
-					`${reason}Queued "${job.name}" on your fold server${ahead > 0 ? ` behind ${ahead} other job${ahead === 1 ? "" : "s"}` : ""}. Open My server to check on it or edit it.`,
+					`${reason}Queued "${job.name}" (${MODEL_LABELS[targetEngine]}) on your fold server${ahead > 0 ? ` behind ${ahead} other job${ahead === 1 ? "" : "s"}` : ""}. Open Jobs to check on it or edit it.`,
 				);
 				refreshServer();
 				return true;
@@ -512,15 +526,16 @@ export function usePredictor() {
 				return false;
 			}
 		},
-		[connection, name, options, constraints, templates, refreshServer],
+		[connection, model, name, options, constraints, templates, refreshServer],
 	);
 
 	const submitBatchJobs = useCallback(
 		async (jobs: BatchJobSpec[]) => {
 			if (!connection) {
-				setError("Connect your fold server (My server) to queue batch screening jobs.");
+				setError("Connect your fold server (Settings > Fold servers) to queue batch screening jobs.");
 				return false;
 			}
+			const targetEngine: LocalEngine = isLocalEngine(model) ? model : "boltz2";
 			setServerBusy(true);
 			setError("");
 			let queued = 0;
@@ -528,12 +543,13 @@ export function usePredictor() {
 				for (const spec of jobs) {
 					await createJob(connection, {
 						name: jobName(spec.name),
+						model: targetEngine,
 						chains: spec.chains,
 						options,
 					});
 					queued++;
 				}
-				setNotice(`Queued ${queued} batch job${queued === 1 ? "" : "s"} on your fold server.`);
+				setNotice(`Queued ${queued} batch job${queued === 1 ? "" : "s"} (${MODEL_LABELS[targetEngine]}) on your fold server.`);
 				refreshServer();
 				setBatchOpen(false);
 				return true;
@@ -545,7 +561,7 @@ export function usePredictor() {
 				setServerBusy(false);
 			}
 		},
-		[connection, options, refreshServer],
+		[connection, model, options, refreshServer],
 	);
 
 	const cancelCloudPrediction = useCallback(() => {
@@ -560,14 +576,34 @@ export function usePredictor() {
 		setError("");
 		setNotice("");
 
-		// Strict Private / Local-only mode: NEVER send sequences to NVIDIA cloud!
+		const modelCompatibility = validateChainsForModel(model, chains);
+		if (modelCompatibility) {
+			setError(modelCompatibility);
+			return;
+		}
+
 		if (localOnly) {
 			if (!connection) {
 				setError("Private / Local-only mode is enabled, but no fold server is connected. Connect your fold server or turn off Local-only mode.");
 				return;
 			}
+			if (!isLocalEngine(model)) {
+				setError(`${MODEL_LABELS[model]} runs only on NVIDIA Cloud. Pick a local fold-server model (such as Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3) or turn off Private mode.`);
+				return;
+			}
 			setServerBusy(true);
-			await queueChains(chains, "Private mode: ");
+			await queueChains(chains, "Private mode: ", model);
+			setServerBusy(false);
+			return;
+		}
+
+		if (!isCloudModel(model)) {
+			if (!connection) {
+				setError(`${MODEL_LABELS[model]} runs on your local fold-server. Connect a fold-server in Settings > Fold servers to queue it.`);
+				return;
+			}
+			setServerBusy(true);
+			await queueChains(chains, "", model);
 			setServerBusy(false);
 			return;
 		}
@@ -576,18 +612,18 @@ export function usePredictor() {
 		setLoading(true);
 		const started = performance.now();
 		const fallBack = async (reason: string, noServerError: string) => {
-			if (connection) await queueChains(chains, reason);
+			if (connection) await queueChains(chains, reason, isLocalEngine(model) ? model : "boltz2");
 			else setError(noServerError);
 		};
 		try {
 			if (templates.length > 0) {
 				const reason = "Structural templates are only supported by local Boltz-2 on your fold server. ";
-				await fallBack(reason, `${reason}Connect your own fold server (My server) to queue it there.`);
+				await fallBack(reason, `${reason}Connect your own fold server in Settings to queue it there.`);
 				return;
 			}
 			if (exceedsApiLimits(chains)) {
 				const reason = `This is too big for NVIDIA's API (at most ${API_MAX_CHAINS} chains of ${API_MAX_CHAIN_LENGTH} residues). `;
-				await fallBack(reason, `${reason}Connect your own fold server (My server) to queue it there.`);
+				await fallBack(reason, `${reason}Connect your own fold server in Settings to queue it there.`);
 				return;
 			}
 			const result = await predictStructure(
@@ -612,7 +648,6 @@ export function usePredictor() {
 					options,
 				};
 				loadModelsResult(nextModels, nextProv, { durationMs, chains: totalChainCopies(chains), model }, null);
-				// Persist to local browser history so cloud predictions survive page refresh
 				const record: LocalRunRecord = {
 					id: `run-${Date.now()}`,
 					name: jobName(name),
@@ -681,6 +716,7 @@ export function usePredictor() {
 				),
 			);
 			setName(job.name);
+			if (job.model) setModel(job.model);
 			if (job.options) setOptions((prev) => ({ ...prev, ...job.options }));
 			setConstraints(job.constraints ?? []);
 			setTemplates(job.templates ?? []);
@@ -702,6 +738,7 @@ export function usePredictor() {
 		try {
 			const job = await updateJob(connection, editingJob.id, {
 				name: jobName(name),
+				...(isLocalEngine(model) ? { model } : {}),
 				chains: toJobChains(chains),
 				options,
 				constraints,
@@ -715,7 +752,7 @@ export function usePredictor() {
 		} finally {
 			setServerBusy(false);
 		}
-	}, [connection, editingJob, readyChains, name, options, constraints, templates, refreshServer]);
+	}, [connection, editingJob, readyChains, name, model, options, constraints, templates, refreshServer]);
 
 	const openJob = useCallback(
 		async (job: Job) => {
@@ -723,17 +760,19 @@ export function usePredictor() {
 			setServerBusy(true);
 			try {
 				const result = await getJobStructure(connection, job.id);
+				const resultFormat = result.format ?? "cif";
+				const jobModel = result.provenance?.model ?? job.model ?? "boltz2";
 				const nextModels: StructureModel[] =
 					result.models && result.models.length > 0
 						? result.models
-						: [{ index: 0, text: result.text, format: "cif", confidence: result.confidence }];
+						: [{ index: 0, text: result.text, format: resultFormat, confidence: result.confidence }];
 				const took =
 					job.startedAt && job.finishedAt ? Date.parse(job.finishedAt) - Date.parse(job.startedAt) : 0;
 				setName(job.name);
 				loadModelsResult(
 					nextModels,
 					result.provenance ?? {
-						model: "boltz2",
+						model: jobModel,
 						backend: "fold-server",
 						timestamp: job.finishedAt ?? job.updatedAt,
 						durationMs: took,
@@ -741,7 +780,7 @@ export function usePredictor() {
 						options: job.options,
 						yaml: result.yaml,
 					},
-					{ durationMs: took, chains: totalChainCopies(job.chains), model: "boltz2" },
+					{ durationMs: took, chains: totalChainCopies(job.chains), model: jobModel },
 					job.id,
 				);
 				setServerOpen(false);
@@ -921,11 +960,41 @@ export function usePredictor() {
 		downloadBlob(new Blob([yaml], { type: "text/yaml" }), `${fileSafeName(name)}.yaml`);
 	}, [inputs, options.msaMode, constraints, name]);
 
+	const loadDesignedStructure = useCallback(
+		(designed: Structure, title?: string) => {
+			if (title) setName(title.slice(0, MAX_JOB_NAME_LENGTH));
+			setModels([{ index: 0, text: designed.text, format: designed.format }]);
+			setActiveModelIndex(0);
+			setProvenance(null);
+			setLastRun(null);
+			setActiveServerJobId(null);
+			resetViewerAnnotations();
+			setError("");
+		},
+		[resetViewerAnnotations],
+	);
+
+	const loadDesignedSequence = useCallback((sequence: string, title?: string) => {
+		const parts = sequence
+			.split(/[:/]/)
+			.map((s) => cleanSequence(s, "protein"))
+			.filter((s) => s.length >= MIN_SEQUENCE_LENGTH);
+		if (parts.length === 0) return;
+		setInputs(
+			relabelChains(
+				parts.reduce<PredictionInput[]>((acc, seq) => appendChain(acc, "protein", seq), []),
+			),
+		);
+		if (title) setName(title.slice(0, MAX_JOB_NAME_LENGTH));
+		setNotice(`Loaded ${parts.length} designed protein chain${parts.length === 1 ? "" : "s"} into the editor.`);
+		setError("");
+	}, []);
+
 	const exportServerJobsCsv = useCallback(() => {
 		const rows: MetricsCsvRow[] = server.jobs.map((job) => ({
 			name: job.name,
 			status: job.status,
-			model: "boltz2",
+			model: job.model ?? "boltz2",
 			chains: totalChainCopies(job.chains),
 			residues: job.chains.reduce(
 				(sum, c) => sum + (c.type === "ligand" ? 0 : c.sequence.length * Math.max(1, c.copies ?? 1)),
@@ -947,7 +1016,7 @@ export function usePredictor() {
 		downloadBlob(new Blob([csv], { type: "text/csv" }), "fold-server-metrics.csv");
 	}, [server.jobs]);
 
-	const structureExtension = structure?.format ?? (model === "openfold3" ? "pdb" : "cif");
+	const structureExtension = structure?.format ?? MODEL_CATALOG[model].defaultFormat;
 
 	return {
 		inputs,
@@ -982,6 +1051,10 @@ export function usePredictor() {
 		setAdvancedOpen,
 		batchOpen,
 		setBatchOpen,
+		designOpen,
+		setDesignOpen,
+		loadDesignedStructure,
+		loadDesignedSequence,
 		viewerStyle,
 		setViewerStyle,
 		hiddenChains,

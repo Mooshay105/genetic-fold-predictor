@@ -1,4 +1,5 @@
 import { MIN_SEQUENCE_LENGTH, VALID_CCD, VALID_RESIDUES } from "./chains";
+import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "./models";
 import {
 	ConfidenceMetrics,
 	Constraint,
@@ -79,6 +80,8 @@ export type Job = {
 	name: string;
 	/** Current status. */
 	status: JobStatus;
+	/** Local prediction engine for this job (defaults to `boltz2`). */
+	model?: LocalEngine;
 	/** Chains/entities to fold together. */
 	chains: JobChain[];
 	/** Inference options for this job. */
@@ -113,6 +116,8 @@ export type CreateJobRequest = {
 	name: string;
 	/** Chains to fold. */
 	chains: JobChain[];
+	/** Optional local engine to run (defaults to `boltz2`). */
+	model?: LocalEngine;
 	/** Optional inference parameters. */
 	options?: PredictionOptions;
 	/** Optional pocket/bond constraints. */
@@ -127,6 +132,8 @@ export type UpdateJobRequest = {
 	name?: string;
 	/** New chains. */
 	chains?: JobChain[];
+	/** New local engine. */
+	model?: LocalEngine;
 	/** New options. */
 	options?: PredictionOptions;
 	/** New constraints. */
@@ -144,8 +151,10 @@ export type ServerInfo = {
 	name: "fold-server";
 	/** Server version. */
 	version: string;
-	/** Prediction engine the server runs. */
-	engine: "boltz2";
+	/** Primary prediction engine the server runs. */
+	engine: LocalEngine;
+	/** All local engines detected as available on this server. */
+	engines?: LocalEngine[];
 	/** Number of jobs waiting. */
 	queued: number;
 	/** Number of jobs running. */
@@ -164,10 +173,10 @@ export type ServerInfo = {
 
 /** What `GET /api/jobs/:id/structure` returns. */
 export type JobStructure = {
-	/** Top-ranked mmCIF file contents. */
+	/** Top-ranked coordinate file contents. */
 	text: string;
 	/** File format. */
-	format: "cif";
+	format: "cif" | "pdb";
 	/** All ranked models when multiple diffusion samples were generated. */
 	models?: StructureModel[];
 	/** Confidence metrics for the top-ranked model. */
@@ -432,8 +441,8 @@ export function readOptions(value: unknown): { ok: true; options?: PredictionOpt
 		options.usePotentials = raw.usePotentials;
 	}
 	if (raw.msaMode !== undefined) {
-		if (raw.msaMode !== "single" && raw.msaMode !== "server") {
-			return { ok: false, message: "msaMode must be single or server" };
+		if (raw.msaMode !== "single" && raw.msaMode !== "server" && raw.msaMode !== "nvidia") {
+			return { ok: false, message: "msaMode must be single, server, or nvidia" };
 		}
 		options.msaMode = raw.msaMode;
 	}
@@ -529,6 +538,17 @@ export function readTemplates(value: unknown): { ok: true; templates?: TemplateI
 		});
 	}
 	return { ok: true, templates: out.length > 0 ? out : undefined };
+}
+
+/**
+ * Validates an optional local engine name from a job request.
+ * @param value The parsed `model` field.
+ * @returns The validated engine (undefined when omitted), or an error message.
+ */
+export function readModel(value: unknown): { ok: true; model?: LocalEngine } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	if (isLocalEngine(value)) return { ok: true, model: value };
+	return { ok: false, message: `model must be one of ${LOCAL_ENGINES.join(", ")}` };
 }
 
 /**

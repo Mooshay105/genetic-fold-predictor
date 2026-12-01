@@ -5,9 +5,12 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseBoltzYaml, parseFasta } from "../../utils/bio-formats";
 import { ServerMsaMode, jobResidues, serverLink } from "../../utils/fold-server-api";
+import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { buildResultBundle } from "../../utils/zip";
-import { boltzRunner, canLimitMemory, parseMemoryLimit } from "./boltz";
-import { canRun, dataDir, loadConfig, newToken, saveConfig } from "./config";
+import { canLimitMemory, parseMemoryLimit } from "./boltz";
+import { dataDir, loadConfig, newToken, saveConfig } from "./config";
+import { installManagedEngines, resolveEngineCommands } from "./engine-install";
+import { EngineCommands, detectEngines, multiEngineRunner } from "./engines";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
@@ -42,7 +45,8 @@ const RESTART_EXIT_CODE = 75;
 const EMERGENCY_CHECK_MS = 15 * 60 * 1000;
 
 const HELP = `fold-server ${VERSION}
-Runs Boltz-2 on this machine for Genetic Fold Predictor. Supports multi-GPU
+Runs local structure prediction engines (Boltz-2, Boltz-1, Chai-1, Protenix,
+OpenFold3, ESMFold, AlphaFold3) for Genetic Fold Predictor. Supports multi-GPU
 workers, local MSA servers, ligands/affinity, constraints, templates, multi-user
 tokens, and reproducible ZIP bundles.
 
@@ -50,7 +54,7 @@ Usage:
   fold-server start [options]       Start the server and print its link for your organization's settings
   fold-server link [options]        Print the link again
   fold-server jobs [options]        List jobs
-  fold-server submit <file> [--name <name>]
+  fold-server submit <file> [--name <name>] [--model <engine>]
                                     Queue a .yaml (Boltz-2) or .fasta/.fa file into the local server
   fold-server export <id> [out.zip] Export a completed job's full reproducibility ZIP bundle
   fold-server cancel <id>           Cancel a queued job in the local store
@@ -58,8 +62,10 @@ Usage:
   fold-server user add <name>       Create a per-user access token and print their link
   fold-server user list             List configured lab users
   fold-server user revoke <name>    Revoke a user's access token
-  fold-server update [--channel stable|nightly]
-                                    Install the latest release on your channel (restart afterwards)
+  fold-server update [--channel stable|nightly] [--no-engines]
+                                    Install the latest release on your channel and any missing local engines
+  fold-server engines [install|list] [names...]
+                                    Install or list managed local folding engines
   fold-server token --rotate        Make a new admin token (old admin links stop working)
 
 Options:
@@ -71,8 +77,15 @@ Options:
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
-  --boltz <cmd>       The boltz command (default "boltz")
-  --cpu               Run Boltz on the CPU instead of a GPU (much slower)
+  --boltz <cmd>       The boltz command for Boltz-2 and Boltz-1 (default "boltz")
+  --chai <cmd>        The chai-lab command for Chai-1 (default "chai-lab")
+  --protenix <cmd>    The protenix command for Protenix (default "protenix")
+  --openfold3 <cmd>   The run_openfold command for OpenFold3 (default "run_openfold")
+  --esmfold <cmd>     The esm-fold command for ESMFold (default "esm-fold")
+  --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
+  --no-engines        Skip automatic Python engine installs during 'fold-server update'
+  --model <engine>    Engine for 'fold-server submit' (${LOCAL_ENGINES.join(", ")})
+  --cpu               Run predictions on the CPU instead of a GPU (much slower)
   --gpus <list>       Comma-separated GPU IDs for parallel workers (e.g. "0,1,2,3"; sets CUDA_VISIBLE_DEVICES)
   --workers <n>       Number of concurrent worker slots when --gpus is not given (default 1)
   --max-memory <size> Most RAM one Boltz job may use, as a percentage of RAM or a size like 6G
@@ -127,7 +140,14 @@ const { values, positionals } = (() => {
 				"public-url": { type: "string" },
 				origin: { type: "string", multiple: true, default: [] },
 				"data-dir": { type: "string" },
-				boltz: { type: "string", default: "boltz" },
+				boltz: { type: "string" },
+				chai: { type: "string" },
+				protenix: { type: "string" },
+				openfold3: { type: "string" },
+				esmfold: { type: "string" },
+				alphafold3: { type: "string" },
+				"no-engines": { type: "boolean", default: false },
+				model: { type: "string" },
 				cpu: { type: "boolean", default: false },
 				gpus: { type: "string" },
 				workers: { type: "string" },
@@ -201,6 +221,44 @@ function resolveMsaMode(): ServerMsaMode {
 	return "public-colabfold";
 }
 
+function explicitEngineOverrides(): Partial<EngineCommands> {
+	return {
+		...(values.boltz ? { boltz: values.boltz } : {}),
+		...(values.chai ? { chai1: values.chai } : {}),
+		...(values.protenix ? { protenix: values.protenix } : {}),
+		...(values.openfold3 ? { openfold3: values.openfold3 } : {}),
+		...(values.esmfold ? { esmfold: values.esmfold } : {}),
+		...(values.alphafold3 ? { alphafold3: values.alphafold3 } : {}),
+	};
+}
+
+async function runEnginesCommand() {
+	const sub = positionals[1] ?? "list";
+	if (sub === "list") {
+		const commands = resolveEngineCommands(dir, explicitEngineOverrides());
+		const detected = detectEngines(commands);
+		for (const engine of LOCAL_ENGINES) {
+			const item = detected.status[engine];
+			console.log(`${engine.padEnd(11)} ${item.found ? "installed" : "missing  "}  ${item.command}`);
+		}
+		return;
+	}
+	if (sub === "install") {
+		const only = positionals.slice(2);
+		const report = await installManagedEngines(dir, {
+			only: only.length > 0 ? only : undefined,
+			log: (line) => console.log(line),
+		});
+		if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
+		if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
+		if (report.failed.length > 0) {
+			console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+		}
+		return;
+	}
+	fail("usage: fold-server engines <install [names...]|list>");
+}
+
 async function runUpdate() {
 	if (!isCompiledBinary(bun?.main)) fail("updates only work for the installed binary; use git pull when running from source");
 	const config = loadConfig(dir);
@@ -210,12 +268,18 @@ async function runUpdate() {
 	if (channelFlag && channelFlag !== config.channel) saveConfig(dir, { ...config, channel: channelFlag });
 	if (!release || release.version === VERSION) {
 		console.log(release || !switching ? `fold-server ${VERSION} is up to date on the ${channel} channel.` : `The ${channel} channel has no releases yet.`);
+		if (!values["no-engines"]) {
+			await installManagedEngines(dir, { log: (line) => console.log(line) });
+		}
 		return;
 	}
 	if (compareVersions(release.version, VERSION) < 0) console.log(`Going back to ${release.version}, which is older than ${VERSION}, the newest release on the ${channel} channel.`);
 	console.log(`Installing fold-server ${release.version} (${channel}) over ${process.execPath}...`);
 	if (release.notice) console.log(`\n${release.notice}\n`);
 	await installRelease(release, process.execPath);
+	if (!values["no-engines"]) {
+		await installManagedEngines(dir, { log: (line) => console.log(line) });
+	}
 	console.log(`Installed ${release.version}. Restart the server to use it (systemctl --user restart fold-server if it runs as a service).`);
 }
 
@@ -253,7 +317,12 @@ function runUserCommand() {
 
 function runSubmit() {
 	const file = positionals[1];
-	if (!file) fail("usage: fold-server submit <file.yaml|file.fasta> [--name <name>]");
+	if (!file) fail("usage: fold-server submit <file.yaml|file.fasta> [--name <name>] [--model <engine>]");
+	const submitModel = values.model;
+	if (submitModel !== undefined && !isLocalEngine(submitModel)) {
+		fail(`--model must be one of ${LOCAL_ENGINES.join(", ")}`);
+	}
+	const model = submitModel as LocalEngine | undefined;
 	const text = readFileSync(file, "utf8");
 	const lower = file.toLowerCase();
 	const defaultName = values.name || basename(file).replace(/\.(yaml|yml|fasta|fa|faa|fna)$/i, "");
@@ -262,6 +331,7 @@ function runSubmit() {
 		const parsed = parseBoltzYaml(text);
 		if (parsed.chains.length === 0) fail("no chains found in YAML file");
 		const job = store.create(defaultName.slice(0, 100), parsed.chains, {
+			...(model ? { model } : {}),
 			constraints: parsed.constraints.length > 0 ? parsed.constraints : undefined,
 		});
 		console.log(`Queued ${job.id}  ${job.name}  (${job.chains.length} chains)`);
@@ -274,7 +344,7 @@ function runSubmit() {
 		type: e.type,
 		sequence: e.sequence,
 	}));
-	const job = store.create(defaultName.slice(0, 100), chains);
+	const job = store.create(defaultName.slice(0, 100), chains, model ? { model } : {});
 	console.log(`Queued ${job.id}  ${job.name}  (${job.chains.length} chains, ${jobResidues(job)} residues)`);
 }
 
@@ -313,9 +383,13 @@ async function start() {
 	}
 	const channel = config.channel ?? channelOf(VERSION);
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
-	const boltzFound = canRun(values.boltz);
-	if (!boltzFound) {
-		log.info(`Warning: "${values.boltz}" was not found. Install Boltz with "pip install boltz" or pass --boltz. Jobs will fail until it is installed.`);
+	const engineCommands = resolveEngineCommands(dir, explicitEngineOverrides());
+	const detected = detectEngines(engineCommands);
+	const boltzFound = detected.status.boltz2.found;
+	if (detected.available.length === 0) {
+		log.info(`Warning: no folding engines were found (checked ${Object.values(engineCommands).join(", ")}). Install Boltz with "pip install boltz" or another supported engine.`);
+	} else {
+		log.info(`Available engines: ${detected.available.join(", ")}`);
 	}
 
 	const { workers, gpus } = resolveWorkers();
@@ -330,22 +404,22 @@ async function start() {
 	})();
 	const memoryLimit = requestedLimit && canLimitMemory() ? requestedLimit : undefined;
 	if (requestedLimit && !memoryLimit && process.platform === "linux") {
-		log.info(`Warning: could not start a systemd user scope, so Boltz runs without the ${requestedLimit} memory limit. A job that uses too much RAM can get fold-server killed.`);
+		log.info(`Warning: could not start a systemd user scope, so jobs run without the ${requestedLimit} memory limit. A job that uses too much RAM can get fold-server killed.`);
 	} else if (memoryLimit) {
-		log.info(`Each Boltz job may use up to ${memoryLimit} of RAM; memory over that goes to swap, so a big job slows down instead of stopping.`);
+		log.info(`Each job may use up to ${memoryLimit} of RAM; memory over that goes to swap, so a big job slows down instead of stopping.`);
 	}
 
 	const store = new JobStore(dir);
-	const runner = boltzRunner({
-		command: values.boltz,
+	const runner = multiEngineRunner({
+		commands: engineCommands,
 		accelerator: values.cpu ? "cpu" : "gpu",
 		msaServer: values["msa-server"],
 		msaServerUrl: values["msa-server-url"],
 		msaPairingStrategy: pairingFlag as "greedy" | "complete" | undefined,
 		memoryLimit,
 		workDir: join(dir, "work"),
-		onOutput: (id, chunk) => log.output(`boltz ${id}`, chunk),
-		onExit: (id) => log.end(`boltz ${id}`),
+		onOutput: (id, chunk) => log.output(`job ${id}`, chunk),
+		onExit: (id) => log.end(`job ${id}`),
 	});
 	const queue = new JobQueue(store, runner, (message) => log.info(message), {
 		workers,
@@ -397,6 +471,9 @@ async function start() {
 			const version = await installRelease(release, process.execPath);
 			log.info(`Installed fold-server ${version}.`);
 			const urgency = mostUrgent([emergency, update?.emergency ?? 0]);
+			if (!values["no-engines"] && urgency !== 1) {
+				await installManagedEngines(dir, { log: (line) => log.info(line) });
+			}
 			const service = mainService();
 			if (service && !service.restarts) {
 				const command = `${service.user ? "systemctl --user" : "sudo systemctl"} restart ${service.unit}`;
@@ -480,6 +557,7 @@ async function start() {
 		version: VERSION,
 		msaMode,
 		gpus,
+		engines: detected.available,
 		admin: {
 			status: () => ({
 				version: VERSION,
@@ -487,7 +565,7 @@ async function start() {
 				dataDir: dir,
 				apiAddress: `${bracket(values.host)}:${api?.port ?? port}`,
 				boltz: {
-					command: values.boltz,
+					command: engineCommands.boltz,
 					found: boltzFound,
 					accelerator: values.cpu ? "cpu" : "gpu",
 					msaServer: values["msa-server"],
@@ -496,6 +574,7 @@ async function start() {
 					gpus,
 					memoryLimit: memoryLimit ?? null,
 				},
+				engines: detected.status,
 				system: systemStats(),
 				jobs: store.list().map(toStatusJob),
 				log: log.recent(),
@@ -593,6 +672,8 @@ if (values.version) {
 		console.log(`${job.id}  ${job.status.padEnd(9)}${where}  ${job.name}${owner}  ${job.chains.length} chains, ${residues} residues${metrics}`);
 		if (job.error) console.log(`    ${job.error}`);
 	}
+} else if (command === "engines") {
+	runEnginesCommand().catch((error) => fail(errorText(error)));
 } else if (command === "update") {
 	runUpdate().catch((error) => fail(errorText(error)));
 } else if (command === "start") {

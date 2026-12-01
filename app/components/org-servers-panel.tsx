@@ -5,6 +5,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
 import { ServerInfo, parseServerLink } from "@/utils/fold-server-api";
 import { checkServerUpdate, getServerInfo, getServerStatus, startServerUpdate } from "@/utils/fold-server-client";
+import { LOCAL_ENGINES, MODEL_LABELS } from "@/utils/models";
 import { OrgServerList, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } from "@/utils/org-server-actions";
 import { OrgServer } from "@/utils/org-servers";
 import { button, control } from "./ui";
@@ -123,7 +124,10 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 					<p>
 						fold-server {status.version} on the {status.channel} channel, running since {since(status.startedAt)}.{" "}
 						<span className={s.muted}>
-							Boltz {status.boltz.found ? "found" : "not found"} ({status.boltz.accelerator.toUpperCase()},{" "}
+							{status.engines
+								? `Engines: ${LOCAL_ENGINES.filter((e) => status.engines?.[e]?.found).map((e) => MODEL_LABELS[e]).join(", ") || "none found"}`
+								: `Boltz ${status.boltz.found ? "found" : "not found"}`}{" "}
+							({status.boltz.accelerator.toUpperCase()},{" "}
 							{status.boltz.workers ?? 1} worker{(status.boltz.workers ?? 1) === 1 ? "" : "s"}, MSA {status.boltz.msaMode ?? "none"}
 							{status.boltz.memoryLimit ? `, RAM limit ${status.boltz.memoryLimit}` : ""}).
 						</span>

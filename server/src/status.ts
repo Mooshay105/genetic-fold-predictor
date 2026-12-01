@@ -1,5 +1,7 @@
 import { Job, JobStatus, JobSummary, ServerMsaMode, jobResidues } from "../../utils/fold-server-api";
+import type { LocalEngine } from "../../utils/models";
 import type { JobProgress } from "../../utils/types";
+import type { EngineAvailability } from "./engines";
 import type { LogLine } from "./log";
 import type { SystemStats } from "./system";
 import type { Channel, Emergency, UpdateCheck } from "./update";
@@ -12,6 +14,8 @@ export type StatusJob = {
 	name: string;
 	/** Current status. */
 	status: JobStatus;
+	/** Local prediction engine for this job. */
+	model?: LocalEngine;
 	/** Jobs ahead of it, for queued jobs. */
 	position?: number;
 	/** Number of chains. */
@@ -63,6 +67,8 @@ export type ServerStatus = {
 		/** Most RAM one job may use, or null when there is no limit. */
 		memoryLimit: string | null;
 	};
+	/** Availability of every supported local engine. */
+	engines?: Record<LocalEngine, EngineAvailability>;
 	/** CPU, RAM and swap use of the machine. */
 	system: SystemStats;
 	/** Jobs, newest first. */
@@ -111,6 +117,7 @@ export function toStatusJob(job: Job): StatusJob {
 		id: job.id,
 		name: job.name,
 		status: job.status,
+		...(job.model ? { model: job.model } : {}),
 		position: job.position,
 		chains: job.chains.length,
 		residues: jobResidues(job),

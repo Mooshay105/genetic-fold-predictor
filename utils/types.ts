@@ -1,3 +1,5 @@
+import type { PredictionModel } from "./models";
+
 /** Molecule types the app can fold. */
 export type MoleculeType = "protein" | "dna" | "rna" | "ligand";
 
@@ -63,7 +65,7 @@ export type TemplateInput = {
 };
 
 /** How multiple sequence alignments are obtained for protein chains without a custom MSA. */
-export type MsaMode = "single" | "server";
+export type MsaMode = "single" | "server" | "nvidia";
 
 /** Inference hyperparameters and model controls. */
 export type PredictionOptions = {
@@ -105,9 +107,10 @@ export type PredictionInput = {
 	modifications?: ResidueModification[];
 	/** Custom uploaded MSA for this chain. */
 	customMsa?: CustomMsa;
-	/** Single-sequence or custom MSA formatted for OpenFold3 / NVIDIA Boltz-2 payloads. */
-	msa?: {
-		main_db: {
+	/** Single-sequence, custom, or server-fetched MSA formatted for OpenFold / NVIDIA Boltz-2 payloads. */
+	msa?: Record<
+		string,
+		{
 			csv?: {
 				alignment: string;
 				format: "csv";
@@ -116,8 +119,8 @@ export type PredictionInput = {
 				alignment: string;
 				format: "a3m";
 			};
-		};
-	};
+		}
+	>;
 	/** Structure format to return. */
 	output_format: "pdb";
 };
@@ -178,8 +181,8 @@ export type StructureModel = {
 
 /** Reproducibility provenance recorded for every prediction run. */
 export type RunProvenance = {
-	/** Prediction engine (`boltz2` or `openfold3`). */
-	model: "boltz2" | "openfold3";
+	/** Prediction engine used for the run. */
+	model: PredictionModel;
 	/** Where the prediction ran (`nvidia-cloud` or `fold-server`). */
 	backend: "nvidia-cloud" | "fold-server";
 	/** Engine or server version string when known. */
