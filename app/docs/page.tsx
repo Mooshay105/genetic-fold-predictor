@@ -110,6 +110,7 @@ const OPTION_DOCS: readonly OptionDoc[] = [
 	{ flag: "--msa-server / --msa-server-url", defaultValue: "off", meaning: "Use public ColabFold or a private local MMseqs2 MSA server by default" },
 	{ flag: "--no-engines", defaultValue: "off", meaning: "Do not ask about installing Python engines during install.sh or fold-server update" },
 	{ flag: "--python <path>", defaultValue: "auto", meaning: "Python for engine venvs (default: the newest python3.X each engine supports, then python3, then one uv downloads)" },
+	{ flag: "--no-telemetry / --telemetry", defaultValue: "on", meaning: "Stop (or restart) the anonymous daily heartbeat: install id, version, channel, emergency updates on/off; remembered" },
 	{ flag: "--channel <stable|nightly>", defaultValue: "current", meaning: "Switch update channel between prod full releases and main nightly builds" },
 	{ flag: "--data-dir <dir>", defaultValue: "~/.local/share/fold-server", meaning: "Directory storing jobs, results, tokens, and managed engine venvs" },
 ];

@@ -188,6 +188,9 @@ export function Marketing() {
 				<Link href="/credits" className="underline hover:text-font-color">
 					Credits
 				</Link>
+				<Link href="/privacy" className="underline hover:text-font-color">
+					Privacy
+				</Link>
 				<a
 					href="https://github.com/Mooshay105/genetic-fold-predictor"
 					target="_blank"

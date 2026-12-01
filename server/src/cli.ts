@@ -25,6 +25,7 @@ import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
 import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
+import { HEARTBEAT_INTERVAL_MS, applyTelemetryFlags, sendHeartbeat, telemetryEnabled, withInstallId } from "./telemetry";
 import { createStatsSampler } from "./system";
 import { warmUpEngines, warmupTargets } from "./warmup";
 import { UpdateStatus, toStatusJob } from "./status";
@@ -91,6 +92,8 @@ Options:
   --host <addr>       Address for the API (default 127.0.0.1; 0.0.0.0 for every interface)
   --no-emergency-updates
                       Do not install emergency releases automatically
+  --no-telemetry      Stop the anonymous daily heartbeat (install id, version, channel, emergency updates
+                      on/off); remembered. --telemetry turns it back on. FOLD_SERVER_TELEMETRY=0 also stops it
   --channel <name>    Update channel: stable or nightly; remembered
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
@@ -156,6 +159,8 @@ const { values, positionals } = (() => {
 				"ui-host": { type: "string" },
 				"no-ui": { type: "boolean", default: false },
 				"no-emergency-updates": { type: "boolean", default: false },
+				"no-telemetry": { type: "boolean", default: false },
+				telemetry: { type: "boolean", default: false },
 				"public-url": { type: "string" },
 				origin: { type: "string", multiple: true, default: [] },
 				"data-dir": { type: "string" },
@@ -465,6 +470,20 @@ async function start() {
 		saveConfig(dir, config);
 	}
 	const channel = config.channel ?? channelOf(VERSION);
+	const telemetryChange = applyTelemetryFlags(config, values["no-telemetry"], values.telemetry);
+	if (telemetryChange) {
+		if (telemetryChange.telemetry === false) config.telemetry = false;
+		else delete config.telemetry;
+		saveConfig(dir, config);
+	}
+	const telemetry = telemetryEnabled(config, process.env.FOLD_SERVER_TELEMETRY);
+	if (telemetry) {
+		const withId = withInstallId(config);
+		if (withId?.installId) {
+			config.installId = withId.installId;
+			saveConfig(dir, config);
+		}
+	}
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const overrides = explicitEngineOverrides();
 	const engineCommands = resolveEngineCommands(dir, overrides);
@@ -520,10 +539,12 @@ async function start() {
 	let stopping = false;
 	let api: { port: number; stop: () => void } | null = null;
 	let emergencyTimer: ReturnType<typeof setInterval> | null = null;
+	let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
 	async function stop() {
 		stopping = true;
 		if (emergencyTimer) clearInterval(emergencyTimer);
+		if (heartbeatTimer) clearInterval(heartbeatTimer);
 		api?.stop();
 		await queue.close();
 	}
@@ -698,6 +719,16 @@ async function start() {
 		if (!emergencyUpdates) log.info("Emergency updates are off (--no-emergency-updates).");
 		watchForEmergencies();
 		emergencyTimer = setInterval(watchForEmergencies, EMERGENCY_CHECK_MS);
+	}
+
+	if (telemetry && config.installId) {
+		const installId = config.installId;
+		const beat = () => void sendHeartbeat({ installId, version: VERSION, channel, emergencyUpdates: canUpdate && emergencyUpdates });
+		log.info("Sending an anonymous daily heartbeat (install id, version, channel, emergency updates on/off). Turn it off with --no-telemetry.");
+		beat();
+		heartbeatTimer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
+	} else {
+		log.info("The anonymous heartbeat is off.");
 	}
 
 	const shutdown = async () => {

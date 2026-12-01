@@ -24,6 +24,18 @@ it; only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 
+Analytics use PostHog (US cloud) from the browser (`app/components/analytics.tsx`,
+helpers in `utils/analytics.ts`), only when `NEXT_PUBLIC_POSTHOG_KEY` is set.
+Visitors are asked first: until they accept (or after they decline), PostHog
+runs in cookieless mode with no stored id; on accept it uses cookies and
+identifies signed-in users by Clerk user id only. Autocapture, session replay,
+surveys and flags stay off. The choice lives in the `analytics_consent` cookie
+and the user's `unsafeMetadata.analytics`, and can be changed in Preferences
+or on `/privacy`, which must describe any new data collection. fold-server
+sends a daily heartbeat (install id, version, channel, emergency updates on/off;
+`server/src/telemetry.ts`) to `/api/heartbeat`, which forwards it to PostHog;
+`--no-telemetry` or `FOLD_SERVER_TELEMETRY=0` stops it.
+
 Accounts use Clerk (`@clerk/nextjs`, Core 3: use `<Show>`, not `SignedIn`;
 `proxy.ts` runs `clerkMiddleware`). Users join Clerk organizations; an
 organization's fold servers (URL plus admin token) live in its private

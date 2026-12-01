@@ -61,6 +61,7 @@ const CREDITS: { heading: string; intro: string; items: Credit[] }[] = [
 			{ name: "Bun", by: "Oven, Anthropic", role: "Runs the build and fold-server", url: "https://bun.sh" },
 			{ name: "Clerk", by: "Clerk Inc", role: "Accounts and organizations", url: "https://clerk.com" },
 			{ name: "Vercel", by: "Vercel", role: "Hosting", url: "https://vercel.com" },
+			{ name: "PostHog", by: "PostHog Inc", role: "Counts visits, with your consent", url: "https://posthog.com" },
 		],
 	},
 	{

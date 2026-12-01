@@ -174,6 +174,16 @@ admin access token, so treat it like a password. `fold-server token --rotate`
 makes a new one and invalidates old links (add the new link to your
 organization again afterwards).
 
+### Heartbeat
+
+When it starts and once a day, the server sends one small message to the site
+(`/api/heartbeat`), which passes it on to the site's analytics: a random
+install id kept in `config.json`, the fold-server version, the update channel
+and whether emergency updates are on. It sends nothing else: no hostname,
+jobs, sequences, users or tokens. Start the server with `--no-telemetry` to
+stop it (remembered; `--telemetry` turns it back on), or set
+`FOLD_SERVER_TELEMETRY=0`. See https://genetic-fold-predictor.malcolmjh.com/privacy.
+
 ### Sharing it with an organization
 
 Sign in on the site, create or join an organization, and as an organization
@@ -231,6 +241,7 @@ devices. Allow it in the site's permissions.
 | `--port`                 | `8765`                         | Port for the API the site talks to                                                        |
 | `--host`                 | `127.0.0.1`                    | Address for the API                                                                       |
 | `--no-emergency-updates` | off                            | Do not install emergency releases by themselves                                           |
+| `--no-telemetry`         | off                            | Stop the anonymous daily heartbeat; remembered, `--telemetry` turns it back on (see Heartbeat) |
 | `--no-engines`           | off                            | Do not ask about installing engines during `update`                                       |
 | `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                             |
 | `--public-url`           |                                | https URL a tunnel gives the server, used in the link and remembered                      |
