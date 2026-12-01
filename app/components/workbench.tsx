@@ -288,13 +288,13 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							</div>
 						)}
 
-						<div data-tour="predict" className="flex flex-row items-center gap-2">
+						<div data-tour="predict" className="flex flex-row flex-wrap items-center gap-2">
 							<select
 								aria-label="Prediction model"
 								value={p.model}
 								disabled={p.loading}
 								onChange={(event) => p.setModel(event.target.value as Model)}
-								className={`${control} py-1.5`}
+								className={`${control} py-1.5 min-w-0 max-w-full flex-1 basis-40`}
 							>
 								<optgroup label="NVIDIA Cloud & Fold Server">
 									<option value="boltz2">{MODEL_LABELS.boltz2}</option>
@@ -312,7 +312,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
 								disabled={p.loading || p.serverBusy || p.inputs.length === 0}
-								className={`${primaryButton} flex-1`}
+								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
 							</button>

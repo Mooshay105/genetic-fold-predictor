@@ -1,16 +1,19 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	MANAGED_ENGINE_SPECS,
 	installManagedEngines,
 	findManagedEngine,
+	isOutOfSpace,
 	managedEngineBin,
+	managedEngineVenvDir,
 	missingManagedEngines,
 	parseEngineSelection,
 	promptForEngines,
 	resolveEngineCommands,
+	tailError,
 } from "./engine-install";
 
 const dirs: string[] = [];
@@ -144,5 +147,51 @@ describe("engine-install", () => {
 		expect(logs.some((line) => line.includes("Not an engine in the list: wat"))).toBe(true);
 		expect(await promptForEngines(MANAGED_ENGINE_SPECS, async () => "", () => {})).toEqual([]);
 		expect(await promptForEngines([], async () => "all", () => {})).toEqual([]);
+	});
+
+	test("tailError prefers lines that name the error over pip's generic closing lines", () => {
+		const output = [
+			"Building wheel for foo (pyproject.toml): finished with status 'error'",
+			"ERROR: Failed building wheel for foo",
+			"error: subprocess-exited-with-error",
+			"note: This is an issue with the package mentioned above, not pip.",
+			"hint: See above for details.",
+			"\u2570\u2500> See above for output.",
+		].join("\n");
+		expect(tailError(output, "x")).toBe("Building wheel for foo (pyproject.toml): finished with status 'error' ERROR: Failed building wheel for foo");
+		expect(tailError("", "fallback")).toBe("fallback");
+		expect(tailError("just one line", "x")).toBe("just one line");
+	});
+
+	test("isOutOfSpace recognises full disks and quotas", () => {
+		expect(isOutOfSpace("OSError: [Errno 122] Disk quota exceeded")).toBe(true);
+		expect(isOutOfSpace("OSError: [Errno 28] No space left on device")).toBe(true);
+		expect(isOutOfSpace("ERROR: no matching distribution")).toBe(false);
+	});
+
+	test("installManagedEngines stops and cleans up when the disk is full, and never uses pip's cache", async () => {
+		const dir = tempDir();
+		const calls: string[][] = [];
+		const venv = managedEngineVenvDir(dir, "boltz");
+		const report = await installManagedEngines(dir, {
+			only: ["boltz", "chai1", "protenix"],
+			probe: (cmd) => cmd === "python3",
+			run: async (command, args) => {
+				calls.push([command, ...args]);
+				if (args[0] === "-m") {
+					mkdirSync(join(venv, "bin"), { recursive: true });
+					writeFileSync(join(venv, "bin", "pip"), "");
+					return { code: 0, output: "" };
+				}
+				return { code: 1, output: "ERROR: Could not install packages due to an OSError: [Errno 122] Disk quota exceeded" };
+			},
+		});
+		expect(calls.find((c) => c[1] === "install")).toContain("--no-cache-dir");
+		expect(calls.filter((c) => c[1] === "install")).toHaveLength(1);
+		expect(report.installed).toEqual([]);
+		expect(report.failed.map((f) => f.key)).toEqual(["boltz", "chai1", "protenix"]);
+		expect(report.failed[0].error).toContain("out of disk space");
+		expect(report.failed[1].error).toContain("not tried");
+		expect(existsSync(venv)).toBe(false);
 	});
 });

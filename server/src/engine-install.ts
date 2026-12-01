@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { canRun } from "./config";
 import { DEFAULT_ENGINE_COMMANDS, EngineCommands } from "./engines";
@@ -227,7 +227,7 @@ function defaultRun(command: string, args: string[]): Promise<SubprocessResult> 
 		let output = "";
 		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
 		const collect = (chunk: Buffer) => {
-			output = (output + chunk.toString()).slice(-2000);
+			output = (output + chunk.toString()).slice(-8000);
 		};
 		child.stdout.on("data", collect);
 		child.stderr.on("data", collect);
@@ -240,13 +240,36 @@ function defaultRun(command: string, args: string[]): Promise<SubprocessResult> 
 	});
 }
 
-function tailError(output: string, fallback: string): string {
+const NO_SPACE = /no space left|disk quota|errno 28|errno 122|\bENOSPC\b|\bEDQUOT\b/i;
+
+const NOISE = /see above for output|this is an issue with the package|^hint:|^note:|subprocess-exited-with-error|^[\s\u2500-\u257f\u2578\u257a]*$/i;
+
+/**
+ * Picks the most useful lines from pip's output to explain a failure. A failed build ends with
+ * generic "see above for output" lines, so lines that name an actual error are preferred.
+ * @param output The trailing output of the failed command.
+ * @param fallback Text to use when the output has nothing in it.
+ * @returns At most three lines joined with spaces.
+ */
+export function tailError(output: string, fallback: string): string {
 	const lines = output
-		.trim()
 		.split(/\r\n|\n|\r/)
-		.map((l) => l.trim())
+		.map((l) => l.replace(/[\u2500-\u257f]+/g, " ").replace(/\s+/g, " ").trim())
 		.filter(Boolean);
-	return lines.slice(-3).join(" ") || fallback;
+	const real = lines.filter((l) => !NOISE.test(l));
+	const named = real.filter((l) => /error|failed|no matching|could not|not found|unsupported|requires/i.test(l));
+	const picked = (named.length > 0 ? named : real.length > 0 ? real : lines).slice(-3);
+	return picked.join(" ").slice(0, 400) || fallback;
+}
+
+/**
+ * Tells whether a failure was the disk or the user's quota running out, in which case trying the
+ * next engine would only fail the same way.
+ * @param output Output of the failed command.
+ * @returns True when the output reports no space left.
+ */
+export function isOutOfSpace(output: string): boolean {
+	return NO_SPACE.test(output);
 }
 
 /**
@@ -313,12 +336,24 @@ export async function installManagedEngines(
 			}
 		}
 
-		const pipArgs = ["install", "--no-input", "--upgrade", ...spec.packages];
+		const pipArgs = ["install", "--no-input", "--no-cache-dir", "--upgrade", ...spec.packages];
 		const pipRes = await run(pipBin, pipArgs);
 		if (pipRes.code !== 0) {
-			const error = tailError(pipRes.output, `pip install failed (exit ${pipRes.code})`);
+			const outOfSpace = isOutOfSpace(pipRes.output);
+			const error = outOfSpace
+				? `out of disk space or quota while installing (${tailError(pipRes.output, "no space left")})`
+				: tailError(pipRes.output, `pip install failed (exit ${pipRes.code})`);
+			if (!existsSync(managedEngineBin(dataDir, spec))) rmSync(venvDir, { recursive: true, force: true });
 			log(`Warning: could not install ${spec.label}: ${error}`);
 			report.failed.push({ key: spec.key, error });
+			if (outOfSpace) {
+				const rest = toInstall.slice(toInstall.indexOf(spec) + 1);
+				for (const skipped of rest) {
+					report.failed.push({ key: skipped.key, error: "not tried: the disk or quota is full" });
+				}
+				log(`Stopped: the disk or your quota is full. Free several GB per engine and run "fold-server engines install" again. The half-installed ${spec.label} was removed.`);
+				break;
+			}
 			continue;
 		}
 
