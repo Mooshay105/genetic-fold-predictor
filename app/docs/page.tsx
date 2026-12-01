@@ -136,7 +136,7 @@ export default function DocsPage() {
 				</div>
 				<div className="flex flex-col gap-4">
 					<p>
-						The workbench connects to NVIDIA BioNeMo for cloud structure prediction (<strong>Boltz-2</strong> and <strong>OpenFold3</strong>), fast{" "}
+						The workbench connects to NVIDIA BioNeMo for cloud structure prediction with <strong>Boltz-2</strong> (OpenFold3 runs on a fold-server only), fast{" "}
 						<strong>NVIDIA MSA Search</strong> (selectable under <em>Run &gt; Prediction options</em> or from the single-sequence banner),
 						and generative protein design under the <strong>Design</strong> menu:
 					</p>

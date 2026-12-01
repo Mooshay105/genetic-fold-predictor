@@ -11,7 +11,7 @@ import "./styles.css";
 
 export const metadata: Metadata = {
 	title: "Genetic Fold Predictor",
-	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 or OpenFold3.",
+	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 and more models.",
 };
 
 /** Clerk's sign-in and settings screens, drawn in the site's black and white and its chosen font. */
