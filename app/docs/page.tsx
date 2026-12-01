@@ -107,6 +107,7 @@ const OPTION_DOCS: readonly OptionDoc[] = [
 	{ flag: "--max-memory <size>", defaultValue: "75%", meaning: "Linux systemd RAM cap per job (overflow swaps instead of killing the server)" },
 	{ flag: "--msa-server / --msa-server-url", defaultValue: "off", meaning: "Use public ColabFold or a private local MMseqs2 MSA server by default" },
 	{ flag: "--no-engines", defaultValue: "off", meaning: "Do not ask about installing Python engines during install.sh or fold-server update" },
+	{ flag: "--python <path>", defaultValue: "auto", meaning: "Python for engine venvs (default: the newest python3.X each engine supports, then python3)" },
 	{ flag: "--channel <stable|nightly>", defaultValue: "current", meaning: "Switch update channel between prod full releases and main nightly builds" },
 	{ flag: "--data-dir <dir>", defaultValue: "~/.local/share/fold-server", meaning: "Directory storing jobs, results, tokens, and managed engine venvs" },
 ];
@@ -165,7 +166,9 @@ export default function DocsPage() {
 						Run the installer on the computer with your GPU (or CPU). It verifies the release checksum, installs{" "}
 						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and then asks which folding engines you want. Each one you choose gets its own
 						Python virtual environment under <code className="font-mono">~/.local/share/fold-server/engines/</code> with its own PyTorch,
-						so expect several GB of downloads per engine. Nothing is installed without your answer.
+						so expect several GB of downloads per engine. Nothing is installed without your answer. Every engine supports Python 3.12, but not
+						newer ones such as 3.14, so if your system Python is newer, install Python 3.12 first (for example{" "}
+						<code className="font-mono">uv python install 3.12</code>) or pass <code className="font-mono">--python</code>.
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
 					<p className="text-sm text-secondary-font-color">
