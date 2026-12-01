@@ -45,7 +45,14 @@ Protenix, OpenFold3, ESMFold, AlphaFold3). `fold-server engines install` (also
 offered by `fold-server update` and `install.sh`, only on a terminal) asks which
 of Boltz, Chai-1, Protenix and OpenFold3 to install into their own venvs; it must
 never install an engine without an answer, and the auto-update paths (emergency
-updates, Settings update button) must never install engines. Engine command
+updates, Settings update button) must never install engines. Each engine has the
+Python versions its PyPI pins allow (`MANAGED_ENGINE_SPECS`); when no system
+Python fits, `server/src/uv.ts` downloads a pinned, SHA-256-checked uv into the
+data directory to fetch one (pick uv releases at least two weeks old). On a
+terminal, `install.sh` also asks for the server's display name (`fold-server
+name`, carried in the printed link as `&name=`) and whether to create the
+systemd service, then runs `fold-server engines warmup` (one tiny job per new
+engine) so the engines download their weights. Engine command
 lines and file formats must match the engine's published documentation; do not
 add flags from memory. The site also calls NVIDIA's MSA Search and design NIMs
 (`utils/nvidia.ts`, `utils/design-actions.ts`), whose request shapes follow
