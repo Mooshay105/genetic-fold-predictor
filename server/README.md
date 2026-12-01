@@ -43,8 +43,8 @@ merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
 `0.2.14-n2` and so on. When `main` is ready, a pull request from `main` into
 `prod` publishes the **full** release `0.2.14`, and nightlies go on with
 `0.2.15-n1`. Each release's notes start with the description of the pull
-request it came from, which the status page shows as the update notice under
-"What's new", so write the `main` to `prod` description for the people
+request it came from, which the site's organization settings (Fold servers) show organization admins
+as the update notice, so write the `main` to `prod` description for the people
 updating.
 
 A server follows one channel. `stable` (the default) gets only full releases;
@@ -56,11 +56,12 @@ fold-server update --channel stable    # go back; installs the newest full relea
 ```
 
 The channel is saved in `config.json`, so a running server keeps following
-it; `start --channel <name>` also sets it. The status page shows the channel.
+it; `start --channel <name>` also sets it. The organization settings show the channel.
 
 ## Update
 
-Open the status page and press **Update and restart**. It installs the new
+On the site, open **Settings** (as an admin of the organization the server
+belongs to) and press **Update and restart** under the server. It installs the new
 version straight away; if a job is running, it lets that job finish, starts
 nothing new, then restarts into the new version and carries on with the
 queue. Or run `fold-server update` and then restart the server yourself
@@ -83,7 +84,7 @@ An emergency counts even if a normal release came out after it, so a server
 that was off when it shipped still updates. If the service cannot restart
 itself (no `Restart=on-failure`), a level 1 update shuts the old version down
 and logs the command that starts the new one; a level 2 update waits for you
-to run it. Pass `--no-emergency-updates` to turn this off; the status page
+to run it. Pass `--no-emergency-updates` to turn this off; the organization settings
 still says when an update is out.
 
 To ship an emergency release, merge the fix with an `emergency-1` or
@@ -103,20 +104,28 @@ with code 75, so the unit needs `Restart=on-failure` or `Restart=always`
 fold-server start            # add --cpu if the machine has no GPU (much slower)
 ```
 
-It prints a link like `http://127.0.0.1:8765/#token=...`. On the site, open
-**My server**, paste the link and press **Connect**. The link holds the access
-token, so treat it like a password. `fold-server token --rotate` makes a new one
-and invalidates old links.
+It prints a link like `http://127.0.0.1:8765/#token=...`. The link holds the
+admin access token, so treat it like a password. `fold-server token --rotate`
+makes a new one and invalidates old links (add the new link to your
+organization again afterwards).
 
-### Status page
+### Sharing it with an organization
 
-While the server runs, http://localhost:8766 shows the queue, each job's
-status and run time, the link for the site, Boltz's live output, and the
-update button. Change the port with `--ui-port`, or turn it off with `--no-ui`.
+Sign in on the site, create or join an organization, and as an organization
+admin open **Settings** and add the server with a name and its link. Everyone
+in the organization then gets the server in **My server** without pasting
+anything: the site keeps the token and gives each member a ticket that lasts an
+hour, signed with the server's token. The server records the member's name on
+every job they add. Organization admins get admin tickets, so the organization settings
+shows them each server's version, update notices and **Update and restart**
+button, CPU, RAM and swap use, Boltz's setup, every job with who added it, and
+the recent log. Members can use the server but not manage it.
 
-It listens on `127.0.0.1` and needs no sign-in there. To open it from another
-machine, pass `--ui-host 0.0.0.0` (or put it behind a tunnel); it then asks for
-the access token.
+You can still paste the link into **My server** yourself without an account.
+
+The status page that used to run on port 8766 is gone; the organization settings
+replaces it. `--ui-port`, `--ui-host` and `--no-ui` are still accepted so old
+service files keep working, but do nothing.
 
 ### Using it from another device
 
@@ -137,33 +146,40 @@ devices. Allow it in the site's permissions.
 
 ## Commands and options
 
-| Command                     | What it does                               |
-| --------------------------- | ------------------------------------------ |
-| `fold-server start`         | Start the server and print the link        |
-| `fold-server link`          | Print the link again                       |
-| `fold-server jobs`          | List jobs and their status in the terminal |
-| `fold-server update`        | Install the latest release on your channel (`--channel` switches) |
-| `fold-server token --rotate`| Make a new access token                    |
+| Command                           | What it does                                                      |
+| --------------------------------- | ----------------------------------------------------------------- |
+| `fold-server start`               | Start the server and print the link                               |
+| `fold-server link`                | Print the link again                                              |
+| `fold-server jobs`                | List jobs, status, owner, and confidence metrics in the terminal  |
+| `fold-server submit <file>`       | Queue a `.fasta`/`.fa` or Boltz `.yaml` file directly from CLI    |
+| `fold-server cancel <id>`         | Cancel a queued or running job                                    |
+| `fold-server retry <id>`          | Re-queue a failed or cancelled job                                |
+| `fold-server export <id> [out]`   | Export a finished job's reproducible `.zip` bundle                |
+| `fold-server user add <name>`     | Issue a per-user bearer token and shareable connection link       |
+| `fold-server user list`           | List configured lab user names                                    |
+| `fold-server user revoke <name>`  | Revoke a user's bearer token                                      |
+| `fold-server update`              | Install the latest release on your channel (`--channel` switches) |
+| `fold-server token --rotate`      | Make a new admin access token                                     |
 
-| Option             | Default                       | Meaning                                                   |
-| ------------------ | ----------------------------- | --------------------------------------------------------- |
-| `--port`           | `8765`                        | Port for the API the site talks to                        |
-| `--host`           | `127.0.0.1`                   | Address for the API                                       |
-| `--ui-port`        | `8766`                        | Port for the status page                                  |
-| `--ui-host`        | `127.0.0.1`                   | Address for the status page; anything but loopback needs the token |
-| `--no-ui`          | off                           | Do not serve the status page                              |
-| `--no-emergency-updates` | off                     | Do not install emergency releases by themselves           |
-| `--channel`        | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels) |
-| `--public-url`     |                               | https URL a tunnel gives the server, used in the link and remembered |
-| `--origin`         |                               | Extra site origin allowed by CORS (repeatable)            |
-| `--data-dir`       | `~/.local/share/fold-server`  | Where jobs, results and the token are kept                |
-| `--boltz`          | `boltz`                       | The Boltz command                                         |
-| `--cpu`            | off                           | Run Boltz on the CPU                                      |
-| `--max-memory`     | `75%`                         | RAM one Boltz job may hold before the rest goes to swap (a percentage or a size like `6G`; `off` for none). Linux only |
-| `--msa-server`     | off                           | Build MSAs with the public ColabFold server. More accurate, but it sends your sequences to a third party |
+| Option                   | Default                       | Meaning                                                                                   |
+| ------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------- |
+| `--port`                 | `8765`                        | Port for the API the site talks to                                                        |
+| `--host`                 | `127.0.0.1`                   | Address for the API                                                                       |
+| `--no-emergency-updates` | off                           | Do not install emergency releases by themselves                                           |
+| `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                            |
+| `--public-url`           |                               | https URL a tunnel gives the server, used in the link and remembered                      |
+| `--origin`               |                               | Extra site origin allowed by CORS (repeatable)                                            |
+| `--data-dir`             | `~/.local/share/fold-server`  | Where jobs, results and tokens are kept                                                   |
+| `--boltz`                | `boltz`                       | The Boltz command                                                                         |
+| `--cpu`                  | off                           | Run Boltz on the CPU                                                                      |
+| `--gpus`                 |                               | Comma-separated CUDA GPU IDs (e.g. `0,1,2,3`), spawning one worker per GPU                |
+| `--workers`              | `1`                           | Concurrent worker slots when `--gpus` is not specified                                    |
+| `--max-memory`           | `75%`                         | RAM one Boltz job may hold before the rest goes to swap (`6G`, `75%`, or `off`). Linux    |
+| `--msa-server`           | off                           | Build MSAs with the public ColabFold server (sends sequences to a third party)            |
+| `--msa-server-url`       |                               | Private self-hosted ColabFold/MMseqs2 MSA server URL (enables MSAs without leaving LAN)   |
+| `--msa-pairing-strategy` |                               | Boltz MSA pairing strategy (`greedy` or `complete`)                                       |
 
-Chains can be protein, DNA or RNA. Without `--msa-server`, protein chains are
-folded in single-sequence mode, which matches what the site sends to NVIDIA.
+Chains can be protein, DNA, RNA, or ligands (SMILES/CCD with optional Boltz-2 binding affinity, cyclic polymers, PTMs, pocket/bond constraints, custom `.a3m`/`.csv` MSAs, and `.cif`/`.pdb` templates). Without `--msa-server` or `--msa-server-url`, protein chains without a custom MSA run in single-sequence mode.
 
 On Linux, each Boltz job runs in its own systemd user scope with
 its RAM capped at `--max-memory`. A job that needs more is not stopped: the
@@ -180,22 +196,43 @@ echo '/swapfile.fold none swap sw 0 0' | sudo tee -a /etc/fstab
 
 Without a systemd user session the cap is skipped with a warning in the log.
 
-Stopping the server with Ctrl+C puts a running job back in the queue, and jobs
+Stopping the server with Ctrl+C puts running jobs back in the queue, and jobs
 survive restarts.
+
+## Containers, HPC (Slurm / Apptainer) & Python Client
+
+- **Docker:** `docker build -t fold-server server/` and run with `--gpus all -p 8765:8765` (see `server/Dockerfile`).
+- **Apptainer / Singularity:** `apptainer build fold-server.sif server/fold-server.def` and launch on a Slurm GPU node with `sbatch server/slurm-example.sbatch`.
+- **Python client (zero dependencies):** Copy or import `server/client/fold_server.py` into Jupyter notebooks or automated pipelines:
+
+```python
+from fold_server import FoldServerClient
+
+client = FoldServerClient.from_link("http://127.0.0.1:8765/#token=...")
+job = client.submit("kinase-atp", [
+    {"id": "A", "type": "protein", "sequence": "MKTAYIAKQRQ..."},
+    {"id": "B", "type": "ligand", "ligandFormat": "ccd", "sequence": "ATP", "predictAffinity": True},
+])
+done = client.wait(job["id"])
+client.download_archive(done["id"], "kinase-atp.zip")
+```
 
 ## HTTP API
 
-Every `/api` request needs `Authorization: Bearer <token>`.
+Every `/api` request needs `Authorization: Bearer <token>` (admin token or a user token created with `fold-server user add`).
 
-| Method   | Path                        | Does                                                |
-| -------- | --------------------------- | --------------------------------------------------- |
-| `GET`    | `/api/info`                 | Version and queue size                              |
-| `GET`    | `/api/jobs`                 | All jobs, newest first                              |
-| `POST`   | `/api/jobs`                 | Queue `{ name, chains: [{ id, type, sequence }] }`  |
-| `GET`    | `/api/jobs/:id`             | One job                                             |
-| `PATCH`  | `/api/jobs/:id`             | Edit `{ name?, chains? }`; `409` once it is done    |
-| `DELETE` | `/api/jobs/:id`             | Delete, stopping it if it is running                |
-| `GET`    | `/api/jobs/:id/structure`   | `{ text, format: "cif" }` for a finished job        |
+| Method   | Path                        | Does                                                                                     |
+| -------- | --------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET`    | `/api/info`                 | Version, queue size, worker/GPU count, MSA privacy mode, authenticated user              |
+| `GET`    | `/api/jobs`                 | All jobs, newest first (with live `progress`, `owner`, and confidence `summary`)         |
+| `POST`   | `/api/jobs`                 | Queue `{ name, chains, options?, constraints?, templates? }`                             |
+| `GET`    | `/api/jobs/:id`             | One job                                                                                  |
+| `PATCH`  | `/api/jobs/:id`             | Edit `{ name?, chains?, options?, constraints?, templates? }`; `409` once done           |
+| `POST`   | `/api/jobs/:id/cancel`      | Cancel a queued or running job                                                           |
+| `POST`   | `/api/jobs/:id/retry`       | Re-queue a failed or cancelled job                                                       |
+| `DELETE` | `/api/jobs/:id`             | Delete, stopping it if it is running                                                     |
+| `GET`    | `/api/jobs/:id/structure`   | `{ text, format, models, confidence, yaml, provenance }` for a finished job              |
+| `GET`    | `/api/jobs/:id/archive`     | Download reproducible `.zip` bundle (all models, confidence, PAE, input YAML, metadata)  |
 
 ## Development
 

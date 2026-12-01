@@ -1,5 +1,17 @@
-import { MIN_SEQUENCE_LENGTH, VALID_RESIDUES } from "./chains";
-import { MoleculeType } from "./types";
+import { MIN_SEQUENCE_LENGTH, VALID_CCD, VALID_RESIDUES } from "./chains";
+import {
+	ConfidenceMetrics,
+	Constraint,
+	CustomMsa,
+	JobProgress,
+	LigandFormat,
+	MoleculeType,
+	PredictionOptions,
+	ResidueModification,
+	RunProvenance,
+	StructureModel,
+	TemplateInput,
+} from "./types";
 
 /** Longest chain NVIDIA's hosted Boltz-2 accepts, in residues. */
 export const API_MAX_CHAIN_LENGTH = 4096;
@@ -10,21 +22,54 @@ export const API_MAX_CHAINS = 12;
 /** Longest job name the fold server stores. */
 export const MAX_JOB_NAME_LENGTH = 100;
 
-/** Most chains the fold server accepts in one job. */
+/** Most chains (including stoichiometry copies) the fold server accepts in one job. */
 export const MAX_JOB_CHAINS = 52;
 
-/** One chain in a fold server job. */
+/** Maximum length of a SMILES string accepted by fold-server. */
+export const MAX_LIGAND_LENGTH = 1024;
+
+/** Maximum templates per job. */
+export const MAX_TEMPLATES = 8;
+
+/** Maximum constraints per job. */
+export const MAX_CONSTRAINTS = 32;
+
+/** One chain/entity in a fold server job. */
 export type JobChain = {
 	/** Chain ID, `A` onwards. */
 	id: string;
 	/** Molecule type. */
 	type: MoleculeType;
-	/** Cleaned one-letter sequence. */
+	/** Cleaned one-letter sequence, or SMILES/CCD string when `type === "ligand"`. */
 	sequence: string;
+	/** Number of identical copies (stoichiometry, default 1). */
+	copies?: number;
+	/** Whether the polymer is cyclic (Boltz-2). */
+	cyclic?: boolean;
+	/** Format of `sequence` when `type === "ligand"`. */
+	ligandFormat?: LigandFormat;
+	/** Request Boltz-2 binding affinity prediction for this ligand. */
+	predictAffinity?: boolean;
+	/** Modified residues / PTMs. */
+	modifications?: ResidueModification[];
+	/** Optional custom uploaded MSA for this protein chain. */
+	customMsa?: CustomMsa;
 };
 
 /** Where a job is in its life. */
-export type JobStatus = "queued" | "running" | "done" | "failed";
+export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+
+/** Compact metrics cached on a completed job so listings and CSV exports don't need to read full structures. */
+export type JobSummary = {
+	meanPlddt?: number;
+	ptm?: number;
+	iptm?: number;
+	ligandIptm?: number;
+	confidenceScore?: number;
+	affinityPred?: number;
+	binderProb?: number;
+	modelCount?: number;
+};
 
 /** A prediction job held by a fold server. */
 export type Job = {
@@ -34,8 +79,20 @@ export type Job = {
 	name: string;
 	/** Current status. */
 	status: JobStatus;
-	/** Chains to fold together. */
+	/** Chains/entities to fold together. */
 	chains: JobChain[];
+	/** Inference options for this job. */
+	options?: PredictionOptions;
+	/** Pocket/covalent constraints for this job. */
+	constraints?: Constraint[];
+	/** Structural templates attached to this job. */
+	templates?: TemplateInput[];
+	/** Optional user/owner tag when multi-user tokens are configured. */
+	owner?: string;
+	/** Live execution progress while running. */
+	progress?: JobProgress;
+	/** Compact metrics summary once finished. */
+	summary?: JobSummary;
 	/** When the job was created, as an ISO timestamp. */
 	createdAt: string;
 	/** When the job was last edited or changed status, as an ISO timestamp. */
@@ -46,7 +103,7 @@ export type Job = {
 	finishedAt?: string;
 	/** Why the last run failed. */
 	error?: string;
-	/** Number of jobs ahead of a queued job, counting the running one. */
+	/** Number of jobs ahead of a queued job, counting running ones. */
 	position?: number;
 };
 
@@ -56,15 +113,30 @@ export type CreateJobRequest = {
 	name: string;
 	/** Chains to fold. */
 	chains: JobChain[];
+	/** Optional inference parameters. */
+	options?: PredictionOptions;
+	/** Optional pocket/bond constraints. */
+	constraints?: Constraint[];
+	/** Optional structural templates. */
+	templates?: TemplateInput[];
 };
 
-/** Body of a request that edits a job. Editing a running or failed job puts it back in the queue. */
+/** Body of a request that edits a job. Editing a running, failed, or cancelled job puts it back in the queue. */
 export type UpdateJobRequest = {
 	/** New job name. */
 	name?: string;
 	/** New chains. */
 	chains?: JobChain[];
+	/** New options. */
+	options?: PredictionOptions;
+	/** New constraints. */
+	constraints?: Constraint[];
+	/** New templates. */
+	templates?: TemplateInput[];
 };
+
+/** MSA privacy posture reported by a fold server. */
+export type ServerMsaMode = "none" | "local" | "public-colabfold";
 
 /** What `GET /api/info` returns. */
 export type ServerInfo = {
@@ -78,14 +150,32 @@ export type ServerInfo = {
 	queued: number;
 	/** Number of jobs running. */
 	running: number;
+	/** Configured worker concurrency (e.g. number of GPUs). */
+	workers?: number;
+	/** Configured GPU device IDs, if any. */
+	gpus?: string[];
+	/** Server-side MSA privacy posture. */
+	msaMode?: ServerMsaMode;
+	/** Name of the caller, for per-user tokens and organization tickets. */
+	user?: string;
+	/** Whether the caller can manage the server (`admin`) or only use it (`user`). Older servers leave it out. */
+	role?: "admin" | "user";
 };
 
 /** What `GET /api/jobs/:id/structure` returns. */
 export type JobStructure = {
-	/** mmCIF file contents. */
+	/** Top-ranked mmCIF file contents. */
 	text: string;
 	/** File format. */
 	format: "cif";
+	/** All ranked models when multiple diffusion samples were generated. */
+	models?: StructureModel[];
+	/** Confidence metrics for the top-ranked model. */
+	confidence?: ConfidenceMetrics;
+	/** Exact Boltz-2 YAML input used for reproducibility. */
+	yaml?: string;
+	/** Reproducibility provenance metadata. */
+	provenance?: RunProvenance;
 };
 
 /** A saved link to a fold server. */
@@ -147,13 +237,53 @@ export function serverLink(base: string, token: string): string {
 /**
  * Checks whether NVIDIA's hosted API would refuse these chains for size.
  * @param chains The chains to fold.
- * @returns True when a chain is too long or there are too many chains.
+ * @returns True when a chain is too long or total copies exceed NVIDIA's limit.
  */
-export function exceedsApiLimits(chains: { sequence: string }[]): boolean {
+export function exceedsApiLimits(chains: { sequence: string; type?: MoleculeType; copies?: number }[]): boolean {
+	const totalCopies = chains.reduce((sum, c) => sum + Math.max(1, c.copies ?? 1), 0);
 	return (
-		chains.length > API_MAX_CHAINS ||
-		chains.some((chain) => chain.sequence.length > API_MAX_CHAIN_LENGTH)
+		totalCopies > API_MAX_CHAINS ||
+		chains.some((chain) => chain.type !== "ligand" && chain.sequence.length > API_MAX_CHAIN_LENGTH)
 	);
+}
+
+function readModifications(value: unknown, chainId: string, seqLen: number): { ok: true; mods?: ResidueModification[] } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	if (!Array.isArray(value)) return { ok: false, message: `chain ${chainId} modifications must be an array` };
+	const mods: ResidueModification[] = [];
+	for (const item of value) {
+		const { position, ccd } = (item ?? {}) as Record<string, unknown>;
+		if (typeof position !== "number" || !Number.isInteger(position) || position < 1 || position > seqLen) {
+			return { ok: false, message: `chain ${chainId} modification position must be 1..${seqLen}` };
+		}
+		if (typeof ccd !== "string" || !VALID_CCD.test(ccd.toUpperCase())) {
+			return { ok: false, message: `chain ${chainId} modification CCD code must be 1 to 5 letters/digits` };
+		}
+		mods.push({ position, ccd: ccd.toUpperCase() });
+	}
+	return { ok: true, mods: mods.length > 0 ? mods : undefined };
+}
+
+function readCustomMsa(value: unknown, chainId: string): { ok: true; msa?: CustomMsa } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return { ok: false, message: `chain ${chainId} customMsa must be an object` };
+	}
+	const { format, content, name } = value as Record<string, unknown>;
+	if (format !== "a3m" && format !== "csv") {
+		return { ok: false, message: `chain ${chainId} customMsa format must be a3m or csv` };
+	}
+	if (typeof content !== "string" || content.trim() === "") {
+		return { ok: false, message: `chain ${chainId} customMsa content must be non-empty` };
+	}
+	return {
+		ok: true,
+		msa: {
+			format,
+			content,
+			...(typeof name === "string" && name.trim() ? { name: name.trim().slice(0, 120) } : {}),
+		},
+	};
 }
 
 /**
@@ -170,24 +300,235 @@ export function readChains(value: unknown): { ok: true; chains: JobChain[] } | {
 	}
 	const chains: JobChain[] = [];
 	const ids = new Set<string>();
+	let totalCopies = 0;
+
 	for (const item of value) {
-		const { id, type, sequence } = (item ?? {}) as Record<string, unknown>;
+		const {
+			id,
+			type,
+			sequence,
+			copies,
+			cyclic,
+			ligandFormat,
+			predictAffinity,
+			modifications,
+			customMsa,
+		} = (item ?? {}) as Record<string, unknown>;
+
 		if (typeof id !== "string" || !/^[A-Za-z]$/.test(id) || ids.has(id)) {
 			return { ok: false, message: "each chain needs a unique one-letter id" };
 		}
-		if (type !== "protein" && type !== "dna" && type !== "rna") {
-			return { ok: false, message: `chain ${id} must be protein, dna or rna` };
+		if (type !== "protein" && type !== "dna" && type !== "rna" && type !== "ligand") {
+			return { ok: false, message: `chain ${id} must be protein, dna, rna or ligand` };
 		}
+
+		let parsedCopies: number | undefined;
+		if (copies !== undefined) {
+			if (typeof copies !== "number" || !Number.isInteger(copies) || copies < 1 || copies > MAX_JOB_CHAINS) {
+				return { ok: false, message: `chain ${id} copies must be an integer from 1 to ${MAX_JOB_CHAINS}` };
+			}
+			if (copies > 1) parsedCopies = copies;
+		}
+		totalCopies += parsedCopies ?? 1;
+		if (totalCopies > MAX_JOB_CHAINS) {
+			return { ok: false, message: `at most ${MAX_JOB_CHAINS} total chain copies are allowed` };
+		}
+
+		if (type === "ligand") {
+			const fmt: LigandFormat = ligandFormat === "ccd" ? "ccd" : "smiles";
+			if (ligandFormat !== undefined && ligandFormat !== "smiles" && ligandFormat !== "ccd") {
+				return { ok: false, message: `ligand ${id} format must be smiles or ccd` };
+			}
+			if (typeof sequence !== "string" || sequence.trim() === "" || sequence.length > MAX_LIGAND_LENGTH) {
+				return { ok: false, message: `ligand ${id} needs a non-empty ${fmt.toUpperCase()} string` };
+			}
+			if (fmt === "ccd" && !VALID_CCD.test(sequence)) {
+				return { ok: false, message: `ligand ${id} CCD code must be 1 to 5 uppercase letters/digits` };
+			}
+			if (fmt === "smiles" && !VALID_RESIDUES.ligand.test(sequence)) {
+				return { ok: false, message: `ligand ${id} SMILES contains invalid characters` };
+			}
+			ids.add(id);
+			chains.push({
+				id,
+				type,
+				sequence,
+				ligandFormat: fmt,
+				...(parsedCopies ? { copies: parsedCopies } : {}),
+				...(predictAffinity === true ? { predictAffinity: true } : {}),
+			});
+			continue;
+		}
+
 		if (typeof sequence !== "string" || sequence.length < MIN_SEQUENCE_LENGTH) {
 			return { ok: false, message: `chain ${id} needs at least ${MIN_SEQUENCE_LENGTH} letters` };
 		}
 		if (!VALID_RESIDUES[type].test(sequence)) {
 			return { ok: false, message: `chain ${id} has letters that are not valid ${type}` };
 		}
+
+		const parsedMods = readModifications(modifications, id, sequence.length);
+		if (!parsedMods.ok) return parsedMods;
+		const parsedMsa = type === "protein" ? readCustomMsa(customMsa, id) : { ok: true as const, msa: undefined };
+		if (!parsedMsa.ok) return parsedMsa;
+
 		ids.add(id);
-		chains.push({ id, type, sequence });
+		chains.push({
+			id,
+			type,
+			sequence,
+			...(parsedCopies ? { copies: parsedCopies } : {}),
+			...(cyclic === true ? { cyclic: true } : {}),
+			...(parsedMods.mods ? { modifications: parsedMods.mods } : {}),
+			...(parsedMsa.msa ? { customMsa: parsedMsa.msa } : {}),
+		});
 	}
 	return { ok: true, chains };
+}
+
+/**
+ * Validates optional inference hyperparameters.
+ */
+export function readOptions(value: unknown): { ok: true; options?: PredictionOptions } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	if (!value || typeof value !== "object" || Array.isArray(value)) {
+		return { ok: false, message: "options must be an object" };
+	}
+	const raw = value as Record<string, unknown>;
+	const options: PredictionOptions = {};
+
+	if (raw.recyclingSteps !== undefined) {
+		if (typeof raw.recyclingSteps !== "number" || !Number.isInteger(raw.recyclingSteps) || raw.recyclingSteps < 1 || raw.recyclingSteps > 10) {
+			return { ok: false, message: "recyclingSteps must be an integer from 1 to 10" };
+		}
+		options.recyclingSteps = raw.recyclingSteps;
+	}
+	if (raw.samplingSteps !== undefined) {
+		if (typeof raw.samplingSteps !== "number" || !Number.isInteger(raw.samplingSteps) || raw.samplingSteps < 10 || raw.samplingSteps > 500) {
+			return { ok: false, message: "samplingSteps must be an integer from 10 to 500" };
+		}
+		options.samplingSteps = raw.samplingSteps;
+	}
+	if (raw.diffusionSamples !== undefined) {
+		if (typeof raw.diffusionSamples !== "number" || !Number.isInteger(raw.diffusionSamples) || raw.diffusionSamples < 1 || raw.diffusionSamples > 10) {
+			return { ok: false, message: "diffusionSamples must be an integer from 1 to 10" };
+		}
+		options.diffusionSamples = raw.diffusionSamples;
+	}
+	if (raw.stepScale !== undefined) {
+		if (typeof raw.stepScale !== "number" || !Number.isFinite(raw.stepScale) || raw.stepScale < 0.5 || raw.stepScale > 3.0) {
+			return { ok: false, message: "stepScale must be a number from 0.5 to 3.0" };
+		}
+		options.stepScale = raw.stepScale;
+	}
+	if (raw.seed !== undefined) {
+		if (typeof raw.seed !== "number" || !Number.isInteger(raw.seed) || raw.seed < 0 || raw.seed > 2_147_483_647) {
+			return { ok: false, message: "seed must be an integer from 0 to 2147483647" };
+		}
+		options.seed = raw.seed;
+	}
+	if (raw.usePotentials !== undefined) {
+		if (typeof raw.usePotentials !== "boolean") return { ok: false, message: "usePotentials must be a boolean" };
+		options.usePotentials = raw.usePotentials;
+	}
+	if (raw.msaMode !== undefined) {
+		if (raw.msaMode !== "single" && raw.msaMode !== "server") {
+			return { ok: false, message: "msaMode must be single or server" };
+		}
+		options.msaMode = raw.msaMode;
+	}
+	if (raw.outputFormat !== undefined) {
+		if (raw.outputFormat !== "mmcif" && raw.outputFormat !== "pdb") {
+			return { ok: false, message: "outputFormat must be mmcif or pdb" };
+		}
+		options.outputFormat = raw.outputFormat;
+	}
+
+	return { ok: true, options: Object.keys(options).length > 0 ? options : undefined };
+}
+
+/**
+ * Validates optional Boltz-2 pocket and covalent bond constraints.
+ */
+export function readConstraints(value: unknown): { ok: true; constraints?: Constraint[] } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	if (!Array.isArray(value)) return { ok: false, message: "constraints must be an array" };
+	if (value.length > MAX_CONSTRAINTS) return { ok: false, message: `at most ${MAX_CONSTRAINTS} constraints are allowed` };
+	const out: Constraint[] = [];
+	for (const item of value) {
+		const raw = (item ?? {}) as Record<string, unknown>;
+		if (raw.type === "pocket") {
+			if (typeof raw.binder !== "string" || !/^[A-Za-z]$/.test(raw.binder)) {
+				return { ok: false, message: "pocket constraint needs a single-letter binder chain id" };
+			}
+			if (!Array.isArray(raw.contacts) || raw.contacts.length === 0) {
+				return { ok: false, message: "pocket constraint needs at least one contact" };
+			}
+			const contacts: [string, number][] = [];
+			for (const pair of raw.contacts) {
+				if (!Array.isArray(pair) || pair.length !== 2 || typeof pair[0] !== "string" || !/^[A-Za-z]$/.test(pair[0]) || typeof pair[1] !== "number" || !Number.isInteger(pair[1]) || pair[1] < 1) {
+					return { ok: false, message: "each pocket contact must be [chainId, positiveResidueIndex]" };
+				}
+				contacts.push([pair[0], pair[1]]);
+			}
+			const maxDistance = typeof raw.maxDistance === "number" && raw.maxDistance > 0 && raw.maxDistance <= 50 ? raw.maxDistance : undefined;
+			out.push({
+				type: "pocket",
+				binder: raw.binder,
+				contacts,
+				...(maxDistance !== undefined ? { maxDistance } : {}),
+				...(raw.force === true ? { force: true } : {}),
+			});
+		} else if (raw.type === "bond") {
+			const validAtom = (a: unknown): a is [string, number, string] =>
+				Array.isArray(a) &&
+				a.length === 3 &&
+				typeof a[0] === "string" &&
+				/^[A-Za-z]$/.test(a[0]) &&
+				typeof a[1] === "number" &&
+				Number.isInteger(a[1]) &&
+				a[1] >= 1 &&
+				typeof a[2] === "string" &&
+				/^[A-Za-z0-9']{1,6}$/.test(a[2]);
+			if (!validAtom(raw.atom1) || !validAtom(raw.atom2)) {
+				return { ok: false, message: "bond constraint atoms must be [chainId, residueIndex, atomName]" };
+			}
+			out.push({ type: "bond", atom1: raw.atom1, atom2: raw.atom2 });
+		} else {
+			return { ok: false, message: "constraint type must be pocket or bond" };
+		}
+	}
+	return { ok: true, constraints: out.length > 0 ? out : undefined };
+}
+
+/**
+ * Validates optional structural templates.
+ */
+export function readTemplates(value: unknown): { ok: true; templates?: TemplateInput[] } | { ok: false; message: string } {
+	if (value === undefined) return { ok: true };
+	if (!Array.isArray(value)) return { ok: false, message: "templates must be an array" };
+	if (value.length > MAX_TEMPLATES) return { ok: false, message: `at most ${MAX_TEMPLATES} templates are allowed` };
+	const out: TemplateInput[] = [];
+	for (const item of value) {
+		const raw = (item ?? {}) as Record<string, unknown>;
+		if (typeof raw.name !== "string" || raw.name.trim() === "") {
+			return { ok: false, message: "template needs a non-empty name" };
+		}
+		if (raw.format !== "cif" && raw.format !== "pdb") {
+			return { ok: false, message: "template format must be cif or pdb" };
+		}
+		if (typeof raw.text !== "string" || raw.text.trim() === "") {
+			return { ok: false, message: "template text must be non-empty" };
+		}
+		const chainId = typeof raw.chainId === "string" && /^[A-Za-z]$/.test(raw.chainId) ? raw.chainId : undefined;
+		out.push({
+			name: raw.name.trim().slice(0, 120),
+			format: raw.format,
+			text: raw.text,
+			...(chainId ? { chainId } : {}),
+		});
+	}
+	return { ok: true, templates: out.length > 0 ? out : undefined };
 }
 
 /**
@@ -206,7 +547,7 @@ export function readName(value: unknown): string | null {
 export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/genetic-fold-predictor/tree/main/server#readme";
 
 /**
- * Describes a job's status for display, such as "Queued, #2 in line".
+ * Describes a job's status for display, such as "Queued, #2 in line" or "Predicting (40%)".
  * @param job The job.
  * @returns A short status line.
  */
@@ -215,16 +556,33 @@ export function describeJob(job: Job): string {
 		const place = (job.position ?? 0) + 1;
 		return place === 1 ? "Queued, next up" : `Queued, #${place} in line`;
 	}
-	if (job.status === "running") return "Predicting...";
+	if (job.status === "running") {
+		if (job.progress) {
+			const stageLabels: Record<JobProgress["stage"], string> = {
+				queued: "Starting",
+				msa: "Building MSA",
+				processing: "Processing",
+				predicting: "Predicting",
+				writing: "Writing output",
+			};
+			const label = stageLabels[job.progress.stage] ?? "Predicting";
+			return job.progress.percent !== undefined ? `${label} (${job.progress.percent}%)` : `${label}...`;
+		}
+		return "Predicting...";
+	}
 	if (job.status === "done") return "Done";
+	if (job.status === "cancelled") return "Cancelled";
 	return "Failed";
 }
 
 /**
- * Counts the residues in a job.
+ * Counts the polymer residues in a job (accounting for stoichiometry copies; ligands count as 0 residues).
  * @param job The job.
- * @returns The total sequence length of its chains.
+ * @returns The total polymer residue length of its chains.
  */
 export function jobResidues(job: Job): number {
-	return job.chains.reduce((sum, chain) => sum + chain.sequence.length, 0);
+	return job.chains.reduce(
+		(sum, chain) => sum + (chain.type === "ligand" ? 0 : chain.sequence.length * Math.max(1, chain.copies ?? 1)),
+		0,
+	);
 }

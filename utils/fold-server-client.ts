@@ -6,6 +6,8 @@ import {
 	ServerInfo,
 	UpdateJobRequest,
 } from "./fold-server-api";
+import type { ServerStatus } from "../server/src/status";
+import type { UpdateCheck } from "../server/src/update";
 
 /** An error from a fold server, with the HTTP status (0 when unreachable). */
 export class FoldServerError extends Error {
@@ -53,16 +55,14 @@ export async function serverRequest<T>(
 		try {
 			message = JSON.parse(text).error ?? message;
 		} catch {}
-		if (response.status === 401) message = "Your fold server rejected the token. Paste the link it printed again.";
+		if (response.status === 401) message = "Your fold server rejected the token or ticket. Reconnect to it, or ask an organization admin to add its current link.";
 		throw new FoldServerError(response.status, message || `Your fold server returned HTTP ${response.status}.`);
 	}
 	return (text === "" ? undefined : JSON.parse(text)) as T;
 }
 
 /**
- * Fetches a fold server's version and queue size, which also checks the token.
- * @param connection The server and token.
- * @returns The server info.
+ * Fetches a fold server's version, worker info, MSA privacy posture, and queue size, which also checks the token.
  */
 export function getServerInfo(connection: ServerConnection): Promise<ServerInfo> {
 	return serverRequest<ServerInfo>(connection, "/api/info");
@@ -70,8 +70,6 @@ export function getServerInfo(connection: ServerConnection): Promise<ServerInfo>
 
 /**
  * Lists every job on a fold server, newest first.
- * @param connection The server and token.
- * @returns The jobs.
  */
 export async function listJobs(connection: ServerConnection): Promise<Job[]> {
 	return (await serverRequest<{ jobs: Job[] }>(connection, "/api/jobs")).jobs;
@@ -79,9 +77,6 @@ export async function listJobs(connection: ServerConnection): Promise<Job[]> {
 
 /**
  * Adds a job to a fold server's queue.
- * @param connection The server and token.
- * @param request The job name and chains.
- * @returns The new job.
  */
 export function createJob(connection: ServerConnection, request: CreateJobRequest): Promise<Job> {
 	return serverRequest<Job>(connection, "/api/jobs", { method: "POST", body: request });
@@ -89,10 +84,6 @@ export function createJob(connection: ServerConnection, request: CreateJobReques
 
 /**
  * Edits a job that has not been predicted yet.
- * @param connection The server and token.
- * @param id The job ID.
- * @param request The fields to change.
- * @returns The updated job.
  */
 export function updateJob(connection: ServerConnection, id: string, request: UpdateJobRequest): Promise<Job> {
 	return serverRequest<Job>(connection, `/api/jobs/${encodeURIComponent(id)}`, { method: "PATCH", body: request });
@@ -100,19 +91,68 @@ export function updateJob(connection: ServerConnection, id: string, request: Upd
 
 /**
  * Deletes a job, stopping it if it is running.
- * @param connection The server and token.
- * @param id The job ID.
  */
 export async function deleteJob(connection: ServerConnection, id: string): Promise<void> {
 	await serverRequest<void>(connection, `/api/jobs/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 /**
- * Downloads the predicted structure of a finished job.
- * @param connection The server and token.
- * @param id The job ID.
- * @returns The mmCIF structure.
+ * Cancels a queued or running job without deleting its record.
+ */
+export function cancelJob(connection: ServerConnection, id: string): Promise<Job> {
+	return serverRequest<Job>(connection, `/api/jobs/${encodeURIComponent(id)}/cancel`, { method: "POST" });
+}
+
+/**
+ * Requeues a failed or cancelled job with one click.
+ */
+export function retryJob(connection: ServerConnection, id: string): Promise<Job> {
+	return serverRequest<Job>(connection, `/api/jobs/${encodeURIComponent(id)}/retry`, { method: "POST" });
+}
+
+/**
+ * Downloads the predicted structure, ensemble models, confidence metrics, and provenance of a finished job.
  */
 export function getJobStructure(connection: ServerConnection, id: string): Promise<JobStructure> {
 	return serverRequest<JobStructure>(connection, `/api/jobs/${encodeURIComponent(id)}/structure`);
+}
+
+/**
+ * Downloads the complete reproducibility `.zip` archive for a finished job.
+ */
+export async function downloadJobArchive(connection: ServerConnection, id: string): Promise<Blob> {
+	let response: Response;
+	try {
+		response = await fetch(`${connection.url}/api/jobs/${encodeURIComponent(id)}/archive`, {
+			headers: { Authorization: `Bearer ${connection.token}` },
+		});
+	} catch {
+		throw new FoldServerError(0, "Could not reach your fold server to download the archive.");
+	}
+	if (!response.ok) {
+		throw new FoldServerError(response.status, `Could not download archive (HTTP ${response.status}).`);
+	}
+	return response.blob();
+}
+
+/**
+ * Reads a fold server's version, machine load, jobs, log and update state. Only admins may call it.
+ */
+export function getServerStatus(connection: ServerConnection): Promise<ServerStatus> {
+	return serverRequest<ServerStatus>(connection, "/api/admin/status");
+}
+
+/**
+ * Asks a fold server to look for a newer release on its update channel. Only admins may call it.
+ */
+export function checkServerUpdate(connection: ServerConnection): Promise<UpdateCheck> {
+	return serverRequest<UpdateCheck>(connection, "/api/admin/update/check", { method: "POST" });
+}
+
+/**
+ * Tells a fold server to install its newest release and restart. Only admins may call it.
+ * @returns The version being installed.
+ */
+export function startServerUpdate(connection: ServerConnection): Promise<{ version: string }> {
+	return serverRequest<{ version: string }>(connection, "/api/admin/update", { method: "POST" });
 }

@@ -154,7 +154,7 @@ test("turns a pull request description into an update notice that cannot fake ma
 	expect(noticeFromBody(`${emergencyNote(1)}\nReal text\n${NOTICE_END}\nmore`)).toBe("Real text\nmore");
 });
 
-test("writes release notes with the update notice the status page reads back", () => {
+test("writes release notes with the update notice the Settings page reads back", () => {
 	const normal = releaseNotes("abc", "o/r", 0, "Faster folds.\n\n- Less RAM");
 	expect(normal).toStartWith("Faster folds.");
 	expect(normal).toContain("Built from abc.");

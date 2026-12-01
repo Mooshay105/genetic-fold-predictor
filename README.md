@@ -15,6 +15,8 @@ wanted to publish it.
 - **Protein Folding:** Boltz-2 or OpenFold3 (via NVIDIA Cloud)
 - **Self-hosted folding:** [fold-server](server/README.md), a small CLI that
   queues jobs too big for NVIDIA's API and runs Boltz-2 on your own machine
+- **Accounts:** Clerk. Organizations share their fold servers with members,
+  and organization admins manage the servers from the organization settings
 
 ## License
 

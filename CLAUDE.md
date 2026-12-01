@@ -4,9 +4,35 @@ Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
 sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 (default, returns mmCIF) or OpenFold3
 (returns PDB) API (`utils/actions.ts`, a server action, polling NVCF while a
 job is queued; `app/page.tsx` sets `maxDuration = 300` for it) and renders the
-result with 3Dmol.js in the browser. The UI has two themes, Modern and
-Windows 98, chosen by the `theme` cookie; both views share
-`app/components/use-predictor.ts`.
+result with 3Dmol.js in the browser. Signed-out visitors get a marketing page
+at `/` (`app/components/marketing.tsx`) and use the app without an account at
+`/workbench`; signed-in users get the app at `/`. The workbench
+(`app/components/workbench.tsx`, state in `use-predictor.ts`) keeps the chain
+editor, model and Predict visible and puts less-used tools in the File, Run,
+View and Help menus. New users pick a guidance level (`utils/preferences.ts`)
+that starts a guided tour (`utils/tour.ts`: the full or short folding course,
+or the app tour). Settings are Clerk popups with custom pages: the
+user profile (Preferences with the font, which defaults to Comic Neue, and Fold
+servers) and the organization profile (the organization's fold servers).
+`app/components/account-dialogs.tsx` opens them from anywhere with
+`clerk.openUserProfile`/`openOrganizationProfile` and portals the page content
+in itself; the avatar menu and organization switcher declare the same pages as
+children. A custom page listed first is Clerk's root page and only matches
+`/`, so never pass `__experimental_startPath` for it (that leaves the page
+blank); only later pages take a start path. Preferences are stored in the user's
+Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
+server renders it.
+
+Accounts use Clerk (`@clerk/nextjs`, Core 3: use `<Show>`, not `SignedIn`;
+`proxy.ts` runs `clerkMiddleware`). Users join Clerk organizations; an
+organization's fold servers (URL plus admin token) live in its private
+metadata (`utils/org-servers.ts`), and the server actions in
+`utils/org-server-actions.ts` hand members short-lived tickets
+(`utils/server-ticket.ts`, HMAC-signed with the server's token) instead of the
+token. fold-server accepts the tickets, records the member's name as each
+job's `owner`, and lets organization admins use its admin API
+(`/api/admin/*`), which the organization's Fold servers settings page shows. Tests mock
+`@clerk/nextjs/server` with `mock.module` and never call Clerk.
 
 `server/` is `fold-server`, a self-hosted CLI (Bun, no dependencies) that
 queues jobs and runs the local `boltz predict` command. The browser talks to it
@@ -35,7 +61,7 @@ not start the release workflow by hand on `prod`: its tip then has no full-relea
 and would be published again under the next number). On pull
 requests it only builds (a dry run). The release notes start with the
 description of the pull request the commit came from; fold-server shows that
-text as the update notice on its status page, so write PR descriptions (above
+text as the update notice on the site's organization Fold servers page, so write PR descriptions (above
 all `main` to `prod` ones) for the people updating. `server/install.sh`
 downloads the latest full release; `fold-server update` follows the server's
 channel (`stable` by default, `nightly` with `--channel nightly`), so merging
@@ -44,8 +70,10 @@ to `prod` ships a new fold-server to everyone who updates, and merging to
 `emergency-2` (or an `Emergency: 1`/`Emergency: 2` line in the squash commit)
 makes an emergency release that running servers on its channel install by themselves within
 15 minutes: level 1 stops running jobs and restarts at once (security holes),
-level 2 waits for the running job (bad bugs). The status page (`server/src/ui.ts`)
-is served on its own port (`--ui-port`, default 8766).
+level 2 waits for the running job (bad bugs). There is no status page any more:
+admins see status, logs and updates in the organization's Fold servers settings through
+`/api/admin/*` (`server/src/status.ts`); `--ui-port`, `--ui-host` and `--no-ui`
+are still parsed so old service files start, but do nothing.
 
 ## Full send
 
@@ -78,8 +106,10 @@ add it without asking. Tests must never call the real NVIDIA API: stub
 ### Viewing the app
 
 `bun run dev` serves the app at http://localhost:3000 (the credits page is
-at `/credits`). There is no login and no database or seed data. The page loads
-and the preset picker works without any secrets, but pressing Predict calls
+at `/credits`). There is no database or seed data; sign-in is optional. Every page needs
+the Clerk keys (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`) in
+`.env.local`, or it answers 500; `next build` works without them. With them,
+the page loads and the UniProt search works, but pressing Predict calls
 the NVIDIA API and needs `NVIDIA_API_KEY` in `.env.local`. Without a key the
 request fails and the page shows its "Oops!" error message, which is expected.
 

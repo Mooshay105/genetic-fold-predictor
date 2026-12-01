@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
 import {
 	appendChain,
-	appendPreset,
 	cleanSequence,
 	fileSafeName,
 	invalidResidues,
@@ -11,12 +10,9 @@ import {
 	MOLECULE_UNITS,
 	moleculeName,
 	nextChainId,
-	presetSequences,
 	relabelChains,
 	SEQUENCE_PLACEHOLDERS,
-	toMoleculeType,
 	VALID_RESIDUES,
-	type Preset,
 } from "./chains";
 import { MoleculeType } from "./types";
 
@@ -52,23 +48,6 @@ test("relabelChains closes gaps after a removal", () => {
 	expect(relabelChains([inputs[0], inputs[2]]).map((input) => input.id)).toEqual(["A", "B"]);
 });
 
-test("appendPreset adds every chain of a multi-chain preset", () => {
-	const preset: Preset = {
-		name: "DNA Example",
-		multipleSingleLetterAminoAcidChains: true,
-		singleLetterAminoAcidChains: ["AGG", "TCC"],
-		link: "",
-		from: "",
-		type: "dna",
-	};
-	const inputs = appendPreset(appendChain([], "protein", "MGR"), preset);
-	expect(inputs.map((input) => [input.id, input.type, input.sequence])).toEqual([
-		["A", "protein", "MGR"],
-		["B", "dna", "AGG"],
-		["C", "dna", "TCC"],
-	]);
-});
-
 test("fileSafeName replaces path characters and falls back when empty", () => {
 	expect(fileSafeName("Homo Sapiens: C1QA")).toBe("Homo Sapiens_ C1QA");
 	expect(fileSafeName("   ")).toBe("protein");
@@ -80,32 +59,34 @@ test("RNA chains get no MSA and count as nucleotides", () => {
 });
 
 test("every molecule type has a label, unit, placeholder and alphabet", () => {
-	const types: MoleculeType[] = ["protein", "dna", "rna"];
+	const types: MoleculeType[] = ["protein", "dna", "rna", "ligand"];
 	expect(Object.keys(MOLECULE_LABELS).sort()).toEqual([...types].sort());
 	for (const type of types) {
 		expect(MOLECULE_LABELS[type]).not.toBe("");
-		expect(["aa", "nt"]).toContain(MOLECULE_UNITS[type]);
+		expect(["aa", "nt", "ligand"]).toContain(MOLECULE_UNITS[type]);
 		const example = SEQUENCE_PLACEHOLDERS[type].replace("...", "");
 		expect(invalidResidues(type, example)).toEqual([]);
 		expect(VALID_RESIDUES[type].test("")).toBe(true);
 	}
 	expect(MOLECULE_UNITS.protein).toBe("aa");
 	expect(MOLECULE_UNITS.rna).toBe("nt");
+	expect(MOLECULE_UNITS.ligand).toBe("ligand");
 });
 
 test("names molecule types for messages", () => {
 	expect(moleculeName("protein")).toBe("protein");
 	expect(moleculeName("dna")).toBe("DNA");
 	expect(moleculeName("rna")).toBe("RNA");
+	expect(moleculeName("ligand")).toBe("ligand");
 });
 
-test("reads molecule types from untrusted text, defaulting to protein", () => {
-	expect(toMoleculeType("dna")).toBe("dna");
-	expect(toMoleculeType("rna")).toBe("rna");
-	expect(toMoleculeType("protein")).toBe("protein");
-	expect(toMoleculeType("RNA")).toBe("protein");
-	expect(toMoleculeType(undefined)).toBe("protein");
-	expect(toMoleculeType(7)).toBe("protein");
+test("supports ligand SMILES/CCD cleaning and validation plus FASTA header stripping", () => {
+	expect(cleanSequence(">sp|P01308\nMGR EE\n", "protein")).toBe("MGREE");
+	expect(cleanSequence("  c1ccccc1 ", "ligand", "smiles")).toBe("c1ccccc1");
+	expect(cleanSequence(" atp ", "ligand", "ccd")).toBe("ATP");
+	expect(invalidResidues("ligand", "ATP", "ccd")).toEqual([]);
+	expect(invalidResidues("ligand", "TOOLONG", "ccd")).toEqual(["(>5 chars)"]);
+	expect(invalidResidues("ligand", "CC(=O)Oc1ccccc1C(=O)O", "smiles")).toEqual([]);
 });
 
 test("tells DNA and RNA apart by T and U", () => {
@@ -120,35 +101,6 @@ test("only protein chains get a single-sequence MSA", () => {
 	expect(makeInput("dna", "AC", "B").msa).toBeUndefined();
 	expect(makeInput("rna", "AC", "C").msa).toBeUndefined();
 	expect(makeInput("rna", "AC", "C").output_format).toBe("pdb");
-});
-
-test("lists a preset's chains for both preset shapes", () => {
-	const base = { name: "x", link: "", from: "", type: "protein" };
-	expect(presetSequences({ ...base, multipleSingleLetterAminoAcidChains: false, singleLetterAminoAcidChain: "MG" })).toEqual(["MG"]);
-	expect(presetSequences({ ...base, multipleSingleLetterAminoAcidChains: false })).toEqual([]);
-	expect(presetSequences({ ...base, multipleSingleLetterAminoAcidChains: true, singleLetterAminoAcidChains: ["A", "B"] })).toEqual(["A", "B"]);
-	expect(presetSequences({ ...base, multipleSingleLetterAminoAcidChains: true })).toEqual([]);
-});
-
-test("RNA presets add RNA chains, and unknown types fall back to protein", () => {
-	const rna = appendPreset([], {
-		name: "r",
-		link: "",
-		from: "",
-		type: "rna",
-		multipleSingleLetterAminoAcidChains: false,
-		singleLetterAminoAcidChain: "ACGU",
-	});
-	expect(rna.map((input) => input.type)).toEqual(["rna"]);
-	const odd = appendPreset([], {
-		name: "o",
-		link: "",
-		from: "",
-		type: "peptide",
-		multipleSingleLetterAminoAcidChains: false,
-		singleLetterAminoAcidChain: "MG",
-	});
-	expect(odd[0].type).toBe("protein");
 });
 
 test("relabels from A through Z and a through z, wrapping after 52 chains", () => {

@@ -1,42 +1,30 @@
-import { MoleculeType, PredictionInput } from "./types";
-
-/** A protein, DNA or RNA preset as stored in `public/protein-presets.json`. */
-export type Preset = {
-	/** Display name, also used as the default download file name. */
-	name: string;
-	/** Whether the preset holds several chains in `singleLetterAminoAcidChains`. */
-	multipleSingleLetterAminoAcidChains: boolean;
-	/** The single chain of a one-chain preset. */
-	singleLetterAminoAcidChain?: string;
-	/** The chains of a multi-chain preset. */
-	singleLetterAminoAcidChains?: string[];
-	/** Where the sequence came from. */
-	link: string;
-	/** The source organisation, such as NIH or UniProt. */
-	from: string;
-	/** Molecule type of every chain in the preset. */
-	type: string;
-};
+import { CustomMsa, LigandFormat, MoleculeType, PredictionInput, ResidueModification } from "./types";
 
 /** Letters a sequence may contain for each molecule type. */
 export const VALID_RESIDUES: Record<MoleculeType, RegExp> = {
 	protein: /^[ACDEFGHIKLMNPQRSTVWYUOBZXJ]*$/,
 	dna: /^[ACGTN]*$/,
 	rna: /^[ACGUN]*$/,
+	ligand: /^[\x21-\x7E]*$/,
 };
+
+/** Valid PDB Chemical Component Dictionary code (1-5 uppercase alphanumerics, e.g. ZN, ATP, HEM). */
+export const VALID_CCD = /^[A-Z0-9]{1,5}$/;
 
 /** Display name of each molecule type. */
 export const MOLECULE_LABELS: Record<MoleculeType, string> = {
 	protein: "Protein",
 	dna: "DNA",
 	rna: "RNA",
+	ligand: "Ligand",
 };
 
-/** Unit shown after a chain's length: amino acids or nucleotides. */
+/** Unit shown after a chain's length: amino acids, nucleotides, or SMILES/CCD label. */
 export const MOLECULE_UNITS: Record<MoleculeType, string> = {
 	protein: "aa",
 	dna: "nt",
 	rna: "nt",
+	ligand: "ligand",
 };
 
 /** Example text shown in an empty sequence box for each molecule type. */
@@ -44,24 +32,18 @@ export const SEQUENCE_PLACEHOLDERS: Record<MoleculeType, string> = {
 	protein: "MGREE...",
 	dna: "ACGT...",
 	rna: "ACGU...",
+	ligand: "CC(=O)Oc1ccccc1C(=O)O...",
 };
 
 /**
  * Names a molecule type for messages such as "not valid DNA".
  * @param type The molecule type.
- * @returns "protein", "DNA" or "RNA".
+ * @returns "protein", "DNA", "RNA" or "ligand".
  */
 export function moleculeName(type: MoleculeType): string {
-	return type === "protein" ? "protein" : MOLECULE_LABELS[type];
-}
-
-/**
- * Reads a molecule type from untrusted text, such as a preset's `type` field.
- * @param value The text.
- * @returns The molecule type, or protein for anything unknown.
- */
-export function toMoleculeType(value: unknown): MoleculeType {
-	return value === "dna" || value === "rna" ? value : "protein";
+	if (type === "protein") return "protein";
+	if (type === "ligand") return "ligand";
+	return MOLECULE_LABELS[type];
 }
 
 /**
@@ -76,21 +58,40 @@ export function nextChainId(id: string): string {
 }
 
 /**
- * Upper-cases a sequence and strips whitespace, so pasted FASTA-style text works.
- * @param sequence The raw text the user typed or pasted.
- * @returns The cleaned sequence.
+ * Cleans user-pasted sequence text.
+ * For polymer sequences: strips FASTA `>header` lines, removes whitespace, and upper-cases.
+ * For SMILES ligands: trims whitespace while preserving aromatic lowercase letters (`c1ccccc1`).
+ * For CCD ligands: trims whitespace and upper-cases.
  */
-export function cleanSequence(sequence: string): string {
-	return sequence.replace(/\s+/g, "").toUpperCase();
+export function cleanSequence(sequence: string, type: MoleculeType = "protein", ligandFormat?: LigandFormat): string {
+	if (type === "ligand") {
+		const trimmed = sequence.replace(/\s+/g, "");
+		return ligandFormat === "ccd" ? trimmed.toUpperCase() : trimmed;
+	}
+	const withoutHeaders = sequence
+		.split(/\r?\n/)
+		.filter((line) => !line.trim().startsWith(">") && !line.trim().startsWith(";"))
+		.join("");
+	return withoutHeaders.replace(/\s+/g, "").toUpperCase();
 }
 
 /**
  * Checks a cleaned sequence against the letters allowed for its molecule type.
  * @param type The molecule type.
  * @param sequence The cleaned sequence.
+ * @param ligandFormat Optional ligand format (`smiles` or `ccd`).
  * @returns The sorted, de-duplicated invalid letters, empty when the sequence is valid.
  */
-export function invalidResidues(type: MoleculeType, sequence: string): string[] {
+export function invalidResidues(type: MoleculeType, sequence: string, ligandFormat?: LigandFormat): string[] {
+	if (type === "ligand" && ligandFormat === "ccd") {
+		if (sequence === "") return [];
+		const bad = new Set<string>();
+		for (const ch of sequence) {
+			if (!/[A-Z0-9]/.test(ch)) bad.add(ch);
+		}
+		if (sequence.length > 5 && bad.size === 0) return ["(>5 chars)"];
+		return [...bad].sort();
+	}
 	const bad = new Set<string>();
 	for (const letter of sequence) {
 		if (!VALID_RESIDUES[type].test(letter)) bad.add(letter);
@@ -98,25 +99,60 @@ export function invalidResidues(type: MoleculeType, sequence: string): string[] 
 	return [...bad].sort();
 }
 
-/** Shortest sequence OpenFold3 accepts. */
+/** Shortest sequence OpenFold3/Boltz accepts for polymers. */
 export const MIN_SEQUENCE_LENGTH = 2;
 
+/** Optional extra fields when constructing a `PredictionInput`. */
+export type MakeInputExtras = {
+	copies?: number;
+	cyclic?: boolean;
+	ligandFormat?: LigandFormat;
+	predictAffinity?: boolean;
+	modifications?: ResidueModification[];
+	customMsa?: CustomMsa;
+};
+
 /**
- * Builds one OpenFold3 molecule input. Protein chains get a single-sequence MSA;
- * DNA and RNA chains get none; OpenFold3 treats an RNA MSA as optional.
- * @param type The molecule type.
- * @param sequence The cleaned sequence.
- * @param id The chain ID.
- * @returns The prediction input.
+ * Builds one molecule input. Protein chains get a custom MSA when provided,
+ * otherwise a single-sequence CSV MSA; DNA, RNA, and ligand chains get none.
  */
-export function makeInput(type: MoleculeType, sequence: string, id: string): PredictionInput {
-	if (type !== "protein") {
-		return { type, sequence, id, output_format: "pdb" };
-	}
-	return {
+export function makeInput(
+	type: MoleculeType,
+	sequence: string,
+	id: string,
+	extras: MakeInputExtras = {},
+): PredictionInput {
+	const base: PredictionInput = {
 		type,
 		sequence,
 		id,
+		output_format: "pdb",
+		...(extras.copies && extras.copies > 1 ? { copies: extras.copies } : {}),
+		...(extras.cyclic && type !== "ligand" ? { cyclic: true } : {}),
+		...(type === "ligand" ? { ligandFormat: extras.ligandFormat ?? "smiles" } : {}),
+		...(type === "ligand" && extras.predictAffinity ? { predictAffinity: true } : {}),
+		...(type !== "ligand" && extras.modifications && extras.modifications.length > 0
+			? { modifications: extras.modifications }
+			: {}),
+		...(type === "protein" && extras.customMsa ? { customMsa: extras.customMsa } : {}),
+	};
+
+	if (type !== "protein") return base;
+
+	if (extras.customMsa) {
+		return {
+			...base,
+			msa: {
+				main_db:
+					extras.customMsa.format === "a3m"
+						? { a3m: { alignment: extras.customMsa.content, format: "a3m" } }
+						: { csv: { alignment: extras.customMsa.content, format: "csv" } },
+			},
+		};
+	}
+
+	return {
+		...base,
 		msa: {
 			main_db: {
 				csv: {
@@ -125,63 +161,76 @@ export function makeInput(type: MoleculeType, sequence: string, id: string): Pre
 				},
 			},
 		},
-		output_format: "pdb",
 	};
 }
 
 /**
- * Re-assigns chain IDs from `A` in list order, so removing a chain leaves no gaps.
- * @param inputs The current inputs.
- * @returns New inputs with sequential IDs.
+ * Re-assigns chain IDs from `A` in list order, accounting for multi-copy stoichiometry
+ * so every expanded copy has a distinct sequential ID.
  */
 export function relabelChains(inputs: PredictionInput[]): PredictionInput[] {
 	let id = "A";
-	return inputs.map((input, index) => {
-		if (index > 0) id = nextChainId(id);
-		return { ...input, id };
+	let first = true;
+	return inputs.map((input) => {
+		const assigned = first ? id : (id = nextChainId(id));
+		first = false;
+		const copies = Math.max(1, input.copies ?? 1);
+		for (let c = 1; c < copies; c++) {
+			id = nextChainId(id);
+		}
+		return { ...input, id: assigned };
 	});
 }
 
 /**
+ * Counts the total number of physical chains after expanding stoichiometry (`copies`).
+ */
+export function totalChainCopies(inputs: Pick<PredictionInput, "copies">[]): number {
+	return inputs.reduce((sum, item) => sum + Math.max(1, item.copies ?? 1), 0);
+}
+
+/**
+ * Expands multi-copy stoichiometry entries into individual per-chain entries with unique IDs.
+ * Useful when sending to APIs that require one object per chain instance.
+ */
+export function expandChainCopies(inputs: PredictionInput[]): PredictionInput[] {
+	const out: PredictionInput[] = [];
+	let id = "A";
+	let first = true;
+	for (const input of inputs) {
+		const copies = Math.max(1, input.copies ?? 1);
+		for (let c = 0; c < copies; c++) {
+			const assigned = first ? id : (id = nextChainId(id));
+			first = false;
+			const copy: PredictionInput = { ...input, id: assigned };
+			delete copy.copies;
+			// Only attach affinity prediction to the first ligand copy
+			if (c > 0 && copy.predictAffinity) delete copy.predictAffinity;
+			out.push(copy);
+		}
+	}
+	return out;
+}
+
+/**
  * Appends a sequence as a new chain.
- * @param inputs The current inputs.
- * @param type The molecule type.
- * @param sequence The cleaned sequence.
- * @returns The inputs with the new chain added.
  */
 export function appendChain(
 	inputs: PredictionInput[],
 	type: MoleculeType,
 	sequence: string,
+	extras: MakeInputExtras = {},
 ): PredictionInput[] {
-	const id = inputs.length === 0 ? "A" : nextChainId(inputs[inputs.length - 1].id);
-	return [...inputs, makeInput(type, sequence, id)];
-}
-
-/**
- * Lists the chains a preset contributes.
- * @param preset The preset.
- * @returns Its sequences, in order.
- */
-export function presetSequences(preset: Preset): string[] {
-	if (preset.multipleSingleLetterAminoAcidChains) {
-		return preset.singleLetterAminoAcidChains ?? [];
+	let nextId = "A";
+	if (inputs.length > 0) {
+		const last = inputs[inputs.length - 1];
+		nextId = nextChainId(last.id);
+		const copies = Math.max(1, last.copies ?? 1);
+		for (let c = 1; c < copies; c++) {
+			nextId = nextChainId(nextId);
+		}
 	}
-	return preset.singleLetterAminoAcidChain ? [preset.singleLetterAminoAcidChain] : [];
-}
-
-/**
- * Appends every chain of a preset.
- * @param inputs The current inputs.
- * @param preset The preset to add.
- * @returns The inputs with the preset's chains added.
- */
-export function appendPreset(inputs: PredictionInput[], preset: Preset): PredictionInput[] {
-	const type = toMoleculeType(preset.type);
-	return presetSequences(preset).reduce(
-		(acc, sequence) => appendChain(acc, type, sequence),
-		inputs,
-	);
+	return [...inputs, makeInput(type, sequence, nextId, extras)];
 }
 
 /**
