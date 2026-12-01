@@ -16,7 +16,7 @@ wanted to publish it.
 - **Self-hosted folding:** [fold-server](server/README.md), a small CLI that
   queues jobs too big for NVIDIA's API and runs Boltz-2 on your own machine
 - **Accounts:** Clerk. Organizations share their fold servers with members,
-  and organization admins manage the servers from the organization settings
+  and organization admins manage the servers from Settings > Fold servers
 
 ## License
 

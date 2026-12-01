@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAccountDialogs } from "./account-dialogs";
 import { useFont } from "./font";
+import { OrgServersPanel } from "./org-servers-panel";
 import { ExperienceChoices } from "./tour";
 import { button, control } from "./ui";
 import { useFoldServer } from "./use-fold-server";
@@ -111,7 +112,6 @@ export function FoldServerPanel() {
 	const [localOnly, setLocalOnly] = useLocalOnly();
 	const [link, setLink] = useState("");
 	const { isSignedIn } = useUser();
-	const { openOrganization } = useAccountDialogs();
 
 	return (
 		<div className="flex flex-col">
@@ -213,14 +213,10 @@ export function FoldServerPanel() {
 
 			{isSignedIn && (
 				<Section
-					title="Organization"
-					description="Members of an organization share its fold-servers without needing the server's link. Switch organization from the menu next to your avatar; admins add and manage servers in the organization's settings."
+					title="Organization servers"
+					description="Members of an organization share its fold-servers without needing the server's link. Switch organization from the menu next to your avatar."
 				>
-					<div className="flex flex-row flex-wrap items-center gap-3">
-						<button type="button" onClick={openOrganization} className={button}>
-							Manage organization servers
-						</button>
-					</div>
+					<OrgServersPanel />
 				</Section>
 			)}
 		</div>
