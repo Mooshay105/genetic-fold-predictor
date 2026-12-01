@@ -93,6 +93,7 @@ Options:
   --esmfold <cmd>     The esm-fold command for ESMFold (default "esm-fold")
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
   --no-engines        Do not ask about installing folding engines during 'fold-server update'
+  --python <path>     Python used for engine venvs (default: the newest python3.X each engine supports)
   --model <engine>    Engine for 'fold-server submit' (${LOCAL_ENGINES.join(", ")})
   --cpu               Run predictions on the CPU instead of a GPU (much slower)
   --gpus <list>       Comma-separated GPU IDs for parallel workers (e.g. "0,1,2,3"; sets CUDA_VISIBLE_DEVICES)
@@ -156,6 +157,7 @@ const { values, positionals } = (() => {
 				esmfold: { type: "string" },
 				alphafold3: { type: "string" },
 				"no-engines": { type: "boolean", default: false },
+				python: { type: "string" },
 				model: { type: "string" },
 				cpu: { type: "boolean", default: false },
 				gpus: { type: "string" },
@@ -273,7 +275,7 @@ async function runEnginesCommand() {
 				return;
 			}
 		}
-		const report = await installManagedEngines(dir, { only, log: (line) => console.log(line) });
+		const report = await installManagedEngines(dir, { only, python: values.python, log: (line) => console.log(line) });
 		if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
 		if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
 		if (report.failed.length > 0) {
@@ -296,7 +298,7 @@ async function offerEngines() {
 	}
 	const chosen = await promptForEngines(missing, askOnTerminal, (line) => console.log(line));
 	if (chosen.length === 0) return;
-	const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), log: (line) => console.log(line) });
+	const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), python: values.python, log: (line) => console.log(line) });
 	if (report.failed.length > 0) console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
 }
 

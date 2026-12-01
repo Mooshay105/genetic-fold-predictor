@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	MANAGED_ENGINE_SPECS,
+	choosePython,
 	installManagedEngines,
 	findManagedEngine,
 	isOutOfSpace,
@@ -12,6 +13,7 @@ import {
 	missingManagedEngines,
 	parseEngineSelection,
 	promptForEngines,
+	pythonVersion,
 	resolveEngineCommands,
 	tailError,
 } from "./engine-install";
@@ -56,6 +58,7 @@ describe("engine-install", () => {
 			probe: (cmd) => cmd === "python3" || cmd === "boltz",
 			run: async (command, args) => {
 				calls.push({ command, args });
+				if (args[0] === "-c") return { code: 0, output: "3.12\n" };
 				if (args.includes("openfold3")) {
 					return { code: 1, output: "ERROR: no matching distribution\n" };
 				}
@@ -178,6 +181,7 @@ describe("engine-install", () => {
 			probe: (cmd) => cmd === "python3",
 			run: async (command, args) => {
 				calls.push([command, ...args]);
+				if (args[0] === "-c") return { code: 0, output: "3.12\n" };
 				if (args[0] === "-m") {
 					mkdirSync(join(venv, "bin"), { recursive: true });
 					writeFileSync(join(venv, "bin", "pip"), "");
@@ -193,5 +197,136 @@ describe("engine-install", () => {
 		expect(report.failed[0].error).toContain("out of disk space");
 		expect(report.failed[1].error).toContain("not tried");
 		expect(existsSync(venv)).toBe(false);
+	});
+
+	test("pythonVersion reads major.minor and gives up on a failed run", async () => {
+		expect(await pythonVersion(async () => ({ code: 0, output: "3.12\n" }), "python3")).toBe("3.12");
+		expect(await pythonVersion(async () => ({ code: 1, output: "3.12\n" }), "python3")).toBeUndefined();
+		expect(await pythonVersion(async () => ({ code: -1, output: "spawn python3 ENOENT" }), "python3")).toBeUndefined();
+	});
+
+	test("choosePython prefers a supported python3.X over a too-new python3", async () => {
+		const boltz = findManagedEngine("boltz")!;
+		const versionOf: Record<string, string> = { python3: "3.14", "python3.12": "3.12", "/opt/py311": "3.11" };
+		const asked: string[] = [];
+		const run = async (command: string) => {
+			asked.push(command);
+			return versionOf[command] ? { code: 0, output: `${versionOf[command]}\n` } : { code: -1, output: "ENOENT" };
+		};
+		const versions = new Map<string, string | undefined>();
+		expect(await choosePython(boltz, { run, probe: (cmd) => cmd in versionOf, versions })).toEqual({ python: "python3.12" });
+		expect(await choosePython(boltz, { run, probe: (cmd) => cmd in versionOf, versions })).toEqual({ python: "python3.12" });
+		expect(asked).toEqual(["python3.12"]);
+		expect(await choosePython(boltz, { python: "/opt/py311", run, probe: () => false })).toEqual({ python: "/opt/py311" });
+
+		const onlyNew = await choosePython(boltz, { run, probe: (cmd) => cmd === "python3" });
+		expect("error" in onlyNew && onlyNew.error).toContain("python3 is 3.14");
+		expect("error" in onlyNew && onlyNew.error).toContain("--python");
+		const none = await choosePython(boltz, { run, probe: () => false });
+		expect("error" in none && none.error).toContain("no python3 was found");
+		const broken = await choosePython(boltz, { python: "/nope", run, probe: () => true });
+		expect("error" in broken && broken.error).toContain("/nope did not run");
+	});
+
+	test("installManagedEngines refuses a Python the engine does not support instead of letting pip build from source", async () => {
+		const calls: string[] = [];
+		const report = await installManagedEngines(tempDir(), {
+			only: ["boltz"],
+			probe: (cmd) => cmd === "python3",
+			run: async (command, args) => {
+				calls.push(`${command} ${args[0]}`);
+				return args[0] === "-c" ? { code: 0, output: "3.14\n" } : { code: 0, output: "" };
+			},
+		});
+		expect(report.installed).toEqual([]);
+		expect(report.failed[0].error).toContain("needs Python 3.12");
+		expect(calls).toEqual(["python3 -c"]);
+	});
+
+	test("installManagedEngines keeps pip's temporary files on disk under the data directory, not in /tmp", async () => {
+		const dir = tempDir();
+		const venv = managedEngineVenvDir(dir, "chai1");
+		const envs: (Record<string, string> | undefined)[] = [];
+		let tmpExisted = false;
+		const report = await installManagedEngines(dir, {
+			only: ["chai1"],
+			probe: (cmd) => cmd === "python3.12",
+			run: async (command, args, env) => {
+				if (args[0] === "-c") return { code: 0, output: "3.12\n" };
+				envs.push(env);
+				if (env?.TMPDIR) tmpExisted = existsSync(env.TMPDIR);
+				if (args[0] === "-m") {
+					expect(command).toBe("python3.12");
+					mkdirSync(join(venv, "bin"), { recursive: true });
+					writeFileSync(join(venv, "bin", "pip"), "");
+				}
+				return { code: 0, output: "" };
+			},
+		});
+		expect(report.installed).toEqual(["chai1"]);
+		expect(envs).toHaveLength(2);
+		for (const env of envs) expect(env?.TMPDIR).toBe(join(dir, "engines", ".tmp"));
+		expect(tmpExisted).toBe(true);
+		expect(existsSync(join(dir, "engines", ".tmp"))).toBe(false);
+	});
+
+	test("installManagedEngines recreates a half-installed venv built with an unsupported Python", async () => {
+		const dir = tempDir();
+		const venv = managedEngineVenvDir(dir, "boltz");
+		mkdirSync(join(venv, "bin"), { recursive: true });
+		writeFileSync(join(venv, "bin", "pip"), "");
+		writeFileSync(join(venv, "stale"), "");
+		const calls: string[] = [];
+		await installManagedEngines(dir, {
+			only: ["boltz"],
+			probe: (cmd) => cmd === "python3.12",
+			run: async (command, args) => {
+				calls.push(`${command} ${args[0]}`);
+				if (args[0] === "-c") return { code: 0, output: command.startsWith(venv) ? "3.14\n" : "3.12\n" };
+				return { code: 0, output: "" };
+			},
+		});
+		expect(existsSync(join(venv, "stale"))).toBe(false);
+		expect(calls).toContain("python3.12 -m");
+	});
+
+	test("installManagedEngines keeps a working engine's venv when upgrading", async () => {
+		const dir = tempDir();
+		const spec = findManagedEngine("openfold3")!;
+		const venv = managedEngineVenvDir(dir, "openfold3");
+		mkdirSync(join(venv, "bin"), { recursive: true });
+		writeFileSync(join(venv, "bin", "pip"), "");
+		writeFileSync(managedEngineBin(dir, spec), "");
+		const report = await installManagedEngines(dir, {
+			only: ["openfold3"],
+			upgrade: true,
+			probe: (cmd) => cmd === "python3.12",
+			run: async (command, args) => {
+				if (args[0] === "-c") return { code: 0, output: command.startsWith(venv) ? "3.14\n" : "3.12\n" };
+				return { code: 0, output: "" };
+			},
+		});
+		expect(report.installed).toEqual(["openfold3"]);
+		expect(existsSync(managedEngineBin(dir, spec))).toBe(true);
+	});
+
+	test("tailError shows the real cause of a failed source build", () => {
+		const output = [
+			"  Preparing metadata (pyproject.toml): finished with status 'error'",
+			"  error: subprocess-exited-with-error",
+			"  \u00d7 Preparing metadata (pyproject.toml) did not run successfully.",
+			"  \u2502 exit code: 1",
+			"      ../meson.build:1:0: ERROR: Unknown compiler(s): [['cc'], ['gcc'], ['clang']]",
+			"      Running `cc --version` gave \"[Errno 2] No such file or directory: 'cc'\"",
+			"  note: This error originates from a subprocess, and is likely not a problem with pip.",
+			"error: metadata-generation-failed",
+			"\u00d7 Encountered error while generating package metadata.",
+			"\u2570\u2500> See above for output.",
+			"note: This is an issue with the package mentioned above, not pip.",
+			"hint: See above for details.",
+		].join("\n");
+		const tail = tailError(output, "x");
+		expect(tail).toContain("Unknown compiler(s)");
+		expect(tail).not.toContain("metadata-generation-failed");
 	});
 });
