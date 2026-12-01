@@ -18,7 +18,6 @@ import { UniprotDialog } from "./uniprot-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { Model } from "@/utils/actions";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
-import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
 import { isCloudModel } from "@/utils/models";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
@@ -140,9 +139,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						<MenuItem onSelect={onAppTour}>Take the app tour</MenuItem>
 						<MenuItem onSelect={onLearn}>Learn protein folding...</MenuItem>
 						<MenuSeparator />
-						<MenuLink href={SERVER_GUIDE_URL} external>
-							Set up a fold-server
-						</MenuLink>
+						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
 					</Menu>
 				</nav>

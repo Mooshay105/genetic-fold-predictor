@@ -21,12 +21,25 @@ type Credit = {
 const CREDITS: { heading: string; intro: string; items: Credit[] }[] = [
 	{
 		heading: "Structure prediction",
-		intro: "The models that turn letters into shapes.",
+		intro: "The models that turn sequences into 3D structures.",
 		items: [
-			{ name: "Boltz-2", by: "MIT and Recursion", role: "The default model, for proteins, DNA, RNA and ligands", url: "https://github.com/jwohlwend/boltz" },
-			{ name: "OpenFold3", by: "AlQuraishi Lab, Columbia University", role: "The second model", url: "https://github.com/aqlaboratory/openfold-3" },
-			{ name: "NVIDIA BioNeMo", by: "NVIDIA", role: "Hosts both models in the cloud", url: "https://www.nvidia.com/en-us/clara/bionemo/" },
-			{ name: "ColabFold MMseqs2 server", by: "Steinegger and Mirdita labs", role: "Builds multiple sequence alignments", url: "https://colabfold.mmseqs.com" },
+			{ name: "Boltz-2 & Boltz-1", by: "MIT and Recursion", role: "Default complex folding for proteins, DNA, RNA, ligands, and binding affinity", url: "https://github.com/jwohlwend/boltz" },
+			{ name: "OpenFold3", by: "AlQuraishi Lab & OpenFold Consortium", role: "Open AlphaFold3-style complex prediction in the cloud and locally", url: "https://github.com/aqlaboratory/openfold-3" },
+			{ name: "Chai-1", by: "Chai Discovery (Apache 2.0)", role: "Local multi-modal folding for proteins, nucleic acids, and ligands", url: "https://github.com/chaidiscovery/chai-lab" },
+			{ name: "Protenix", by: "ByteDance AML AI4Science (Apache 2.0)", role: "Open AlphaFold3 reproduction on local fold-server", url: "https://github.com/bytedance/Protenix" },
+			{ name: "ESMFold", by: "Meta Fundamental AI Research", role: "Fast single-sequence language-model protein folding on local fold-server", url: "https://github.com/facebookresearch/esm" },
+			{ name: "AlphaFold 3", by: "Google DeepMind", role: "Optional local runner on fold-server with approved DeepMind weights", url: "https://github.com/google-deepmind/alphafold3" },
+			{ name: "NVIDIA BioNeMo", by: "NVIDIA", role: "Cloud hosting for Boltz-2, OpenFold3, MSA Search, and protein design NIMs", url: "https://www.nvidia.com/en-us/clara/bionemo/" },
+			{ name: "ColabFold MMseqs2", by: "Steinegger and Mirdita labs", role: "Builds multiple sequence alignments", url: "https://colabfold.mmseqs.com" },
+		],
+	},
+	{
+		heading: "Protein design",
+		intro: "Generative models for creating new backbones and sequences.",
+		items: [
+			{ name: "RFdiffusion", by: "Institute for Protein Design (UW)", role: "De novo backbone generation, motif scaffolding, and binder design", url: "https://github.com/RosettaCommons/RFdiffusion" },
+			{ name: "ProteinMPNN", by: "Institute for Protein Design (UW)", role: "Inverse folding to design sequences for 3D protein backbones", url: "https://github.com/dauparas/ProteinMPNN" },
+			{ name: "RFD4-Proteina", by: "Institute for Protein Design & NVIDIA", role: "Joint all-atom protein structure and sequence co-design", url: "https://build.nvidia.com/explore/biology" },
 		],
 	},
 	{
