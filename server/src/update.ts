@@ -277,7 +277,7 @@ export async function pendingUpdate(
 }
 
 /**
- * Sums up a pending update for the admin status in the organization settings.
+ * Sums up a pending update for the admin status in Settings > Fold servers.
  * @param current The running version.
  * @param channel The channel the server follows.
  * @param pending What `pendingUpdate` found.
