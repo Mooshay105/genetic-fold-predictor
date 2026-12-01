@@ -124,10 +124,10 @@ if [ "$NO_ENGINES" = 0 ] && [ "${FOLD_SERVER_SKIP_ENGINES:-0}" != 1 ]; then
 			say "Note: only ${free_gb} GB is free in $HOME. Each model needs roughly 10 GB with its weights."
 		fi
 		before="$(installed_engines)"
-		"$INSTALL_DIR/fold-server" engines install </dev/tty || say "Some folding engines could not be installed. Run '$INSTALL_DIR/fold-server engines install' to try again."
+		FOLD_SERVER_SKIP_AF3_NOTE=1 "$INSTALL_DIR/fold-server" engines install </dev/tty || say "Some folding engines could not be installed. Run '$INSTALL_DIR/fold-server engines install' to try again."
 		new=""
 		for engine in $(installed_engines); do
-			case "$engine" in boltz2|boltz1|chai1|protenix|openfold3) ;; *) continue ;; esac
+			case "$engine" in boltz2|boltz1|chai1|protenix|openfold3|esmfold) ;; *) continue ;; esac
 			case " $(echo $before) " in *" $engine "*) ;; *) new="$new $engine" ;; esac
 		done
 		if [ -n "$new" ]; then
@@ -135,6 +135,8 @@ if [ "$NO_ENGINES" = 0 ] && [ "${FOLD_SERVER_SKIP_ENGINES:-0}" != 1 ]; then
 			say "Running one tiny job with each new model so it downloads its weights now. This can take a while${CPU_FLAG:+ on a CPU}; Ctrl-C skips it."
 			"$INSTALL_DIR/fold-server" engines warmup $new $CPU_FLAG </dev/tty || say "Some models are not ready yet. Run '$INSTALL_DIR/fold-server engines warmup${CPU_FLAG:+ $CPU_FLAG}' to try again."
 		fi
+		say ""
+		"$INSTALL_DIR/fold-server" engines alphafold3 || true
 	else
 		say "No terminal to ask on, so no folding engines were installed. Run '$INSTALL_DIR/fold-server engines install' to choose some."
 	fi
@@ -189,7 +191,7 @@ elif [ "$os" = linux ] && command -v systemctl >/dev/null 2>&1 \
 fi
 
 have_engine=0
-for pair in boltz:boltz chai1:chai-lab protenix:protenix openfold3:run_openfold esmfold:esm-fold; do
+for pair in boltz:boltz chai1:chai-lab protenix:protenix openfold3:run_openfold esmfold:esm-fold esmfold:esmfold-hf; do
 	key="${pair%%:*}"
 	bin="${pair#*:}"
 	if command -v "$bin" >/dev/null 2>&1 || [ -x "${XDG_DATA_HOME:-$HOME/.local/share}/fold-server/engines/$key/bin/$bin" ]; then

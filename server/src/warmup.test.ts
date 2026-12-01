@@ -6,7 +6,8 @@ describe("warmup", () => {
 	test("warmupTargets expands Boltz to both models and keeps each engine once", () => {
 		expect(warmupTargets(["boltz", "chai1", "Chai-1", "openfold3"])).toEqual(["boltz2", "boltz1", "chai1", "openfold3"]);
 		expect(warmupTargets(["boltz1", "protenix"])).toEqual(["boltz1", "protenix"]);
-		expect(warmupTargets(["esmfold", "nope"])).toEqual([]);
+		expect(warmupTargets(["esmfold", "nope"])).toEqual(["esmfold"]);
+		expect(warmupTargets(["alphafold3"])).toEqual([]);
 	});
 
 	test("warmUpEngines folds a tiny protein with each engine without MSAs and reports failures", async () => {

@@ -70,17 +70,17 @@ const LOCAL_ENGINE_DOCS: readonly EngineDoc[] = [
 	},
 	{
 		name: "ESMFold",
-		packageName: "fair-esm[esmfold] (esm-fold)",
+		packageName: "transformers (esmfold-hf)",
 		flag: "--esmfold",
-		autoInstall: "Manual",
-		notes: "Fast language-model protein folding with no MSA required. Needs a matching OpenFold build, a CUDA compiler and an older Python, so install it yourself and pass --esmfold.",
+		autoInstall: "On request",
+		notes: "Fast language-model protein folding with no MSA required, run through Hugging Face transformers. Downloads about 8 GB of weights and needs 16 GB of RAM, so it is only offered on machines with that much. An older esm-fold install is still used.",
 	},
 	{
 		name: "AlphaFold3",
 		packageName: "alphafold3",
 		flag: "--alphafold3",
 		autoInstall: "Manual",
-		notes: "Needs your own approved Google DeepMind weights. It has no installed command: pass --alphafold3 a script that runs python run_alphafold.py with your --model_dir and --db_dir.",
+		notes: "Needs Linux, an NVIDIA GPU and your own approved Google DeepMind weights. It has no installed command: pass --alphafold3 a script that runs python run_alphafold.py with your --model_dir and --db_dir and passes on its arguments. fold-server engines alphafold3 prints these steps.",
 	},
 ];
 
@@ -90,6 +90,7 @@ const COMMAND_DOCS: readonly CommandDoc[] = [
 	{ command: "fold-server engines list", summary: "Show which local folding engines are installed or missing" },
 	{ command: "fold-server engines install [names...]", summary: "Install the named engines into isolated venvs, or ask which ones" },
 	{ command: "fold-server engines warmup [names...]", summary: "Fold a tiny protein with each engine so it downloads its weights now" },
+	{ command: "fold-server engines alphafold3", summary: "Print the steps for setting up AlphaFold3 by hand" },
 	{ command: "fold-server name [<name>]", summary: "Show or set the display name the printed link carries to the site" },
 	{ command: "fold-server jobs", summary: "List queued, running, and completed jobs in the terminal" },
 	{ command: "fold-server submit <file> [--model <engine>]", summary: "Queue a .fasta or Boltz .yaml file directly from the CLI" },

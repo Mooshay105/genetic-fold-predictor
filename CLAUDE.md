@@ -55,7 +55,10 @@ shared types and validation. fold-server runs several local engines
 (`server/src/engines.ts`, `utils/models.ts`: Boltz-2, Boltz-1, Chai-1,
 Protenix, OpenFold3, ESMFold, AlphaFold3). `fold-server engines install` (also
 offered by `fold-server update` and `install.sh`, only on a terminal) asks which
-of Boltz, Chai-1, Protenix and OpenFold3 to install into their own venvs; it must
+of Boltz, Chai-1, Protenix, OpenFold3 and ESMFold to install into their own venvs
+(ESMFold runs through Hugging Face `transformers` with the `esmfold-hf` script in
+`server/src/esmfold-wrapper.ts`, and is only offered with 15 GiB of RAM or more; AlphaFold3
+is set up by hand, and `fold-server engines alphafold3` prints how); it must
 never install an engine without an answer, and the auto-update paths (emergency
 updates, Settings update button) must never install engines. Each engine has the
 Python versions its PyPI pins allow (`MANAGED_ENGINE_SPECS`); when no system

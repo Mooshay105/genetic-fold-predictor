@@ -12,8 +12,10 @@ import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { dataDir, loadConfig, newToken, saveConfig } from "./config";
 import {
 	MANAGED_ENGINE_SPECS,
+	alphafold3Guide,
 	askOnTerminal,
 	findManagedEngine,
+	hasMemoryFor,
 	installManagedEngines,
 	missingManagedEngines,
 	promptForEngines,
@@ -78,8 +80,9 @@ Usage:
                                     missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
                                     List the folding engines, or install the named ones (boltz, chai1, protenix,
-                                    openfold3). Without names, asks on a terminal. ESMFold and AlphaFold3 are manual.
+                                    openfold3, esmfold). Without names, asks on a terminal. AlphaFold3 is manual.
                                     When no system Python fits an engine, uv fetches one into the data directory
+  fold-server engines alphafold3    Print how to set up AlphaFold3 by hand
   fold-server engines warmup [names...] [--cpu]
                                     Fold a tiny protein once with each installed engine (or the named ones), so each
                                     downloads its weights now instead of on the first real job
@@ -102,7 +105,7 @@ Options:
   --chai <cmd>        The chai-lab command for Chai-1 (default "chai-lab")
   --protenix <cmd>    The protenix command for Protenix (default "protenix")
   --openfold3 <cmd>   The run_openfold command for OpenFold3 (default "run_openfold")
-  --esmfold <cmd>     The esm-fold command for ESMFold (default "esm-fold")
+  --esmfold <cmd>     The command for ESMFold (default "esm-fold", then the installed esmfold-hf)
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
   --no-engines        Do not ask about installing folding engines during 'fold-server update'
   --python <path>     Python used for engine venvs (default: the newest python3.X each engine supports)
@@ -258,8 +261,60 @@ function explicitEngineOverrides(): Partial<EngineCommands> {
 	};
 }
 
+async function installEnginesCommand() {
+	const names = positionals.slice(2);
+	const unknown = names.filter((name) => !findManagedEngine(name));
+	if (unknown.length > 0) fail(`cannot install ${unknown.join(", ")} here; installable engines: ${MANAGED_ENGINE_SPECS.map((spec) => spec.key).join(", ")} (AlphaFold3 is set up by hand: see 'fold-server engines alphafold3')`);
+	for (const spec of names.map(findManagedEngine)) {
+		if (spec && !hasMemoryFor(spec)) console.log(`Warning: this machine has less RAM than ${spec.label} needs, so its jobs may run out of memory.`);
+	}
+	let only = names;
+	if (names.length === 0) {
+		const missing = missingManagedEngines(dir);
+		if (missing.length === 0) {
+			console.log("All installable folding engines are already installed.");
+			return;
+		}
+		if (!process.stdin.isTTY) {
+			console.log(`Not installed: ${missing.map((spec) => spec.key).join(", ")}. Run 'fold-server engines install <names>' to install some.`);
+			return;
+		}
+		only = (await promptForEngines(missing, askOnTerminal, (line) => console.log(line))).map((spec) => spec.key);
+		if (only.length === 0) {
+			console.log("Nothing installed.");
+			return;
+		}
+	}
+	const report = await installManagedEngines(dir, { only, python: values.python, log: (line) => console.log(line) });
+	if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
+	if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
+	if (report.failed.length > 0) {
+		console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+		process.exitCode = 1;
+	}
+	if (report.installed.length > 0) console.log("Restart fold-server so it picks up the new engines.");
+}
+
+function printAlphaFold3Guide() {
+	if (!process.stdout.isTTY || process.env.FOLD_SERVER_SKIP_AF3_NOTE === "1") return;
+	const found = detectEngines(resolveEngineCommands(dir, explicitEngineOverrides())).status.alphafold3.found;
+	const lines = alphafold3Guide(process.platform, found);
+	if (lines.length > 0) console.log(["", ...lines].join("\n"));
+}
+
 async function runEnginesCommand() {
 	const sub = positionals[1] ?? "list";
+	if (sub === "alphafold3") {
+		const found = detectEngines(resolveEngineCommands(dir, explicitEngineOverrides())).status.alphafold3.found;
+		const lines = alphafold3Guide(process.platform, found);
+		console.log(lines.length > 0 ? lines.join("\n") : "AlphaFold3 is already set up.");
+		return;
+	}
+	if (sub === "install") {
+		await installEnginesCommand();
+		printAlphaFold3Guide();
+		return;
+	}
 	if (sub === "list") {
 		const commands = resolveEngineCommands(dir, explicitEngineOverrides());
 		const detected = detectEngines(commands);
@@ -269,41 +324,10 @@ async function runEnginesCommand() {
 		}
 		return;
 	}
-	if (sub === "install") {
-		const names = positionals.slice(2);
-		const unknown = names.filter((name) => !findManagedEngine(name));
-		if (unknown.length > 0) fail(`cannot install ${unknown.join(", ")} here; installable engines: boltz, chai1, protenix, openfold3 (ESMFold and AlphaFold3 are installed by hand)`);
-		let only = names;
-		if (names.length === 0) {
-			const missing = missingManagedEngines(dir);
-			if (missing.length === 0) {
-				console.log("All installable folding engines are already installed.");
-				return;
-			}
-			if (!process.stdin.isTTY) {
-				console.log(`Not installed: ${missing.map((spec) => spec.key).join(", ")}. Run 'fold-server engines install <names>' to install some.`);
-				return;
-			}
-			only = (await promptForEngines(missing, askOnTerminal, (line) => console.log(line))).map((spec) => spec.key);
-			if (only.length === 0) {
-				console.log("Nothing installed.");
-				return;
-			}
-		}
-		const report = await installManagedEngines(dir, { only, python: values.python, log: (line) => console.log(line) });
-		if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
-		if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
-		if (report.failed.length > 0) {
-			console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
-			process.exitCode = 1;
-		}
-		if (report.installed.length > 0) console.log("Restart fold-server so it picks up the new engines.");
-		return;
-	}
 	if (sub === "warmup") {
 		const names = positionals.slice(2);
 		const unknown = names.filter((name) => warmupTargets([name]).length === 0);
-		if (unknown.length > 0) fail(`cannot warm up ${unknown.join(", ")}; engines: boltz, boltz1, boltz2, chai1, protenix, openfold3`);
+		if (unknown.length > 0) fail(`cannot warm up ${unknown.join(", ")}; engines: boltz, boltz1, boltz2, chai1, protenix, openfold3, esmfold`);
 		const commands = resolveEngineCommands(dir, explicitEngineOverrides());
 		const detected = detectEngines(commands);
 		const wanted = warmupTargets(names.length > 0 ? names : MANAGED_ENGINE_SPECS.map((spec) => spec.key));
@@ -334,7 +358,7 @@ async function runEnginesCommand() {
 		}
 		return;
 	}
-	fail("usage: fold-server engines <install [names...]|warmup [names...]|list>");
+	fail("usage: fold-server engines <install [names...]|warmup [names...]|alphafold3|list>");
 }
 
 async function offerEngines() {
@@ -346,9 +370,11 @@ async function offerEngines() {
 		return;
 	}
 	const chosen = await promptForEngines(missing, askOnTerminal, (line) => console.log(line));
-	if (chosen.length === 0) return;
-	const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), python: values.python, log: (line) => console.log(line) });
-	if (report.failed.length > 0) console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+	if (chosen.length > 0) {
+		const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), python: values.python, log: (line) => console.log(line) });
+		if (report.failed.length > 0) console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+	}
+	printAlphaFold3Guide();
 }
 
 async function runUpdate() {
