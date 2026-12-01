@@ -1,6 +1,7 @@
 "use client";
 
 import { useClerk, useUser } from "@clerk/nextjs";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAccountDialogs } from "./account-dialogs";
@@ -10,7 +11,6 @@ import { ExperienceChoices } from "./tour";
 import { button, control } from "./ui";
 import { useFoldServer } from "./use-fold-server";
 import { useLocalOnly } from "./use-local-only";
-import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
 import { FONTS, Font, readPreferences } from "@/utils/preferences";
 import { Course } from "@/utils/tour";
 
@@ -179,9 +179,9 @@ export function FoldServerPanel() {
 						</label>
 						<p className="text-secondary-font-color text-sm">
 							No server yet?{" "}
-							<a href={SERVER_GUIDE_URL} target="_blank" rel="noreferrer" className="underline hover:text-font-color">
+							<Link href="/docs#install" className="underline hover:text-font-color">
 								Read the setup guide
-							</a>
+							</Link>
 							.
 						</p>
 					</form>

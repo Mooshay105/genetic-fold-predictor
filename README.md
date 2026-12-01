@@ -7,16 +7,15 @@ predicts how proteins fold. Then I got so proud of what I had made, I
 wanted to publish it.
 
 **Live site:** [genetic-fold-predictor.malcolmjh.com](https://genetic-fold-predictor.malcolmjh.com)
+**Docs:** [genetic-fold-predictor.malcolmjh.com/docs](https://genetic-fold-predictor.malcolmjh.com/docs)
 
 ## Tech Stack
 
-- **Framework:** Next.js
-- **Styling:** Tailwind CSS
-- **Protein Folding:** Boltz-2 or OpenFold3 (via NVIDIA Cloud)
-- **Self-hosted folding:** [fold-server](server/README.md), a small CLI that
-  queues jobs too big for NVIDIA's API and runs Boltz-2 on your own machine
-- **Accounts:** Clerk. Organizations share their fold servers with members,
-  and organization admins manage the servers from Settings > Fold servers
+- **Framework:** Next.js 16 + React 19
+- **Styling:** Tailwind CSS 4
+- **Cloud Folding & Design (NVIDIA BioNeMo):** Boltz-2, OpenFold3, NVIDIA MSA Search, RFdiffusion, ProteinMPNN, and RFD4-Proteina
+- **Self-hosted Multi-Engine Folding:** [fold-server](server/README.md), a small CLI that queues jobs on your own machine and runs Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, and local AlphaFold3 (with automatic isolated-venv installation during install and update)
+- **Accounts:** Clerk. Organizations share their fold servers with members, and organization admins manage the servers from Settings > Fold servers
 
 ## License
 
