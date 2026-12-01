@@ -63,16 +63,6 @@ export function ServerIcon() {
 	);
 }
 
-export function PeopleIcon() {
-	return (
-		<Svg size={16}>
-			<circle cx="9" cy="8" r="3.5" />
-			<path d="M2.5 20C3 16.5 5.5 14.5 9 14.5S15 16.5 15.5 20" />
-			<path d="M16 4.8A3.5 3.5 0 0 1 16 11.2M18 14.8C20 15.5 21.2 17.4 21.5 20" />
-		</Svg>
-	);
-}
-
 export function ChevronIcon() {
 	return (
 		<Svg size={14}>

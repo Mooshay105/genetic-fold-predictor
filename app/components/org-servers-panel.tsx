@@ -1,6 +1,6 @@
 "use client";
 
-import { OrganizationList, useAuth } from "@clerk/nextjs";
+import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
 import { ServerInfo, parseServerLink } from "@/utils/fold-server-api";
@@ -363,21 +363,15 @@ export function OrgServersPanel() {
 	if (!isSignedIn) return <p>Sign in to share fold servers with an organization.</p>;
 	if (!orgId) {
 		return (
-			<div className="flex flex-col gap-3">
-				<p>Pick or create an organization to share fold servers with its members.</p>
-				<OrganizationList hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname} />
-			</div>
+			<p className={s.muted}>Pick or create an organization with the menu next to your avatar to share fold servers with its members.</p>
 		);
 	}
 
 	return (
 		<section className="flex flex-col gap-3">
-			<div>
-				<h2 className={s.heading}>Fold servers</h2>
-				<p className={s.muted}>
-					Every member of this organization can send jobs to these servers. Admins see their status, jobs and logs here.
-				</p>
-			</div>
+			<p className={s.muted}>
+				Every member of this organization can send jobs to these servers. Admins see their status, jobs and logs here.
+			</p>
 			{message && <p className={s.error}>{message}</p>}
 			{current === null ? (
 				<p className={s.muted}>Loading...</p>

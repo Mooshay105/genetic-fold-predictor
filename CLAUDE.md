@@ -11,15 +11,16 @@ at `/` (`app/components/marketing.tsx`) and use the app without an account at
 editor, model and Predict visible and puts less-used tools in the File, Run,
 View and Help menus. New users pick a guidance level (`utils/preferences.ts`)
 that starts a guided tour (`utils/tour.ts`: the full or short folding course,
-or the app tour). Settings are Clerk popups with custom pages: the
-user profile (Preferences with the font, which defaults to Comic Neue, and Fold
-servers) and the organization profile (the organization's fold servers).
-`app/components/account-dialogs.tsx` opens them from anywhere with
-`clerk.openUserProfile`/`openOrganizationProfile` and portals the page content
-in itself; the avatar menu and organization switcher declare the same pages as
-children. A custom page listed first is Clerk's root page and only matches
-`/`, so never pass `__experimental_startPath` for it (that leaves the page
-blank); only later pages take a start path. Preferences are stored in the user's
+or the app tour). Settings are Clerk popups with custom pages on
+the user profile: Preferences (font, which defaults to Comic Neue, and guidance)
+and Fold servers (private mode, your server, and the active organization's
+servers with the admin panel). `app/components/account-dialogs.tsx` opens them
+from anywhere with `clerk.openUserProfile` and portals the page content in
+itself; the avatar menu declares the same pages as children. Do not add custom
+pages to the organization profile: Clerk 1.46 leaves them blank after you
+switch to General or Members and back. A custom page listed first is Clerk's
+root page and only matches `/`, so never pass `__experimental_startPath` for
+it; only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 
@@ -31,7 +32,7 @@ metadata (`utils/org-servers.ts`), and the server actions in
 (`utils/server-ticket.ts`, HMAC-signed with the server's token) instead of the
 token. fold-server accepts the tickets, records the member's name as each
 job's `owner`, and lets organization admins use its admin API
-(`/api/admin/*`), which the organization's Fold servers settings page shows. Tests mock
+(`/api/admin/*`), which the Settings > Fold servers page shows. Tests mock
 `@clerk/nextjs/server` with `mock.module` and never call Clerk.
 
 `server/` is `fold-server`, a self-hosted CLI (Bun, no dependencies) that
@@ -61,7 +62,7 @@ not start the release workflow by hand on `prod`: its tip then has no full-relea
 and would be published again under the next number). On pull
 requests it only builds (a dry run). The release notes start with the
 description of the pull request the commit came from; fold-server shows that
-text as the update notice on the site's organization Fold servers page, so write PR descriptions (above
+text as the update notice on the site's Settings > Fold servers page, so write PR descriptions (above
 all `main` to `prod` ones) for the people updating. `server/install.sh`
 downloads the latest full release; `fold-server update` follows the server's
 channel (`stable` by default, `nightly` with `--channel nightly`), so merging
@@ -71,7 +72,7 @@ to `prod` ships a new fold-server to everyone who updates, and merging to
 makes an emergency release that running servers on its channel install by themselves within
 15 minutes: level 1 stops running jobs and restarts at once (security holes),
 level 2 waits for the running job (bad bugs). There is no status page any more:
-admins see status, logs and updates in the organization's Fold servers settings through
+admins see status, logs and updates in Settings > Fold servers through
 `/api/admin/*` (`server/src/status.ts`); `--ui-port`, `--ui-host` and `--no-ui`
 are still parsed so old service files start, but do nothing.
 
