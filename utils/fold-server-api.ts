@@ -198,16 +198,16 @@ export type ServerConnection = {
 
 /** Result of reading a pasted server link. */
 export type ParsedLink =
-	| { ok: true; connection: ServerConnection }
+	| { ok: true; connection: ServerConnection; name?: string }
 	| { ok: false; message: string };
 
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "[::1]"]);
 
 /**
  * Reads the link `fold-server start` prints, such as
- * `http://localhost:8765/#token=abc` (or `?token=abc`), into a base URL and token.
+ * `http://localhost:8765/#token=abc&name=Lab%20GPU` (or `?token=abc`), into a base URL and token.
  * @param text The pasted link.
- * @returns The connection, or why the link cannot be used.
+ * @returns The connection, plus the server's display name when the link has one, or why the link cannot be used.
  */
 export function parseServerLink(text: string): ParsedLink {
 	let url: URL;
@@ -231,17 +231,20 @@ export function parseServerLink(text: string): ParsedLink {
 		return { ok: false, message: "The link has no token. Copy the whole link the server printed." };
 	}
 	const path = url.pathname.replace(/\/+$/, "");
-	return { ok: true, connection: { url: `${url.origin}${path}`, token } };
+	const name = (hash.get("name") ?? "").trim();
+	return { ok: true, connection: { url: `${url.origin}${path}`, token }, ...(name ? { name } : {}) };
 }
 
 /**
  * Builds the link a fold server prints for users to paste into the site.
  * @param base The server's base URL.
  * @param token The access token.
+ * @param name Optional display name the site fills in when the link is added.
  * @returns The link.
  */
-export function serverLink(base: string, token: string): string {
-	return `${base.replace(/\/+$/, "")}/#token=${encodeURIComponent(token)}`;
+export function serverLink(base: string, token: string, name?: string): string {
+	const named = name?.trim() ? `&name=${encodeURIComponent(name.trim())}` : "";
+	return `${base.replace(/\/+$/, "")}/#token=${encodeURIComponent(token)}${named}`;
 }
 
 /**

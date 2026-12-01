@@ -6,10 +6,12 @@ import { parseArgs } from "node:util";
 import { parseBoltzYaml, parseFasta } from "../../utils/bio-formats";
 import { ServerMsaMode, jobResidues, serverLink } from "../../utils/fold-server-api";
 import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
+import { readServerName } from "../../utils/org-servers";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { dataDir, loadConfig, newToken, saveConfig } from "./config";
 import {
+	MANAGED_ENGINE_SPECS,
 	askOnTerminal,
 	findManagedEngine,
 	installManagedEngines,
@@ -24,6 +26,7 @@ import { JobQueue } from "./queue";
 import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
 import { createStatsSampler } from "./system";
+import { warmUpEngines, warmupTargets } from "./warmup";
 import { UpdateStatus, toStatusJob } from "./status";
 import {
 	CHANNELS,
@@ -74,8 +77,14 @@ Usage:
                                     missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
                                     List the folding engines, or install the named ones (boltz, chai1, protenix,
-                                    openfold3). Without names, asks on a terminal. ESMFold and AlphaFold3 are manual
+                                    openfold3). Without names, asks on a terminal. ESMFold and AlphaFold3 are manual.
+                                    When no system Python fits an engine, uv fetches one into the data directory
+  fold-server engines warmup [names...] [--cpu]
+                                    Fold a tiny protein once with each installed engine (or the named ones), so each
+                                    downloads its weights now instead of on the first real job
   fold-server token --rotate        Make a new admin token (old admin links stop working)
+  fold-server name [<name>]         Show or set the server's display name; the printed link carries it so the
+                                    site fills it in ("" clears it)
 
 Options:
   --port <n>          Port for the API the site talks to (default 8765)
@@ -201,8 +210,9 @@ function printLink(
 	token: string,
 	publicUrl: string | undefined,
 	label = "Add this link to your organization in Genetic Fold Predictor (Settings, Fold servers), or paste it into My server:",
+	name?: string,
 ) {
-	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token)}\n`);
+	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token, name)}\n`);
 	if (!publicUrl) {
 		console.log("Using the site from another device? Put this server behind an https:// tunnel");
 		console.log("(for example Tailscale or a Cloudflare tunnel) and pass --public-url.\n");
@@ -285,7 +295,41 @@ async function runEnginesCommand() {
 		if (report.installed.length > 0) console.log("Restart fold-server so it picks up the new engines.");
 		return;
 	}
-	fail("usage: fold-server engines <install [names...]|list>");
+	if (sub === "warmup") {
+		const names = positionals.slice(2);
+		const unknown = names.filter((name) => warmupTargets([name]).length === 0);
+		if (unknown.length > 0) fail(`cannot warm up ${unknown.join(", ")}; engines: boltz, boltz1, boltz2, chai1, protenix, openfold3`);
+		const commands = resolveEngineCommands(dir, explicitEngineOverrides());
+		const detected = detectEngines(commands);
+		const wanted = warmupTargets(names.length > 0 ? names : MANAGED_ENGINE_SPECS.map((spec) => spec.key));
+		const missing = wanted.filter((engine) => !detected.status[engine].found);
+		if (names.length > 0 && missing.length > 0) console.log(`Not installed, so not warmed up: ${missing.join(", ")}`);
+		const engines = wanted.filter((engine) => detected.status[engine].found);
+		if (engines.length === 0) {
+			console.log("No installed engines to warm up.");
+			return;
+		}
+		const runner = multiEngineRunner({
+			commands,
+			accelerator: values.cpu ? "cpu" : "gpu",
+			msaServer: false,
+			workDir: join(dir, "work"),
+			onOutput: (_id, chunk) => process.stdout.write(chunk),
+		});
+		const controller = new AbortController();
+		process.once("SIGINT", () => {
+			console.log("\nStopping the warm-up. Press Ctrl-C again to quit at once.");
+			controller.abort();
+		});
+		const report = await warmUpEngines(engines, runner, (line) => console.log(line), controller.signal);
+		if (report.ready.length > 0) console.log(`Ready: ${report.ready.join(", ")}`);
+		if (report.failed.length > 0) {
+			console.log(`Not ready: ${report.failed.map((f) => `${f.engine} (${f.error})`).join("; ")}`);
+			process.exitCode = 1;
+		}
+		return;
+	}
+	fail("usage: fold-server engines <install [names...]|warmup [names...]|list>");
 }
 
 async function offerEngines() {
@@ -340,7 +384,7 @@ function runUserCommand() {
 		const token = newToken();
 		users[username] = token;
 		saveConfig(dir, { ...config, users });
-		printLink(token, publicUrlFlag ?? config.publicUrl, `Created link for user "${username}" (restart server to apply):`);
+		printLink(token, publicUrlFlag ?? config.publicUrl, `Created link for user "${username}" (restart server to apply):`, config.name);
 		return;
 	}
 	if (sub === "revoke") {
@@ -645,7 +689,7 @@ async function start() {
 	log.info(
 		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${server.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
 	);
-	printLink(token, publicUrl);
+	printLink(token, publicUrl, undefined, config.name);
 
 	queue.wake();
 
@@ -673,10 +717,27 @@ if (values.version) {
 } else if (command === "token") {
 	if (!values.rotate) fail("use 'fold-server token --rotate' to make a new token, or 'fold-server link' to see the link");
 	const config = loadConfig(dir, true);
-	printLink(config.token, publicUrlFlag ?? config.publicUrl);
+	printLink(config.token, publicUrlFlag ?? config.publicUrl, undefined, config.name);
 } else if (command === "link") {
 	const config = loadConfig(dir);
-	printLink(config.token, publicUrlFlag ?? config.publicUrl);
+	printLink(config.token, publicUrlFlag ?? config.publicUrl, undefined, config.name);
+} else if (command === "name") {
+	const config = loadConfig(dir);
+	if (positionals.length < 2) {
+		console.log(config.name ?? "");
+	} else {
+		const given = positionals.slice(1).join(" ");
+		if (given.trim() === "") {
+			delete config.name;
+			saveConfig(dir, config);
+			console.log("Cleared the server name.");
+		} else {
+			const name = readServerName(given);
+			if (!name) fail("the name must be 1 to 60 characters");
+			saveConfig(dir, { ...config, name });
+			console.log(`Named this server "${name}". Links it prints now carry the name.`);
+		}
+	}
 } else if (command === "user") {
 	runUserCommand();
 } else if (command === "submit") {

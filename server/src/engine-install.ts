@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { canRun } from "./config";
 import { DEFAULT_ENGINE_COMMANDS, EngineCommands } from "./engines";
+import { ensureUv, uvManagedPython } from "./uv";
 
 /** Keys in `EngineCommands` that `fold-server` can install into its own virtual environments. ESMFold needs a matching OpenFold build and a CUDA compiler, so it is installed by hand. */
 export type ManagedEngineKey = Exclude<keyof EngineCommands, "alphafold3" | "esmfold">;
@@ -46,7 +47,12 @@ export type InstallEnginesOptions = {
 	run?: CommandRunner;
 	/** Custom executable availability probe for tests. */
 	probe?: (command: string) => boolean;
+	/** Fetches a Python of the given `major.minor` version when none on the system fits (default: uv, downloaded into the data directory). */
+	managedPython?: ManagedPython;
 };
+
+/** Gets a Python of a given `major.minor` version from outside the system, returning its path or why it could not. */
+export type ManagedPython = (version: string) => Promise<{ python: string } | { error: string }>;
 
 /** Outcome summary returned by `installManagedEngines`. */
 export type InstallEnginesReport = {
@@ -289,14 +295,20 @@ export async function pythonVersion(run: CommandRunner, python: string): Promise
 
 /**
  * Finds a Python interpreter whose version an engine supports: the given one, or else `python3.X`
- * for each supported version, then `python3`.
+ * for each supported version, then `python3`, and last one fetched with `managed`.
  * @param spec Engine whose supported versions to match.
- * @param options `python` to check only that interpreter, plus the runner, probe and a version cache shared between engines.
+ * @param options `python` to check only that interpreter, the runner, probe, a version cache shared between engines, and `managed` to fetch a Python when none fits.
  * @returns The interpreter to use, or an error explaining which versions are needed and what was found.
  */
 export async function choosePython(
 	spec: ManagedEngineSpec,
-	options: { python?: string; run: CommandRunner; probe: (command: string) => boolean; versions?: Map<string, string | undefined> },
+	options: {
+		python?: string;
+		run: CommandRunner;
+		probe: (command: string) => boolean;
+		versions?: Map<string, string | undefined>;
+		managed?: ManagedPython;
+	},
 ): Promise<{ python: string } | { error: string }> {
 	const versions = options.versions ?? new Map<string, string | undefined>();
 	const candidates = options.python ? [options.python] : [...spec.pythons.map((v) => `python${v}`), "python3"];
@@ -307,6 +319,11 @@ export async function choosePython(
 		const version = versions.get(candidate);
 		if (version && spec.pythons.includes(version)) return { python: candidate };
 		found.push(version ? `${candidate} is ${version}` : `${candidate} did not run`);
+	}
+	if (!options.python && options.managed) {
+		const fetched = await options.managed(spec.pythons[0]);
+		if ("python" in fetched) return fetched;
+		found.push(fetched.error);
 	}
 	const seen = found.length > 0 ? found.join(", ") : "no python3 was found";
 	return {
@@ -355,18 +372,43 @@ export async function installManagedEngines(
 	const tmpDir = join(dataDir, "engines", ".tmp");
 	mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
 	try {
-		await installEach(dataDir, toInstall, report, { log, run, probe, python: options.python, tmpDir });
+		const fetched = new Map<string, Promise<{ python: string } | { error: string }>>();
+		const fetchPython = options.managedPython ?? uvPythonFetcher(dataDir, run, log);
+		const managed: ManagedPython = (version) => {
+			if (!fetched.has(version)) fetched.set(version, fetchPython(version));
+			return fetched.get(version)!;
+		};
+		await installEach(dataDir, toInstall, report, { log, run, probe, python: options.python, tmpDir, managed });
 	} finally {
 		rmSync(tmpDir, { recursive: true, force: true });
 	}
 	return report;
 }
 
+function uvPythonFetcher(dataDir: string, run: CommandRunner, log: (message: string) => void): ManagedPython {
+	return async (version) => {
+		try {
+			log(`No Python ${version} on this system, so fold-server is downloading one with uv into ${dataDir}/tools...`);
+			const uv = await ensureUv(dataDir, { run });
+			return await uvManagedPython(uv, version, dataDir, run);
+		} catch (error) {
+			return { error: error instanceof Error ? error.message : String(error) };
+		}
+	};
+}
+
 async function installEach(
 	dataDir: string,
 	toInstall: ManagedEngineSpec[],
 	report: InstallEnginesReport,
-	ctx: { log: (message: string) => void; run: CommandRunner; probe: (command: string) => boolean; python?: string; tmpDir: string },
+	ctx: {
+		log: (message: string) => void;
+		run: CommandRunner;
+		probe: (command: string) => boolean;
+		python?: string;
+		tmpDir: string;
+		managed: ManagedPython;
+	},
 ): Promise<void> {
 	const { log, run } = ctx;
 	const env = { TMPDIR: ctx.tmpDir };
@@ -375,7 +417,7 @@ async function installEach(
 		const venvDir = managedEngineVenvDir(dataDir, spec.key);
 		const pipBin = join(venvDir, "bin", "pip");
 
-		const chosen = await choosePython(spec, { python: ctx.python, run, probe: ctx.probe, versions });
+		const chosen = await choosePython(spec, { python: ctx.python, run, probe: ctx.probe, versions, managed: ctx.managed });
 		if ("error" in chosen) {
 			log(`Warning: could not install ${spec.label}: it ${chosen.error}.`);
 			report.failed.push({ key: spec.key, error: `${spec.label} ${chosen.error}` });

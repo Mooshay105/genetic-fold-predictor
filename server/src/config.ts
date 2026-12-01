@@ -15,6 +15,8 @@ export type SavedConfig = {
 	publicUrl?: string;
 	/** Update channel chosen with `--channel`; without one, the channel of the running version. */
 	channel?: Channel;
+	/** Display name set with `fold-server name`, put in the printed link so the site can fill it in. */
+	name?: string;
 };
 
 /** Authentication result for a bearer token. */
@@ -99,6 +101,7 @@ export function loadConfig(dir: string, rotate = false): SavedConfig {
 		...(saved.users && typeof saved.users === "object" && !Array.isArray(saved.users) ? { users: saved.users } : {}),
 		...(typeof saved.publicUrl === "string" ? { publicUrl: saved.publicUrl } : {}),
 		...(saved.channel === "stable" || saved.channel === "nightly" ? { channel: saved.channel } : {}),
+		...(typeof saved.name === "string" ? { name: saved.name } : {}),
 	};
 	saveConfig(dir, config);
 	return config;

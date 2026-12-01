@@ -50,12 +50,13 @@ test("replaces a missing, corrupt or too short token", () => {
 
 test("remembers the public URL, also across a token rotation", () => {
 	const config = loadConfig(dir);
-	saveConfig(dir, { ...config, publicUrl: "https://imac.example.ts.net", channel: "nightly" });
+	saveConfig(dir, { ...config, publicUrl: "https://imac.example.ts.net", channel: "nightly", name: "iMac" });
 	expect(loadConfig(dir).publicUrl).toBe("https://imac.example.ts.net");
 	const rotated = loadConfig(dir, true);
 	expect(rotated.token).not.toBe(config.token);
 	expect(rotated.publicUrl).toBe("https://imac.example.ts.net");
 	expect(rotated.channel).toBe("nightly");
+	expect(rotated.name).toBe("iMac");
 });
 
 test("finds executables by path or on PATH, and only if they can run", () => {

@@ -142,3 +142,11 @@ test("toServerOptions drops nvidia and leaves other options alone", () => {
 	const single = { msaMode: "single" as const };
 	expect(toServerOptions(single)).toBe(single);
 });
+
+test("links carry an optional server name that the site can fill in", () => {
+	const link = serverLink("https://fold.example.ts.net", "tok", "  Lab GPU & co ");
+	expect(link).toBe("https://fold.example.ts.net/#token=tok&name=Lab%20GPU%20%26%20co");
+	expect(parseServerLink(link)).toEqual({ ok: true, connection: { url: "https://fold.example.ts.net", token: "tok" }, name: "Lab GPU & co" });
+	expect(serverLink("https://x.example", "tok", "  ")).toBe("https://x.example/#token=tok");
+	expect(parseServerLink("https://x.example/#token=tok&name=")).toEqual({ ok: true, connection: { url: "https://x.example", token: "tok" } });
+});

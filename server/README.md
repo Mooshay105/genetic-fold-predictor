@@ -16,12 +16,30 @@ predicted. Editing a running job restarts it with the new chains.
 curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh
 ```
 
-This downloads the latest full release for Linux or macOS (x64 or arm64), checks its
-SHA-256, puts `fold-server` in `~/.local/bin`, and then, if it has a terminal to ask on,
-runs `fold-server engines install`, which asks which engines you want. Nothing is
-installed without your answer. Each engine goes into its own Python virtual
-environment under `~/.local/share/fold-server/engines/` with its own PyTorch, so
-expect several GB of downloads per engine.
+That one command is all a new server needs. It downloads the latest full release for
+Linux or macOS (x64 or arm64), checks its SHA-256 and puts `fold-server` in `~/.local/bin`.
+Then, if it has a terminal to ask on, it asks three things:
+
+1. **A name for the server**, such as `Lab iMac` (Enter keeps the computer's name). The
+   link fold-server prints carries it, so the site fills it in when you add the server.
+   Change it later with `fold-server name <name>`.
+2. **Which models to install** (Boltz-2 & Boltz-1, Chai-1, Protenix, OpenFold3). Nothing is
+   installed without your answer. Each goes into its own Python virtual environment under
+   `~/.local/share/fold-server/engines/` with its own PyTorch. When the system has no
+   Python the model supports, fold-server downloads one with a pinned, checksum-checked
+   [uv](https://docs.astral.sh/uv/) into `~/.local/share/fold-server/tools/`; nothing is
+   installed system-wide and no `sudo` is needed.
+3. **Whether to run it in the background** (Linux with systemd): yes creates a systemd user
+   service that starts with the computer.
+
+Each new model then folds one tiny protein (`fold-server engines warmup`), which makes it
+download its weights now rather than on your first real job. Expect roughly 10 GB per
+model and, on a CPU, several minutes per warm-up; Ctrl-C skips the rest. Without an NVIDIA
+GPU (`nvidia-smi`), the script adds `--cpu` for you. At the end it prints the link to add
+under Settings > Fold servers on the site.
+
+Run the same command again to update. It keeps your name, models and service, and offers
+only the models you do not have yet.
 
 Pass `--no-engines` to skip the question and manage your own environments:
 
@@ -29,7 +47,7 @@ Pass `--no-engines` to skip the question and manage your own environments:
 curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
 ```
 
-To install `fold-server` as a systemd user service that starts at boot, pass `--service` and the server options in `FOLD_SERVER_ARGS`:
+To create the systemd user service without being asked, for example with your own server options in `FOLD_SERVER_ARGS`, pass `--service`:
 
 ```sh
 curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \
@@ -51,7 +69,7 @@ ones take hours.
 | **Boltz-2 & Boltz-1** | `boltz` (`boltz`) | Yes, on request | Proteins, DNA, RNA, ligands, affinity (Boltz-2), constraints, templates |
 | **Chai-1** | `chai_lab` (`chai-lab`) | Yes, on request | Proteins, DNA, RNA, ligands (SMILES only) |
 | **Protenix** | `protenix` (`protenix`) | Yes, on request | Open AlphaFold3 reproduction (proteins, DNA, RNA, ligands) |
-| **OpenFold3** | `openfold3` (`run_openfold`) | Yes, on request | Open AlphaFold3-style complex prediction; run `setup_openfold` once to download its weights |
+| **OpenFold3** | `openfold3` (`run_openfold`) | Yes, on request | Open AlphaFold3-style complex prediction; downloads its weights to `~/.openfold3` on its first job (or `fold-server engines warmup openfold3`) |
 | **ESMFold** | `fair-esm[esmfold]` (`esm-fold`) | No | Fast protein folding without MSA. Install by hand: it needs a matching OpenFold build, a CUDA compiler (`nvcc`) and an older Python, then pass `--esmfold <path>` |
 | **AlphaFold3** | your own wrapper | No | Needs approved DeepMind weights. AlphaFold3 has no installed command: write a script that runs `python run_alphafold.py --model_dir=... --db_dir=... "$@"` and pass it as `--alphafold3 <script>`; fold-server adds `--json_path` and `--output_dir` |
 
@@ -61,6 +79,8 @@ Manage engines at any time:
 fold-server engines list                 # show which engines are detected
 fold-server engines install              # asks which missing engines to install (needs a terminal)
 fold-server engines install chai1 boltz  # install the named engines without asking
+fold-server engines warmup               # fold a tiny protein with each installed engine so it downloads its weights
+fold-server engines warmup boltz --cpu   # the same for named engines, on the CPU
 ```
 
 Each engine is installed into its own isolated virtual environment so conflicting
@@ -68,13 +88,14 @@ PyTorch or dependency versions never interfere. The engines' published requireme
 older Python than current Linux releases ship: Boltz and Chai-1 need Python 3.10 to 3.12,
 Protenix exactly 3.11 (it pins `scikit-learn-extra`, which has wheels only up to 3.11, and a NumPy
 that needs 3.11 or newer) and OpenFold3 3.12 or 3.13. `engines install` uses the newest
-`python3.X` on your `PATH` that the engine supports, then `python3`, and refuses an
-unsupported version instead of letting pip build old packages from source. If your system
-Python is too new, install Python 3.12 (for example `uv python install 3.12`) or pass
-`--python <path>`. pip's temporary files go in `<dataDir>/engines/.tmp` rather than `/tmp`,
+`python3.X` on your `PATH` that the engine supports, then `python3`. When neither fits, it
+downloads uv (version pinned in `server/src/uv.ts`, checked against its SHA-256) and has it
+fetch a supported Python into `<dataDir>/tools/python`, instead of letting pip build old
+packages from source. Pass `--python <path>` to choose the interpreter yourself. pip's temporary files go in `<dataDir>/engines/.tmp` rather than `/tmp`,
 which is often a small RAM disk with a per-user quota. If one engine fails to install, the
-others still do. Weights are fetched by each engine itself; check its own documentation
-for the first run. The Protenix, Chai-1 and OpenFold3 command lines follow their published
+others still do. Weights are fetched by each engine itself on its first job, into its own
+cache (`~/.boltz`, Chai-1's download folder, `~/.openfold3`, ...); `fold-server engines warmup`
+runs that first job for you. The Protenix, Chai-1 and OpenFold3 command lines follow their published
 documentation but have not been run against every version, so if a job fails, the
 job's error shows the engine's own output.
 
@@ -192,6 +213,8 @@ devices. Allow it in the site's permissions.
 | `fold-server link`                     | Print the link again                                              |
 | `fold-server engines list`             | Show detected and missing local folding engines                   |
 | `fold-server engines install [names]`  | Install the named engines into isolated venvs, or ask which       |
+| `fold-server engines warmup [names]`   | Fold a tiny protein with each engine so it downloads its weights  |
+| `fold-server name [<name>]`            | Show or set the display name the printed link carries             |
 | `fold-server jobs`                     | List jobs, status, owner, and confidence metrics in the terminal  |
 | `fold-server submit <file>`            | Queue a `.fasta`/`.fa` or Boltz `.yaml` file (`--model <engine>`) |
 | `fold-server cancel <id>`              | Cancel a queued or running job                                    |

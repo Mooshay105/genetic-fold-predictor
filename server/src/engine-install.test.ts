@@ -20,6 +20,8 @@ import {
 
 const dirs: string[] = [];
 
+const noDownload = async () => ({ error: "downloads are off in tests" });
+
 function tempDir(): string {
 	const dir = mkdtempSync(join(tmpdir(), "fold-engine-install-test-"));
 	dirs.push(dir);
@@ -53,6 +55,7 @@ describe("engine-install", () => {
 		const logs: string[] = [];
 
 		const report = await installManagedEngines(dir, {
+			managedPython: noDownload,
 			only: ["boltz", "chai1", "protenix", "openfold3"],
 			log: (line) => logs.push(line),
 			probe: (cmd) => cmd === "python3" || cmd === "python3.11" || cmd === "boltz",
@@ -81,6 +84,7 @@ describe("engine-install", () => {
 	test("installManagedEngines supports filtering with only (including boltz1/boltz2 aliases) and handles missing python3", async () => {
 		const dir = tempDir();
 		const noPython = await installManagedEngines(dir, {
+			managedPython: noDownload,
 			only: ["boltz2", "chai1"],
 			probe: () => false,
 		});
@@ -91,6 +95,7 @@ describe("engine-install", () => {
 	test("installManagedEngines installs nothing unless told which engines", async () => {
 		const calls: string[] = [];
 		const report = await installManagedEngines(tempDir(), {
+			managedPython: noDownload,
 			probe: () => true,
 			run: async (command) => {
 				calls.push(command);
@@ -193,6 +198,7 @@ describe("engine-install", () => {
 		const calls: string[][] = [];
 		const venv = managedEngineVenvDir(dir, "boltz");
 		const report = await installManagedEngines(dir, {
+			managedPython: noDownload,
 			only: ["boltz", "chai1", "protenix"],
 			probe: (cmd) => cmd === "python3",
 			run: async (command, args) => {
@@ -247,6 +253,7 @@ describe("engine-install", () => {
 	test("installManagedEngines refuses a Python the engine does not support instead of letting pip build from source", async () => {
 		const calls: string[] = [];
 		const report = await installManagedEngines(tempDir(), {
+			managedPython: noDownload,
 			only: ["boltz"],
 			probe: (cmd) => cmd === "python3",
 			run: async (command, args) => {
@@ -265,6 +272,7 @@ describe("engine-install", () => {
 		const envs: (Record<string, string> | undefined)[] = [];
 		let tmpExisted = false;
 		const report = await installManagedEngines(dir, {
+			managedPython: noDownload,
 			only: ["chai1"],
 			probe: (cmd) => cmd === "python3.12",
 			run: async (command, args, env) => {
@@ -294,6 +302,7 @@ describe("engine-install", () => {
 		writeFileSync(join(venv, "stale"), "");
 		const calls: string[] = [];
 		await installManagedEngines(dir, {
+			managedPython: noDownload,
 			only: ["boltz"],
 			probe: (cmd) => cmd === "python3.12",
 			run: async (command, args) => {
@@ -314,6 +323,7 @@ describe("engine-install", () => {
 		writeFileSync(join(venv, "bin", "pip"), "");
 		writeFileSync(managedEngineBin(dir, spec), "");
 		const report = await installManagedEngines(dir, {
+			managedPython: noDownload,
 			only: ["openfold3"],
 			upgrade: true,
 			probe: (cmd) => cmd === "python3.12",
@@ -344,5 +354,41 @@ describe("engine-install", () => {
 		const tail = tailError(output, "x");
 		expect(tail).toContain("Unknown compiler(s)");
 		expect(tail).not.toContain("metadata-generation-failed");
+	});
+
+	test("installManagedEngines fetches a matching Python once when the system has none, and uses it for every engine that needs it", async () => {
+		const dir = tempDir();
+		const asked: string[] = [];
+		const venvPythons: string[] = [];
+		const report = await installManagedEngines(dir, {
+			only: ["boltz", "chai1"],
+			probe: (cmd) => cmd === "python3",
+			managedPython: async (version) => {
+				asked.push(version);
+				return { python: `/data/tools/python/cpython-${version}/bin/python${version}` };
+			},
+			run: async (command, args) => {
+				if (args[0] === "-c") return { code: 0, output: command === "python3" ? "3.14\n" : "3.12\n" };
+				if (args[0] === "-m") venvPythons.push(command);
+				return { code: 0, output: "" };
+			},
+		});
+		expect(asked).toEqual(["3.12"]);
+		expect(venvPythons).toEqual(["/data/tools/python/cpython-3.12/bin/python3.12", "/data/tools/python/cpython-3.12/bin/python3.12"]);
+		expect(report.installed).toEqual(["boltz", "chai1"]);
+	});
+
+	test("choosePython reports why fetching a Python failed, and never fetches when --python was given", async () => {
+		const boltz = findManagedEngine("boltz")!;
+		const run = async () => ({ code: 0, output: "3.14\n" });
+		let fetched = 0;
+		const managed = async () => {
+			fetched += 1;
+			return { error: "there is no uv build for sunos-x64" };
+		};
+		const failed = await choosePython(boltz, { run, probe: (cmd) => cmd === "python3", managed });
+		expect("error" in failed && failed.error).toContain("no uv build for sunos-x64");
+		await choosePython(boltz, { python: "/opt/py314", run, probe: () => true, managed });
+		expect(fetched).toBe(1);
 	});
 });

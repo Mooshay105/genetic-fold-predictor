@@ -7,7 +7,7 @@ import { ServerInfo, parseServerLink } from "@/utils/fold-server-api";
 import { checkServerUpdate, getServerInfo, getServerStatus, startServerUpdate } from "@/utils/fold-server-client";
 import { LOCAL_ENGINES, MODEL_LABELS } from "@/utils/models";
 import { OrgServerList, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } from "@/utils/org-server-actions";
-import { OrgServer } from "@/utils/org-servers";
+import { MAX_SERVER_NAME_LENGTH, OrgServer } from "@/utils/org-servers";
 import { button, control } from "./ui";
 
 const STATUS_POLL_MS = 5_000;
@@ -315,14 +315,23 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 					value={name}
 					onChange={(event) => setName(event.target.value)}
 					placeholder="Lab GPU box"
-					maxLength={60}
+					maxLength={MAX_SERVER_NAME_LENGTH}
 					className={`${s.field} w-40`}
 				/>
 				<input
 					aria-label="Server link"
 					type="url"
 					value={link}
-					onChange={(event) => setLink(event.target.value)}
+					onChange={(event) => {
+						const next = event.target.value;
+						const before = parseServerLink(link);
+						const after = parseServerLink(next);
+						const filled = before.ok ? (before.name ?? "") : "";
+						if (after.ok && after.name && (name.trim() === "" || name === filled)) {
+							setName(after.name.slice(0, MAX_SERVER_NAME_LENGTH));
+						}
+						setLink(next);
+					}}
 					placeholder="https://gpu.example.ts.net/#token=..."
 					className={`${s.field} flex-1`}
 				/>
