@@ -67,10 +67,11 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 		let expiresAt = 0;
 		const poll = async () => {
 			if (!connection || Date.now() > expiresAt - 60_000) {
-				const ticket = await getServerTicket(server.id);
+				const ticket = await getServerTicket(server.id).catch(() => null);
 				if (!live) return;
-				if (!ticket.ok) {
-					setMessage(ticket.message);
+				if (!ticket?.ok) {
+					setMessage(ticket?.message ?? "Could not get access to the server.");
+					timer = setTimeout(poll, STATUS_POLL_MS * 6);
 					return;
 				}
 				connection = ticket.value.connection;
