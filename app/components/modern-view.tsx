@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { AccountLinks } from "./account-links";
 import { useState } from "react";
 import { AdvancedDialog } from "./advanced-dialog";
 import { BatchDialog } from "./batch-dialog";
@@ -395,6 +396,23 @@ function ServerDialog({ p }: { p: Predictor }) {
 
 				{tab === "server" && (
 					<>
+						{server.orgServers.length > 0 && (
+							<label className="flex flex-row items-center gap-2 text-sm">
+								<span className="text-secondary-font-color whitespace-nowrap">Organization server</span>
+								<select
+									value={server.orgServer?.id ?? ""}
+									onChange={(event) => event.target.value && server.selectOrgServer(event.target.value)}
+									className={`${control} flex-1 min-w-0`}
+								>
+									<option value="">Choose a server...</option>
+									{server.orgServers.map((item) => (
+										<option key={item.id} value={item.id}>
+											{item.name}
+										</option>
+									))}
+								</select>
+							</label>
+						)}
 						{server.connection === null ? (
 							<form
 								className="flex flex-col gap-2"
@@ -406,6 +424,17 @@ function ServerDialog({ p }: { p: Predictor }) {
 								<p className="text-secondary-font-color text-sm">
 									Run <code className="text-font-color">fold-server start</code> on a computer you own, then paste
 									the link it prints. Jobs too big for NVIDIA&apos;s API (or all jobs in Private mode) run there.{" "}
+									{server.signedIn ? (
+										<>
+											Organization admins can add servers for everyone in{" "}
+											<Link href="/settings" className="underline">
+												Settings
+											</Link>
+											.{" "}
+										</>
+									) : (
+										"Sign in and join an organization to get its servers without a link. "
+									)}
 									<a href={SERVER_GUIDE_URL} target="_blank" rel="noreferrer" className="underline">
 										Setup guide
 									</a>
@@ -430,8 +459,8 @@ function ServerDialog({ p }: { p: Predictor }) {
 								<span className={`w-2 h-2 rounded-full ${server.info ? "bg-green-400" : "bg-red-400"}`} aria-hidden />
 								<span className="text-secondary-font-color min-w-0 truncate flex-1">
 									{server.info
-										? `${server.connection.url} · ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}${server.info.user ? ` · ${server.info.user}` : ""}`
-										: `${server.connection.url} · not reachable`}
+										? `${server.orgServer?.name ?? server.connection.url} · ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}${server.info.user ? ` · ${server.info.user}` : ""}`
+										: `${server.orgServer?.name ?? server.connection.url} · not reachable`}
 								</span>
 								<button onClick={() => server.refresh()} disabled={busy} className={button}>
 									Refresh
@@ -1019,6 +1048,7 @@ export function ModernView({ p }: { p: Predictor }) {
 						<Link href="/credits" className="underline px-1 whitespace-nowrap">
 							Credits
 						</Link>
+						<AccountLinks linkClassName="underline px-1 whitespace-nowrap cursor-pointer" />
 					</div>
 				</div>
 			</section>

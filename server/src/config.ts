@@ -2,6 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
+import { verifyTicket } from "../../utils/server-ticket";
 import type { Channel } from "./update";
 
 /** Settings saved in `config.json` in the data directory. */
@@ -18,7 +19,15 @@ export type SavedConfig = {
 
 /** Authentication result for a bearer token. */
 export type TokenIdentity =
-	| { ok: true; role: "admin" | "user"; user: string }
+	| {
+			ok: true;
+			/** `admin` can manage the server; `user` can only use it. */
+			role: "admin" | "user";
+			/** Who is calling: `admin` for the admin token, otherwise the user's name. */
+			user: string;
+			/** Name recorded on jobs this caller adds, absent for the bare admin token. */
+			owner?: string;
+	  }
 	| { ok: false };
 
 /**
@@ -47,16 +56,23 @@ function sameSecret(a: string, b: string): boolean {
 }
 
 /**
- * Authenticates a bearer token against the primary admin token and any configured per-user tokens
- * using constant-time comparisons.
+ * Authenticates a bearer token against the primary admin token, any configured per-user tokens,
+ * and tickets the site signs with the admin token for organization members, using constant-time comparisons.
+ * @param given The bearer token.
+ * @param adminToken The server's admin token.
+ * @param users Per-user tokens (`username -> token`).
+ * @param now The current time in milliseconds, for ticket expiry.
+ * @returns Who the token belongs to, or `{ ok: false }`.
  */
-export function resolveToken(given: string, adminToken: string, users?: Record<string, string>): TokenIdentity {
+export function resolveToken(given: string, adminToken: string, users?: Record<string, string>, now = Date.now()): TokenIdentity {
 	if (given === "") return { ok: false };
 	if (sameSecret(given, adminToken)) return { ok: true, role: "admin", user: "admin" };
+	const ticket = verifyTicket(adminToken, given, now);
+	if (ticket) return { ok: true, role: ticket.role, user: ticket.name, owner: ticket.name };
 	if (users) {
 		for (const [name, userToken] of Object.entries(users)) {
 			if (typeof userToken === "string" && userToken.length >= 16 && sameSecret(given, userToken)) {
-				return { ok: true, role: "user", user: name };
+				return { ok: true, role: "user", user: name, owner: name };
 			}
 		}
 	}

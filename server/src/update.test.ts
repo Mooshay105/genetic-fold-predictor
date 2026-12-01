@@ -102,7 +102,7 @@ test("reads a file's hash from SHA256SUMS", () => {
 	expect(checksumFor(sums, "fold-server-linux-arm64")).toBeUndefined();
 });
 
-test("checks for an update and sums it up for the status page", async () => {
+test("checks for an update and sums it up for the Settings page", async () => {
 	const fetcher: Fetch = async () =>
 		Response.json([
 			{

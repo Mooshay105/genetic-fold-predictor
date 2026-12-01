@@ -9,8 +9,10 @@ import {
 	readTemplates,
 } from "../../utils/fold-server-api";
 import { buildResultBundle } from "../../utils/zip";
-import { resolveToken } from "./config";
+import { TokenIdentity, resolveToken } from "./config";
+import { errorText } from "./log";
 import { JobQueue } from "./queue";
+import { AdminOptions } from "./status";
 import { JobPatch, JobStore } from "./store";
 
 /** Origins allowed to call the API from a browser unless `--origin` adds more. */
@@ -40,6 +42,8 @@ export type HandlerOptions = {
 	msaMode?: ServerMsaMode;
 	/** Configured GPU device IDs reported by `/api/info`. */
 	gpus?: string[];
+	/** Status and updates for `/api/admin/*`, which only admins may call; without it those routes are not found. */
+	admin?: AdminOptions;
 };
 
 class HttpError extends Error {
@@ -74,7 +78,7 @@ function json(status: number, body: unknown): Response {
  * @returns A function from request to response.
  */
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
-	const { store, queue, token, users, origins, version, msaMode, gpus } = options;
+	const { store, queue, token, users, origins, version, msaMode, gpus, admin } = options;
 
 	function findJob(id: string): Job {
 		const job = store.get(id);
@@ -82,8 +86,25 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		return job;
 	}
 
-	async function route(request: Request, path: string[], identity: { role: "admin" | "user"; user: string }): Promise<Response> {
+	async function adminRoute(request: Request, path: string[], identity: TokenIdentity & { ok: true }): Promise<Response> {
+		if (!admin) throw new HttpError(404, "not found");
+		if (identity.role !== "admin") throw new HttpError(403, "only server admins can do this");
 		const method = request.method;
+		if (path.length === 1 && path[0] === "status" && method === "GET") return json(200, admin.status());
+		try {
+			if (path.length === 2 && path[0] === "update" && path[1] === "check" && method === "POST") {
+				return json(200, await admin.checkUpdate());
+			}
+			if (path.length === 1 && path[0] === "update" && method === "POST") return json(202, await admin.update());
+		} catch (error) {
+			throw new HttpError(502, errorText(error));
+		}
+		throw new HttpError(404, "not found");
+	}
+
+	async function route(request: Request, path: string[], identity: TokenIdentity & { ok: true }): Promise<Response> {
+		const method = request.method;
+		if (path[0] === "admin") return adminRoute(request, path.slice(1), identity);
 		if (path.length === 1 && path[0] === "info" && method === "GET") {
 			const info: ServerInfo = {
 				name: "fold-server",
@@ -93,7 +114,8 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				workers: queue.workerCount(),
 				...(gpus && gpus.length > 0 ? { gpus } : {}),
 				...(msaMode ? { msaMode } : {}),
-				...(identity.role === "user" ? { user: identity.user } : {}),
+				...(identity.owner ? { user: identity.owner } : {}),
+				role: identity.role,
 			};
 			return json(200, info);
 		}
@@ -117,7 +139,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				options: jobOptions.options,
 				constraints: constraints.constraints,
 				templates: templates.templates,
-				...(identity.role === "user" ? { owner: identity.user } : {}),
+				...(identity.owner ? { owner: identity.owner } : {}),
 			});
 			queue.wake();
 			return json(201, store.get(job.id));
@@ -276,7 +298,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		const path = url.pathname.split("/").filter(Boolean);
 		if (path.length === 0) {
 			return withCors(
-				new Response("fold-server is running. Paste the link it printed into Genetic Fold Predictor.\n", {
+				new Response("fold-server is running. Add its link to your organization in Genetic Fold Predictor's settings.\n", {
 					headers: { "Content-Type": "text/plain" },
 				}),
 			);

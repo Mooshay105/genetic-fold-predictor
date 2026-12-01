@@ -141,5 +141,5 @@ if ! command -v boltz >/dev/null 2>&1; then
 fi
 
 say ""
-say "Next: run 'fold-server start' (or check 'fold-server link'), then paste the link into My server on the site."
-say "The status page is at http://localhost:8766 while the server runs."
+say "Next: run 'fold-server start' (or check 'fold-server link'), then add the link to your organization"
+say "under Settings on the site, or paste it into My server."

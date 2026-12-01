@@ -1,5 +1,6 @@
 "use client";
 
+import { useClerk } from "@clerk/nextjs";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -260,11 +261,31 @@ function ServerDialog({ p }: { p: Predictor }) {
 
 				{tab === "server" && (
 					<>
+						{server.orgServers.length > 0 && (
+							<label className="flex flex-row items-center gap-2">
+								<span className="whitespace-nowrap">Organization server:</span>
+								<select
+									value={server.orgServer?.id ?? ""}
+									onChange={(event) => event.target.value && server.selectOrgServer(event.target.value)}
+									className="w98-field flex-1 min-w-0"
+								>
+									<option value="">(choose a server)</option>
+									{server.orgServers.map((item) => (
+										<option key={item.id} value={item.id}>
+											{item.name}
+										</option>
+									))}
+								</select>
+							</label>
+						)}
 						{server.connection === null ? (
 							<fieldset className="w98-groupbox flex flex-col gap-2">
 								<legend>Connect</legend>
 								<p>
 									Run <span className="font-mono">fold-server start</span> on a computer you own, then paste the link it prints.{" "}
+									{server.signedIn
+										? "Organization admins can add servers for everyone under Server, Account Settings. "
+										: "Sign in and join an organization to get its servers without a link. "}
 									<a href={SERVER_GUIDE_URL} target="_blank" rel="noreferrer" className="underline text-[#0000c0]">
 										Setup guide
 									</a>
@@ -294,8 +315,8 @@ function ServerDialog({ p }: { p: Predictor }) {
 							<>
 								<p className="truncate">
 									{server.info
-										? `Connected to ${server.connection.url}: ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}.`
-										: `${server.connection.url} is not reachable.`}
+										? `Connected to ${server.orgServer?.name ?? server.connection.url}: ${server.info.queued} queued, ${server.info.running} running${server.info.workers ? ` (${server.info.workers}w)` : ""}.`
+										: `${server.orgServer?.name ?? server.connection.url} is not reachable.`}
 								</p>
 								<div className="w98-sunken bg-white">
 									<div className={`${columns} bg-[var(--w98-face)]`}>
@@ -326,7 +347,7 @@ function ServerDialog({ p }: { p: Predictor }) {
 								<p className="min-h-4 max-h-16 overflow-y-auto [overflow-wrap:anywhere] text-[var(--w98-shadow)]">
 									{selected?.error ??
 										(selected
-											? `Created ${new Date(selected.createdAt).toLocaleString()}, ${selected.chains.length} entities${selected.summary?.meanPlddt !== undefined ? `, pLDDT ${selected.summary.meanPlddt.toFixed(1)}` : ""}.`
+											? `Created ${new Date(selected.createdAt).toLocaleString()}${selected.owner ? ` by ${selected.owner}` : ""}, ${selected.chains.length} entities${selected.summary?.meanPlddt !== undefined ? `, pLDDT ${selected.summary.meanPlddt.toFixed(1)}` : ""}.`
 											: "Select a job.")}
 								</p>
 								<div className="flex flex-row flex-wrap gap-1">
@@ -433,6 +454,7 @@ function ProgressDialog({ p }: { p: Predictor }) {
 
 export function Win98View({ p }: { p: Predictor }) {
 	const { setTheme } = useTheme();
+	const clerk = useClerk();
 	const router = useRouter();
 	const [aboutOpen, setAboutOpen] = useState(false);
 	const exit = () => setTheme("modern");
@@ -514,6 +536,10 @@ export function Win98View({ p }: { p: Predictor }) {
 				{ label: "Queue Current Chains", onSelect: p.queueCurrent, disabled: busy || p.serverBusy || p.server.connection === null || p.inputs.length === 0 },
 				{ label: "Export Jobs CSV", onSelect: p.exportServerJobsCsv, disabled: p.server.jobs.length === 0 },
 				{ label: "Cancel Job Edit", onSelect: p.cancelEdit, disabled: p.editingJob === null },
+				{ separator: true },
+				p.server.signedIn
+					? { label: "Account Settings...", onSelect: () => router.push("/settings") }
+					: { label: "Sign In...", onSelect: () => clerk.openSignIn() },
 			],
 		},
 		{

@@ -2,12 +2,15 @@ import { afterEach, expect, test } from "bun:test";
 import { ServerConnection } from "./fold-server-api";
 import {
 	FoldServerError,
+	checkServerUpdate,
 	createJob,
 	deleteJob,
 	getJobStructure,
 	getServerInfo,
+	getServerStatus,
 	listJobs,
 	serverRequest,
+	startServerUpdate,
 	updateJob,
 } from "./fold-server-client";
 
@@ -104,6 +107,18 @@ test("explains a rejected token in plain words", async () => {
 	stubFetch(() => Response.json({ error: "missing or wrong token" }, { status: 401 }));
 	await expect(listJobs(connection)).rejects.toMatchObject({
 		status: 401,
-		message: "Your fold server rejected the token. Paste the link it printed again.",
+		message: "Your fold server rejected the token or ticket. Reconnect to it, or ask an organization admin to add its current link.",
 	});
+});
+
+test("the admin helpers call the admin API", async () => {
+	const calls = stubFetch((call) => Response.json(call.url.endsWith("/update") ? { version: "0.3.0" } : { ok: true }));
+	await getServerStatus(connection);
+	await checkServerUpdate(connection);
+	expect(await startServerUpdate(connection)).toEqual({ version: "0.3.0" });
+	expect(calls.map((call) => `${call.method} ${call.url.slice(connection.url.length)}`)).toEqual([
+		"GET /api/admin/status",
+		"POST /api/admin/update/check",
+		"POST /api/admin/update",
+	]);
 });
