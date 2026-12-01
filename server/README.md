@@ -64,7 +64,14 @@ fold-server engines install chai1 boltz  # install the named engines without ask
 ```
 
 Each engine is installed into its own isolated virtual environment so conflicting
-PyTorch or dependency versions never interfere. If one engine fails to install, the
+PyTorch or dependency versions never interfere. The engines' published requirements need an
+older Python than current Linux releases ship: Boltz and Chai-1 need Python 3.10 to 3.12,
+Protenix 3.11 to 3.13 and OpenFold3 3.12 or 3.13. `engines install` uses the newest
+`python3.X` on your `PATH` that the engine supports, then `python3`, and refuses an
+unsupported version instead of letting pip build old packages from source. If your system
+Python is too new, install Python 3.12 (for example `uv python install 3.12`) or pass
+`--python <path>`. pip's temporary files go in `<dataDir>/engines/.tmp` rather than `/tmp`,
+which is often a small RAM disk with a per-user quota. If one engine fails to install, the
 others still do. Weights are fetched by each engine itself; check its own documentation
 for the first run. The Protenix, Chai-1 and OpenFold3 command lines follow their published
 documentation but have not been run against every version, so if a job fails, the

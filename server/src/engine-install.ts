@@ -17,6 +17,8 @@ export type ManagedEngineSpec = {
 	bin: string;
 	/** PyPI package specifications passed to `pip install`. */
 	packages: readonly string[];
+	/** Python versions (`major.minor`) the engine's published requirements support, best first. */
+	pythons: readonly string[];
 };
 
 /** Result of running a subprocess during engine installation. */
@@ -27,8 +29,8 @@ export type SubprocessResult = {
 	output: string;
 };
 
-/** Runner function signature for subprocess execution (injectable for unit tests). */
-export type CommandRunner = (command: string, args: string[]) => Promise<SubprocessResult>;
+/** Runner function signature for subprocess execution (injectable for unit tests); `env` is added to the inherited environment. */
+export type CommandRunner = (command: string, args: string[], env?: Record<string, string>) => Promise<SubprocessResult>;
 
 /** Options for `installManagedEngines`. */
 export type InstallEnginesOptions = {
@@ -36,7 +38,7 @@ export type InstallEnginesOptions = {
 	only?: string[];
 	/** Re-run `pip install --upgrade` even when the engine is already present. */
 	upgrade?: boolean;
-	/** Python executable used to create virtual environments (default `"python3"`). */
+	/** Python executable used to create virtual environments. Without it, the newest supported `python3.X` on `PATH` is used, then `python3`. */
 	python?: string;
 	/** Logger receiving human-readable progress lines. */
 	log?: (message: string) => void;
@@ -58,10 +60,10 @@ export type InstallEnginesReport = {
 
 /** Open-source PyPI engines `fold-server` can install on request, each into its own venv with its own PyTorch (several GB each). */
 export const MANAGED_ENGINE_SPECS: readonly ManagedEngineSpec[] = [
-	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz"] },
-	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab"] },
-	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"] },
-	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3"] },
+	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz"], pythons: ["3.12", "3.11", "3.10"] },
+	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab"], pythons: ["3.12", "3.11", "3.10"] },
+	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"], pythons: ["3.12", "3.13", "3.11"] },
+	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3"], pythons: ["3.12", "3.13"] },
 ];
 
 const SPEC_BY_KEY = new Map<string, ManagedEngineSpec>(MANAGED_ENGINE_SPECS.map((s) => [s.key, s]));
@@ -222,10 +224,10 @@ export function resolveEngineCommands(
 	};
 }
 
-function defaultRun(command: string, args: string[]): Promise<SubprocessResult> {
+function defaultRun(command: string, args: string[], env?: Record<string, string>): Promise<SubprocessResult> {
 	return new Promise((resolve) => {
 		let output = "";
-		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"], env: env ? { ...process.env, ...env } : process.env });
 		const collect = (chunk: Buffer) => {
 			output = (output + chunk.toString()).slice(-8000);
 		};
@@ -242,7 +244,7 @@ function defaultRun(command: string, args: string[]): Promise<SubprocessResult> 
 
 const NO_SPACE = /no space left|disk quota|errno 28|errno 122|\bENOSPC\b|\bEDQUOT\b/i;
 
-const NOISE = /see above for output|this is an issue with the package|^hint:|^note:|subprocess-exited-with-error|^[\s\u2500-\u257f\u2578\u257a]*$/i;
+const NOISE = /see above for output|this is an issue with the package|^hint:|^note:|subprocess-exited-with-error|metadata-generation-failed|encountered error while generating|^[\s\u2500-\u257f\u2578\u257a]*$/i;
 
 /**
  * Picks the most useful lines from pip's output to explain a failure. A failed build ends with
@@ -273,6 +275,45 @@ export function isOutOfSpace(output: string): boolean {
 }
 
 /**
+ * Asks a Python interpreter for its version.
+ * @param run Subprocess runner.
+ * @param python Interpreter command or path.
+ * @returns The `major.minor` version, or undefined when it could not be read.
+ */
+export async function pythonVersion(run: CommandRunner, python: string): Promise<string | undefined> {
+	const res = await run(python, ["-c", "import sys; print('%d.%d' % sys.version_info[:2])"]);
+	const match = res.code === 0 ? /^(\d+\.\d+)\s*$/m.exec(res.output) : null;
+	return match?.[1];
+}
+
+/**
+ * Finds a Python interpreter whose version an engine supports: the given one, or else `python3.X`
+ * for each supported version, then `python3`.
+ * @param spec Engine whose supported versions to match.
+ * @param options `python` to check only that interpreter, plus the runner, probe and a version cache shared between engines.
+ * @returns The interpreter to use, or an error explaining which versions are needed and what was found.
+ */
+export async function choosePython(
+	spec: ManagedEngineSpec,
+	options: { python?: string; run: CommandRunner; probe: (command: string) => boolean; versions?: Map<string, string | undefined> },
+): Promise<{ python: string } | { error: string }> {
+	const versions = options.versions ?? new Map<string, string | undefined>();
+	const candidates = options.python ? [options.python] : [...spec.pythons.map((v) => `python${v}`), "python3"];
+	const found: string[] = [];
+	for (const candidate of candidates) {
+		if (!options.python && !options.probe(candidate)) continue;
+		if (!versions.has(candidate)) versions.set(candidate, await pythonVersion(options.run, candidate));
+		const version = versions.get(candidate);
+		if (version && spec.pythons.includes(version)) return { python: candidate };
+		found.push(version ? `${candidate} is ${version}` : `${candidate} did not run`);
+	}
+	const seen = found.length > 0 ? found.join(", ") : "no python3 was found";
+	return {
+		error: `needs Python ${spec.pythons.join(", ")} (${seen}). Install Python ${spec.pythons[0]}, for example with "uv python install ${spec.pythons[0]}", or pass --python <path>`,
+	};
+}
+
+/**
  * Installs missing PyPI folding engines into isolated Python virtual environments under
  * `<dataDir>/engines/<key>/`. Failures on one engine are logged and reported without stopping others.
  * @param dataDir `fold-server` data directory.
@@ -286,7 +327,6 @@ export async function installManagedEngines(
 	const log = options.log ?? (() => {});
 	const run = options.run ?? defaultRun;
 	const probe = options.probe ?? canRun;
-	const python = options.python ?? "python3";
 	const upgrade = options.upgrade ?? false;
 
 	const specs = (options.only ?? [])
@@ -310,26 +350,47 @@ export async function installManagedEngines(
 		return report;
 	}
 
-	if (!probe(python)) {
-		const error = `Could not find "${python}" to create virtual environments.`;
-		log(`Warning: ${error} Skipping automatic engine installs.`);
-		for (const spec of toInstall) {
-			report.failed.push({ key: spec.key, error });
-		}
-		return report;
-	}
-
 	mkdirSync(join(dataDir, "engines"), { recursive: true, mode: 0o700 });
+	const tmpDir = join(dataDir, "engines", ".tmp");
+	mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
+	try {
+		await installEach(dataDir, toInstall, report, { log, run, probe, python: options.python, tmpDir });
+	} finally {
+		rmSync(tmpDir, { recursive: true, force: true });
+	}
+	return report;
+}
 
+async function installEach(
+	dataDir: string,
+	toInstall: ManagedEngineSpec[],
+	report: InstallEnginesReport,
+	ctx: { log: (message: string) => void; run: CommandRunner; probe: (command: string) => boolean; python?: string; tmpDir: string },
+): Promise<void> {
+	const { log, run } = ctx;
+	const env = { TMPDIR: ctx.tmpDir };
+	const versions = new Map<string, string | undefined>();
 	for (const spec of toInstall) {
 		const venvDir = managedEngineVenvDir(dataDir, spec.key);
 		const pipBin = join(venvDir, "bin", "pip");
-		log(`Installing ${spec.label} into ${venvDir}...`);
 
+		const chosen = await choosePython(spec, { python: ctx.python, run, probe: ctx.probe, versions });
+		if ("error" in chosen) {
+			log(`Warning: could not install ${spec.label}: it ${chosen.error}.`);
+			report.failed.push({ key: spec.key, error: `${spec.label} ${chosen.error}` });
+			continue;
+		}
+		log(`Installing ${spec.label} into ${venvDir} with ${chosen.python}...`);
+
+		if (existsSync(pipBin)) {
+			const venvVersion = await pythonVersion(run, join(venvDir, "bin", "python"));
+			const usable = venvVersion !== undefined && spec.pythons.includes(venvVersion);
+			if (!usable && !existsSync(managedEngineBin(dataDir, spec))) rmSync(venvDir, { recursive: true, force: true });
+		}
 		if (!existsSync(pipBin)) {
-			const venvRes = await run(python, ["-m", "venv", venvDir]);
+			const venvRes = await run(chosen.python, ["-m", "venv", venvDir], env);
 			if (venvRes.code !== 0) {
-				const error = tailError(venvRes.output, `${python} -m venv failed (exit ${venvRes.code})`);
+				const error = tailError(venvRes.output, `${chosen.python} -m venv failed (exit ${venvRes.code})`);
 				log(`Warning: could not create venv for ${spec.label}: ${error}`);
 				report.failed.push({ key: spec.key, error });
 				continue;
@@ -337,7 +398,7 @@ export async function installManagedEngines(
 		}
 
 		const pipArgs = ["install", "--no-input", "--no-cache-dir", "--upgrade", ...spec.packages];
-		const pipRes = await run(pipBin, pipArgs);
+		const pipRes = await run(pipBin, pipArgs, env);
 		if (pipRes.code !== 0) {
 			const outOfSpace = isOutOfSpace(pipRes.output);
 			const error = outOfSpace
@@ -361,6 +422,4 @@ export async function installManagedEngines(
 		log(`Installed ${spec.label} (${binPath}).`);
 		report.installed.push(spec.key);
 	}
-
-	return report;
 }
