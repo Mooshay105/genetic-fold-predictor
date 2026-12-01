@@ -1,4 +1,4 @@
-import { JobStructure, JobSummary } from "../../utils/fold-server-api";
+import { JobStructure, JobSummary, wantsMsaServer } from "../../utils/fold-server-api";
 import { ConfidenceMetrics, RunProvenance } from "../../utils/types";
 import { BoltzRunResult, Runner } from "./boltz";
 import { errorText } from "./log";
@@ -123,12 +123,7 @@ export class JobQueue {
 						const jobModel = job.model ?? "boltz2";
 						const format = runResult.format ?? runResult.models[0]?.format ?? "cif";
 						const hasCustomMsa = job.chains.some((c) => c.type === "protein" && Boolean(c.customMsa));
-						const usedServerMsa =
-							job.options?.msaMode === "server"
-								? true
-								: job.options?.msaMode === "single"
-									? false
-									: this.defaultMsaServer;
+						const usedServerMsa = wantsMsaServer(job.options?.msaMode, this.defaultMsaServer);
 						const provenance: RunProvenance = {
 							model: jobModel,
 							backend: "fold-server",

@@ -6,6 +6,8 @@ import {
 	LOCAL_ENGINES,
 	MODEL_CATALOG,
 	MODEL_LABELS,
+	engineInstallHint,
+	engineMissing,
 	isCloudModel,
 	isLocalEngine,
 	isPredictionModel,
@@ -59,5 +61,26 @@ describe("models catalog", () => {
 		expect(validateChainsForModel("openfold3", [prot, dna])).toBeNull();
 		expect(validateChainsForModel("esmfold", [prot])).toBeNull();
 		expect(validateChainsForModel("esmfold", [prot, dna])).toContain("only supports protein");
+	});
+
+	test("validateChainsForModel rejects CCD ligands for Chai-1 only", () => {
+		const ccd = { type: "ligand" as const, sequence: "ATP", ligandFormat: "ccd" };
+		const smiles = { type: "ligand" as const, sequence: "CCO", ligandFormat: "smiles" };
+		expect(validateChainsForModel("chai1", [ccd])).toContain("SMILES only");
+		expect(validateChainsForModel("chai1", [smiles])).toBeNull();
+		expect(validateChainsForModel("boltz2", [ccd])).toBeNull();
+	});
+
+	test("engineInstallHint points hand-installed engines at their flags", () => {
+		expect(engineInstallHint("chai1")).toContain("fold-server engines install");
+		expect(engineInstallHint("esmfold")).toContain("--esmfold");
+		expect(engineInstallHint("alphafold3")).toContain("--alphafold3");
+		expect(engineInstallHint("alphafold3")).toContain("by hand");
+	});
+
+	test("engineMissing only reports an engine missing when the server listed its engines", () => {
+		expect(engineMissing("chai1", undefined)).toBe(false);
+		expect(engineMissing("chai1", ["boltz2"])).toBe(true);
+		expect(engineMissing("boltz2", ["boltz2"])).toBe(false);
 	});
 });

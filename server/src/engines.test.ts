@@ -106,12 +106,19 @@ describe("engine formatters and argument builders", () => {
 		expect(parsed[0].covalent_bonds).toHaveLength(1);
 
 		const args = protenixArgs("/in.json", "/out", { msaServer: false }, { msaMode: "server", recyclingSteps: 5, samplingSteps: 60, diffusionSamples: 2, seed: 9 });
-		expect(args).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "true", "--cycle", "5", "--step", "60", "--sample", "2", "--seeds", "9"]);
+		expect(args).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "true", "--seeds", "9"]);
+		expect(args).not.toContain("--cycle");
+		expect(protenixArgs("/in.json", "/out", { msaServer: false }, { recyclingSteps: 3, samplingSteps: 50 })).toEqual([
+			"pred", "-i", "/in.json", "-o", "/out", "--use_msa", "false",
+		]);
+		expect(protenixArgs("/in.json", "/out", { msaServer: false })).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "false"]);
+		expect(protenixArgs("/in.json", "/out", { msaServer: true }, { msaMode: "nvidia" })).toContain("true");
+		expect(protenixArgs("/in.json", "/out", { msaServer: false }, { msaMode: "nvidia" })).toContain("false");
 	});
 
 	test("toOpenFold3Json and openfold3Args build OpenFold3 query JSON", () => {
-		const parsed = JSON.parse(toOpenFold3Json("q1", chains, true, { A: "/tmp/a.a3m" }, 42));
-		expect(parsed.seeds).toEqual([42]);
+		const parsed = JSON.parse(toOpenFold3Json("q1", chains, true, { A: "/tmp/a.a3m" }));
+		expect(parsed.seeds).toBeUndefined();
 		expect(parsed.queries.q1.use_msas).toBe(true);
 		expect(parsed.queries.q1.chains[0].main_msa_file_paths).toEqual(["/tmp/a.a3m"]);
 		expect(parsed.queries.q1.chains[3]).toEqual({ molecule_type: "ligand", chain_ids: ["D"], ccd_codes: ["ATP"] });
@@ -122,10 +129,23 @@ describe("engine formatters and argument builders", () => {
 			"/q.json",
 			"--output-dir",
 			"/out",
-			"--use-msa-server",
+			"--use-msa-server=True",
 			"--num-diffusion-samples",
 			"3",
 		]);
+		expect(openfold3Args("/q.json", "/out", { msaServer: true }, { msaMode: "single" })).toContain("--use-msa-server=False");
+	});
+
+	test("chain IDs never collide when multi-copy and single chains are mixed", () => {
+		const mixed: JobChain[] = [
+			{ id: "A", type: "protein", sequence: "MKTAYIAKQRQ", copies: 2 },
+			{ id: "B", type: "ligand", sequence: "ATP", ligandFormat: "ccd" },
+		];
+		const of3 = JSON.parse(toOpenFold3Json("q", mixed, false)).queries.q.chains.flatMap((c: { chain_ids: string[] }) => c.chain_ids);
+		expect(new Set(of3).size).toBe(of3.length);
+		expect(of3).toEqual(["A", "B", "C"]);
+		const af3 = JSON.parse(toAlphaFold3Json("j", mixed)).sequences.map((e: Record<string, { id: string | string[] }>) => Object.values(e)[0].id).flat();
+		expect(new Set(af3).size).toBe(af3.length);
 	});
 
 	test("toEsmFoldFasta and esmFoldArgs join multimers with colon linker", () => {
@@ -187,6 +207,17 @@ describe("engine collectors and multiEngineRunner", () => {
 		expect(generic).toHaveLength(1);
 		expect(generic[0].confidence?.ptm).toBe(0.87);
 		expect(generic[0].confidence?.confidenceScore).toBe(0.85);
+	});
+
+	test("collectEngineOutputs pairs each Protenix sample with its own summary file", () => {
+		const dir = tempDir();
+		const cif = "data_p\n";
+		for (const n of [0, 1]) {
+			writeFileSync(join(dir, `job_101_sample_${n}.cif`), cif);
+			writeFileSync(join(dir, `job_101_summary_confidence_sample_${n}.json`), JSON.stringify({ ptm: 0.5 + n / 10, ranking_score: 0.6 + n / 10 }));
+		}
+		const models = collectEngineOutputs(dir);
+		expect(models.map((m) => m.confidence?.ptm)).toEqual([0.5, 0.6]);
 	});
 
 	test("multiEngineRunner runs stubbed chai1, esmfold, and boltz1 scripts without spawning real models", async () => {

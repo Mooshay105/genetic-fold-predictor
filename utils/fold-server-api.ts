@@ -7,6 +7,7 @@ import {
 	JobProgress,
 	LigandFormat,
 	MoleculeType,
+	MsaMode,
 	PredictionOptions,
 	ResidueModification,
 	RunProvenance,
@@ -538,6 +539,33 @@ export function readTemplates(value: unknown): { ok: true; templates?: TemplateI
 		});
 	}
 	return { ok: true, templates: out.length > 0 ? out : undefined };
+}
+
+/**
+ * Decides whether a job should build alignments with an MSA server. NVIDIA MSA Search only
+ * exists on the site, so a fold-server ignores `nvidia` and follows its own MSA setting.
+ * @param mode The job's `msaMode`, if it set one.
+ * @param serverDefault What the server does when the job does not say.
+ * @returns True when an MSA server should be used.
+ */
+export function wantsMsaServer(mode: MsaMode | undefined, serverDefault: boolean): boolean {
+	if (mode === "server") return true;
+	if (mode === "single") return false;
+	return serverDefault;
+}
+
+/**
+ * Prepares inference options to send to a fold-server, which cannot reach NVIDIA MSA Search
+ * (older servers reject `nvidia`). The job then follows the server's own MSA setting, so
+ * sequences only go where its admin chose.
+ * @param options Options chosen in the workbench.
+ * @returns The same options without an `nvidia` MSA mode.
+ */
+export function toServerOptions(options: PredictionOptions): PredictionOptions {
+	if (options.msaMode !== "nvidia") return options;
+	const rest = { ...options };
+	delete rest.msaMode;
+	return rest;
 }
 
 /**

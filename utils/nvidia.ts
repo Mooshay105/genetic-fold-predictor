@@ -10,6 +10,9 @@ export const NVIDIA_POLL_SECONDS = 60;
 /** Total time to wait for a BioNeMo request, kept under the page's `maxDuration` of 300 s. */
 export const NVIDIA_DEADLINE_MS = 280_000;
 
+/** Longest structure text a design request may carry, kept under the 1 MB limit of Next.js server actions. */
+export const MAX_DESIGN_INPUT_CHARS = 900_000;
+
 /** Friendly explanations for HTTP statuses the NVIDIA API returns. */
 export const NVIDIA_STATUS_MESSAGES: Record<number, string> = {
 	401: "The server's NVIDIA API key is missing or was rejected.",
@@ -62,6 +65,9 @@ export function extractNvidiaErrorDetail(body: string): string {
 				.map((item) => (typeof item === "string" ? item : (item?.msg ?? JSON.stringify(item))))
 				.join("; ");
 		}
+		if (detail && typeof detail === "object" && typeof (detail as { message?: unknown }).message === "string") {
+			return (detail as { message: string }).message;
+		}
 		if (detail !== undefined) return JSON.stringify(detail);
 	} catch {}
 	return body.trim();
@@ -74,6 +80,8 @@ export function extractNvidiaErrorDetail(body: string): string {
  * @param apiKey Bearer token from `NVIDIA_API_KEY`.
  * @param label Short model label used in server error logs.
  * @param extraHeaders Optional extra request headers.
+ * @param clockStart Epoch milliseconds the whole request began at, so earlier steps (such as MSA Search)
+ * count against the same deadline; defaults to now.
  * @returns Raw response body and duration, or structured HTTP error.
  */
 export async function postNvidiaNim(
@@ -82,6 +90,7 @@ export async function postNvidiaNim(
 	apiKey: string,
 	label: string,
 	extraHeaders?: Record<string, string>,
+	clockStart?: number,
 ): Promise<NvidiaCallResult> {
 	const headers: Record<string, string> = {
 		Authorization: `Bearer ${apiKey}`,
@@ -91,6 +100,12 @@ export async function postNvidiaNim(
 		...extraHeaders,
 	};
 	const started = Date.now();
+	const clock = clockStart ?? started;
+
+	if (Date.now() - clock + NVIDIA_POLL_SECONDS * 1000 > NVIDIA_DEADLINE_MS) {
+		console.error(`Prediction (${label}): out of time before sending`);
+		return { ok: false, status: 504, message: NVIDIA_STATUS_MESSAGES[504] };
+	}
 
 	let response: Response;
 	try {
@@ -102,7 +117,7 @@ export async function postNvidiaNim(
 		while (response.status === 202) {
 			const requestId = response.headers.get("nvcf-reqid");
 			if (!requestId) break;
-			if (Date.now() - started + NVIDIA_POLL_SECONDS * 1000 > NVIDIA_DEADLINE_MS) {
+			if (Date.now() - clock + NVIDIA_POLL_SECONDS * 1000 > NVIDIA_DEADLINE_MS) {
 				console.error(`Prediction (${label}): gave up waiting for ${requestId}`);
 				return { ok: false, status: 504, message: NVIDIA_STATUS_MESSAGES[504] };
 			}
@@ -193,11 +208,13 @@ export function parseNvidiaMsaResponse(json: unknown): Record<string, NvidiaA3mA
  * Calls NVIDIA's BioNeMo MSA Search NIM to build A3M alignments for a protein sequence.
  * @param sequence Cleaned protein amino acid sequence.
  * @param apiKey Bearer token from `NVIDIA_API_KEY`.
+ * @param clockStart Epoch milliseconds the whole request began at, for the shared deadline.
  * @returns Parsed database alignments, or a structured error.
  */
 export async function fetchNvidiaMsa(
 	sequence: string,
 	apiKey: string,
+	clockStart?: number,
 ): Promise<{ ok: true; alignments: Record<string, NvidiaA3mAlignment> } | { ok: false; status: number; message: string }> {
 	const res = await postNvidiaNim(
 		NVIDIA_MSA_ENDPOINT,
@@ -210,6 +227,8 @@ export async function fetchNvidiaMsa(
 		},
 		apiKey,
 		"msa-search",
+		undefined,
+		clockStart,
 	);
 	if (!res.ok) return res;
 	try {

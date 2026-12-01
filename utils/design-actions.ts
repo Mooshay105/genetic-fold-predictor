@@ -1,7 +1,7 @@
 "use server";
 
 import { DesignedSequence, parseMpnnFasta } from "./bio-formats";
-import { NVIDIA_STATUS_MESSAGES, postNvidiaNim } from "./nvidia";
+import { MAX_DESIGN_INPUT_CHARS, NVIDIA_STATUS_MESSAGES, postNvidiaNim } from "./nvidia";
 
 const DESIGN_ENDPOINTS = {
 	rfdiffusion: "https://health.api.nvidia.com/v1/biology/ipd/rfdiffusion/generate",
@@ -17,7 +17,7 @@ export type RfdiffusionRequest = {
 	inputPdb?: string;
 	/** Optional target hotspot residues (e.g. `["A50", "A51"]`). */
 	hotspotRes?: string[];
-	/** Number of denoising steps (15-200, default 50). */
+	/** Number of denoising steps (1-50, default 50). */
 	diffusionSteps?: number;
 };
 
@@ -26,7 +26,6 @@ export type RfdiffusionResult =
 	| {
 			ok: true;
 			structure: { text: string; format: "pdb" };
-			confidenceScore?: number;
 			durationMs: number;
 	  }
 	| { ok: false; status: number; message: string };
@@ -55,24 +54,21 @@ export type ProteinMpnnResult =
 	  }
 	| { ok: false; status: number; message: string };
 
-/** Supported RFD4-Proteina generative task modes. */
+/** RFD4-Proteina tasks this app can send (partial diffusion needs an extra block it does not build). */
 export type ProteinaTask =
 	| "generation"
 	| "motif_scaffolding"
 	| "small_molecule_binder"
 	| "antibody_design"
 	| "enzyme_design"
-	| "partial_diffusion"
 	| "inverse_folding";
 
-/** Input parameters for an NVIDIA RFD4-Proteina co-design request. */
+/** Input parameters for an NVIDIA RFD4-Proteina design request. */
 export type Rfd4ProteinaRequest = {
 	/** Design task type. */
 	task: ProteinaTask;
-	/** Optional input structure in mmCIF format. */
-	inputCif?: string;
-	/** Optional contig or length specification passed in the input payload. */
-	contigs?: string;
+	/** Annotated mmCIF text describing the design: the atoms to keep and the conditions in extra `_atom_site` columns. Required. */
+	inputCif: string;
 	/** Number of candidate replicates to generate (1-8, default 1). */
 	numReplicates?: number;
 };
@@ -81,15 +77,15 @@ export type Rfd4ProteinaRequest = {
 export type ProteinaDesign = {
 	/** Design identifier. */
 	designId: string;
-	/** Decoded amino acid sequence, when present. */
+	/** Amino acid sequence, when present (`X` marks non-protein tokens). */
 	sequence?: string;
 	/** Generated coordinate structure, when present. */
-	structure?: { text: string; format: "cif" | "pdb" };
-	/** Aggregated design metrics, when present. */
+	structure?: { text: string; format: "cif" };
+	/** Per-design metrics, when present. */
 	metrics?: Record<string, unknown>;
 };
 
-/** Result of an RFD4-Proteina generative run. */
+/** Result of an RFD4-Proteina run. */
 export type Rfd4ProteinaResult =
 	| {
 			ok: true;
@@ -106,9 +102,12 @@ const PROTEINA_TASKS = new Set<string>([
 	"small_molecule_binder",
 	"antibody_design",
 	"enzyme_design",
-	"partial_diffusion",
 	"inverse_folding",
 ]);
+
+function badText(value: unknown): boolean {
+	return value !== undefined && typeof value !== "string";
+}
 
 function getApiKey(): string | null {
 	return process.env.NVIDIA_API_KEY || null;
@@ -120,13 +119,28 @@ function getApiKey(): string | null {
  * @returns Generated PDB structure or an error object.
  */
 export async function runRfdiffusion(request: RfdiffusionRequest): Promise<RfdiffusionResult> {
-	const contigs = (request?.contigs ?? "").trim();
+	if (!request || badText(request.contigs) || badText(request.inputPdb)) {
+		return { ok: false, status: 400, message: "contigs and inputPdb must be text." };
+	}
+	const rawHotspots: unknown = request.hotspotRes;
+	if (
+		rawHotspots !== undefined &&
+		(!Array.isArray(rawHotspots) ||
+			rawHotspots.length > 200 ||
+			rawHotspots.some((item) => typeof item !== "string" || item.length > 20))
+	) {
+		return { ok: false, status: 400, message: "hotspotRes must be a list of at most 200 short residue names such as A50." };
+	}
+	const contigs = (request.contigs ?? "").trim();
 	if (!contigs || contigs.length > 500) {
 		return { ok: false, status: 400, message: "Provide a valid contigs string (for example 80-120)." };
 	}
 	const steps = request.diffusionSteps ?? 50;
-	if (!Number.isInteger(steps) || steps < 15 || steps > 200) {
-		return { ok: false, status: 400, message: "diffusionSteps must be an integer from 15 to 200." };
+	if (!Number.isInteger(steps) || steps < 1 || steps > 50) {
+		return { ok: false, status: 400, message: "diffusionSteps must be an integer from 1 to 50." };
+	}
+	if ((request.inputPdb?.length ?? 0) > MAX_DESIGN_INPUT_CHARS) {
+		return { ok: false, status: 400, message: "The input PDB is too large to send." };
 	}
 	const key = getApiKey();
 	if (!key) return { ok: false, status: 401, message: NVIDIA_STATUS_MESSAGES[401] };
@@ -144,15 +158,13 @@ export async function runRfdiffusion(request: RfdiffusionRequest): Promise<Rfdif
 
 	try {
 		const data = JSON.parse(call.body) as Record<string, unknown>;
-		const pdb = data.output_pdb ?? data.pdb ?? data.structure;
+		const pdb = data.output_pdb;
 		if (typeof pdb !== "string" || pdb.trim() === "") {
 			return { ok: false, status: 200, message: "RFdiffusion returned a response without a PDB structure." };
 		}
-		const score = typeof data.confidence_score === "number" ? data.confidence_score : undefined;
 		return {
 			ok: true,
 			structure: { text: pdb, format: "pdb" },
-			...(score !== undefined ? { confidenceScore: score } : {}),
 			durationMs: call.durationMs,
 		};
 	} catch {
@@ -166,9 +178,15 @@ export async function runRfdiffusion(request: RfdiffusionRequest): Promise<Rfdif
  * @returns Designed sequences and scores, or an error object.
  */
 export async function runProteinMpnn(request: ProteinMpnnRequest): Promise<ProteinMpnnResult> {
-	const inputPdb = (request?.inputPdb ?? "").trim();
+	if (!request || badText(request.inputPdb)) {
+		return { ok: false, status: 400, message: "inputPdb must be text." };
+	}
+	const inputPdb = (request.inputPdb ?? "").trim();
 	if (!inputPdb) {
 		return { ok: false, status: 400, message: "Provide a backbone PDB structure for ProteinMPNN." };
+	}
+	if (inputPdb.length > MAX_DESIGN_INPUT_CHARS) {
+		return { ok: false, status: 400, message: "The input PDB is too large to send." };
 	}
 	const numSeq = request.numSeqPerTarget ?? 4;
 	if (!Number.isInteger(numSeq) || numSeq < 1 || numSeq > 20) {
@@ -222,13 +240,24 @@ export async function runProteinMpnn(request: ProteinMpnnRequest): Promise<Prote
 }
 
 /**
- * Co-generates protein sequences and all-atom structures with NVIDIA's hosted RFD4-Proteina NIM.
- * @param request Generative task, optional mmCIF conditioning input, and sampling replicates.
- * @returns Candidate designs with structures and decoded sequences, or an error object.
+ * Generates protein designs (structure and sequence together) with NVIDIA's hosted RFD4-Proteina NIM.
+ * The NIM only takes mmCIF, with the design conditions written into the file, so the caller supplies that file.
+ * @param request Task, annotated mmCIF input and number of replicates.
+ * @returns Candidate designs with structures and sequences, or an error object.
  */
 export async function runRfd4Proteina(request: Rfd4ProteinaRequest): Promise<Rfd4ProteinaResult> {
 	if (!request || !PROTEINA_TASKS.has(request.task)) {
 		return { ok: false, status: 400, message: "Unknown RFD4-Proteina task." };
+	}
+	if (badText(request.inputCif)) {
+		return { ok: false, status: 400, message: "inputCif must be text." };
+	}
+	const cif = (request.inputCif ?? "").trim();
+	if (!cif) {
+		return { ok: false, status: 400, message: "RFD4-Proteina needs an annotated mmCIF input file." };
+	}
+	if (cif.length > MAX_DESIGN_INPUT_CHARS) {
+		return { ok: false, status: 400, message: "The input mmCIF is too large to send." };
 	}
 	const replicates = request.numReplicates ?? 1;
 	if (!Number.isInteger(replicates) || replicates < 1 || replicates > 8) {
@@ -237,40 +266,29 @@ export async function runRfd4Proteina(request: Rfd4ProteinaRequest): Promise<Rfd
 	const key = getApiKey();
 	if (!key) return { ok: false, status: 401, message: NVIDIA_STATUS_MESSAGES[401] };
 
-	const inputPayload: Record<string, unknown> = {};
-	if (request.contigs?.trim()) inputPayload.contigs = request.contigs.trim();
-
-	const payload: Record<string, unknown> = {
+	const payload = {
 		task: request.task,
-		...(request.inputCif?.trim() ? { input_cif: request.inputCif } : {}),
-		...(Object.keys(inputPayload).length > 0 ? { input: inputPayload } : { input: {} }),
-		sampling: {
-			num_replicates: replicates,
-			batch_size: 1,
-		},
+		input: { format: "annotated_cif", file: { filename: "input.cif", content: cif } },
+		sampling: { num_replicates: replicates },
 	};
 
-	const call = await postNvidiaNim(DESIGN_ENDPOINTS["rfd4-proteina"], payload, key, "rfd4-proteina", {
-		"X-Include-Runtime-Metrics": "false",
-	});
+	const call = await postNvidiaNim(DESIGN_ENDPOINTS["rfd4-proteina"], payload, key, "rfd4-proteina");
 	if (!call.ok) return call;
 
 	try {
 		const data = JSON.parse(call.body) as Record<string, unknown>;
-		const rawOutputs = Array.isArray(data.outputs) ? (data.outputs as Record<string, unknown>[]) : [];
+		const rawDesigns = Array.isArray(data.designs) ? (data.designs as Record<string, unknown>[]) : [];
 		const designs: ProteinaDesign[] = [];
-		rawOutputs.forEach((entry, idx) => {
-			const structureText = typeof entry.structure === "string" ? entry.structure : undefined;
+		rawDesigns.forEach((entry, idx) => {
+			const file = entry.structure as { content?: unknown } | null | undefined;
+			const structureText = file && typeof file.content === "string" ? file.content : undefined;
 			const sequence = typeof entry.sequence === "string" ? entry.sequence.trim() : undefined;
 			if (!structureText && !sequence) return;
-			const format: "cif" | "pdb" = structureText?.trimStart().startsWith("data_") ? "cif" : "pdb";
 			designs.push({
 				designId: typeof entry.design_id === "string" ? entry.design_id : `design_${idx + 1}`,
 				...(sequence ? { sequence } : {}),
-				...(structureText ? { structure: { text: structureText, format } } : {}),
-				...(entry.aggregated_metrics && typeof entry.aggregated_metrics === "object"
-					? { metrics: entry.aggregated_metrics as Record<string, unknown> }
-					: {}),
+				...(structureText ? { structure: { text: structureText, format: "cif" as const } } : {}),
+				...(entry.metrics && typeof entry.metrics === "object" ? { metrics: entry.metrics as Record<string, unknown> } : {}),
 			});
 		});
 		if (designs.length === 0) {

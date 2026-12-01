@@ -85,7 +85,7 @@ export default function Credits() {
 				</p>
 			</div>
 			{CREDITS.map((section) => (
-				<section key={section.heading} className="grid gap-4 py-8 border-b border-line/25 last:border-b-0 md:grid-cols-[14rem_1fr]">
+				<section key={section.heading} className="grid gap-4 py-8 border-b border-line/25 last:border-b-0 md:grid-cols-[14rem_minmax(0,1fr)]">
 					<div>
 						<h2 className="text-2xl font-bold">{section.heading}</h2>
 						<p className="text-secondary-font-color">{section.intro}</p>

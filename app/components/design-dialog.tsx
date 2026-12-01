@@ -10,6 +10,7 @@ import {
 	runRfdiffusion,
 } from "@/utils/design-actions";
 import { DESIGN_MODEL_LABELS, DesignModel } from "@/utils/models";
+import { MAX_DESIGN_INPUT_CHARS } from "@/utils/nvidia";
 import { button, control, dialogClass, primaryButton } from "./ui";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
@@ -24,7 +25,6 @@ const PROTEINA_TASK_LABELS: Record<ProteinaTask, string> = {
 	small_molecule_binder: "Small-molecule binder",
 	antibody_design: "Antibody design",
 	enzyme_design: "Enzyme design",
-	partial_diffusion: "Partial diffusion",
 	inverse_folding: "Inverse folding",
 };
 
@@ -47,7 +47,7 @@ export function DesignDialog({
 	const [hotspots, setHotspots] = useState("");
 	const [diffSteps, setDiffSteps] = useState(50);
 	const [rfInputPdb, setRfInputPdb] = useState("");
-	const [rfOutput, setRfOutput] = useState<{ text: string; confidenceScore?: number; durationMs: number } | null>(null);
+	const [rfOutput, setRfOutput] = useState<{ text: string; durationMs: number } | null>(null);
 
 	const [mpnnPdb, setMpnnPdb] = useState("");
 	const [mpnnCount, setMpnnCount] = useState(4);
@@ -57,7 +57,6 @@ export function DesignDialog({
 	const [mpnnResults, setMpnnResults] = useState<DesignedSequence[]>([]);
 
 	const [proteinaTask, setProteinaTask] = useState<ProteinaTask>("generation");
-	const [proteinaContigs, setProteinaContigs] = useState("");
 	const [proteinaReplicates, setProteinaReplicates] = useState(1);
 	const [proteinaCif, setProteinaCif] = useState("");
 	const [proteinaResults, setProteinaResults] = useState<ProteinaDesign[]>([]);
@@ -83,7 +82,14 @@ export function DesignDialog({
 		return text;
 	};
 
+	const tooLarge = (text: string): boolean => {
+		if (text.length <= MAX_DESIGN_INPUT_CHARS) return false;
+		setDesignError(`That structure is too large to send (the limit is about ${Math.round(MAX_DESIGN_INPUT_CHARS / 1000)} KB of text). Trim it to the chains you need.`);
+		return true;
+	};
+
 	const submitRfdiffusion = async () => {
+		if (tooLarge(rfInputPdb)) return;
 		setBusy(true);
 		setDesignError("");
 		try {
@@ -101,7 +107,6 @@ export function DesignDialog({
 			} else {
 				setRfOutput({
 					text: res.structure.text,
-					confidenceScore: res.confidenceScore,
 					durationMs: res.durationMs,
 				});
 			}
@@ -113,6 +118,7 @@ export function DesignDialog({
 	};
 
 	const submitProteinMpnn = async () => {
+		if (tooLarge(mpnnPdb)) return;
 		setBusy(true);
 		setDesignError("");
 		try {
@@ -136,13 +142,13 @@ export function DesignDialog({
 	};
 
 	const submitProteina = async () => {
+		if (tooLarge(proteinaCif)) return;
 		setBusy(true);
 		setDesignError("");
 		try {
 			const res = await runRfd4Proteina({
 				task: proteinaTask,
-				contigs: proteinaContigs.trim() || undefined,
-				inputCif: proteinaCif.trim() || undefined,
+				inputCif: proteinaCif,
 				numReplicates: proteinaReplicates,
 			});
 			if (!res.ok) {
@@ -217,13 +223,13 @@ export function DesignDialog({
 								/>
 							</label>
 							<label className="flex flex-col gap-1">
-								<span className="font-semibold">Diffusion steps (15-200)</span>
+								<span className="font-semibold">Diffusion steps (1-50)</span>
 								<input
 									type="number"
-									min={15}
-									max={200}
+									min={1}
+									max={50}
 									value={diffSteps}
-									onChange={(e) => setDiffSteps(Math.max(15, Math.min(200, Number(e.target.value) || 50)))}
+									onChange={(e) => setDiffSteps(Math.max(1, Math.min(50, Number(e.target.value) || 50)))}
 									className={inputCls}
 								/>
 							</label>
@@ -288,8 +294,7 @@ export function DesignDialog({
 						{rfOutput && (
 							<div className="flex flex-col gap-2 border border-line/40 rounded-lg p-2.5">
 								<p className="text-xs text-secondary-font-color">
-									Generated PDB ({(rfOutput.durationMs / 1000).toFixed(1)} s
-									{rfOutput.confidenceScore !== undefined ? `, confidence ${rfOutput.confidenceScore.toFixed(2)}` : ""}).
+									Generated PDB ({(rfOutput.durationMs / 1000).toFixed(1)} s).
 								</p>
 								<div className="flex flex-row flex-wrap gap-2">
 									<button
@@ -443,9 +448,11 @@ export function DesignDialog({
 				{tab === "rfd4-proteina" && (
 					<div className="flex flex-col gap-3">
 						<p className="text-xs text-secondary-font-color">
-							Co-generate all-atom structures and amino acid sequences in one pass with NVIDIA RFD4-Proteina.
+							Generate all-atom structures and amino acid sequences together with NVIDIA RFD4-Proteina. It only takes an
+							annotated mmCIF file, where the atoms to keep and the design conditions are written as extra columns, so load the
+							file prepared for your task.
 						</p>
-						<div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+						<div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
 							<label className="flex flex-col gap-1">
 								<span className="font-semibold">Task</span>
 								<select
@@ -461,16 +468,6 @@ export function DesignDialog({
 								</select>
 							</label>
 							<label className="flex flex-col gap-1">
-								<span className="font-semibold">Contigs / length (optional)</span>
-								<input
-									type="text"
-									value={proteinaContigs}
-									onChange={(e) => setProteinaContigs(e.target.value)}
-									placeholder="e.g. 100"
-									className={`${inputCls} font-mono`}
-								/>
-							</label>
-							<label className="flex flex-col gap-1">
 								<span className="font-semibold">Replicates (1-8)</span>
 								<input
 									type="number"
@@ -484,13 +481,13 @@ export function DesignDialog({
 						</div>
 						<div className="flex flex-col gap-1">
 							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
-								<span className="font-semibold">Conditioning mmCIF (optional)</span>
+								<span className="font-semibold">Annotated mmCIF input</span>
 								<div className="flex flex-row gap-1.5">
 									<button
 										type="button"
-										disabled={!p.structure}
+										disabled={p.structure?.format !== "cif"}
 										onClick={() => {
-											if (p.structure) setProteinaCif(p.structure.text);
+											if (p.structure?.format === "cif") setProteinaCif(p.structure.text);
 										}}
 										className={btnCls}
 									>
@@ -500,7 +497,7 @@ export function DesignDialog({
 										Upload .cif
 										<input
 											type="file"
-											accept=".cif,.mmcif,.pdb"
+											accept=".cif,.mmcif"
 											className="hidden"
 											onChange={async (e) => {
 												const file = e.target.files?.[0];
@@ -515,13 +512,13 @@ export function DesignDialog({
 								rows={3}
 								value={proteinaCif}
 								onChange={(e) => setProteinaCif(e.target.value)}
-								placeholder="Optional mmCIF structure for motif scaffolding, binder design, or partial diffusion."
+								placeholder="Paste or load the annotated mmCIF for your task. PDB files are not accepted."
 								className={`${inputCls} font-mono text-xs`}
 							/>
 						</div>
 						<button
 							type="button"
-							disabled={busy || p.localOnly}
+							disabled={busy || p.localOnly || proteinaCif.trim() === ""}
 							onClick={submitProteina}
 							className={`${primaryButton} self-start`}
 						>
