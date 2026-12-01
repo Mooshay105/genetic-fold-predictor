@@ -1,6 +1,6 @@
 "use client";
 
-import { useUser } from "@clerk/nextjs";
+import { useSession, useUser } from "@clerk/nextjs";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useState } from "react";
 import { CourseDialog, TourCard, WelcomeDialog } from "./tour";
@@ -12,6 +12,7 @@ import { Course, EXAMPLE_PROTEIN, TourStep, parseCourse, tourSteps } from "@/uti
 export function App() {
 	const predictor = usePredictor();
 	const { isLoaded, user } = useUser();
+	const { session } = useSession();
 	const router = useRouter();
 	const pathname = usePathname();
 	const tourParam = useSearchParams().get("tour");
@@ -36,7 +37,8 @@ export function App() {
 		if (tourParam) router.replace(pathname);
 	}, [tourParam, router, pathname]);
 
-	const needsWelcome = isLoaded && user && !welcomed && readPreferences(user.unsafeMetadata).experience === null;
+	const needsWelcome =
+		isLoaded && user && session?.status === "active" && !welcomed && readPreferences(user.unsafeMetadata).experience === null;
 
 	const choose = (experience: Experience, course: Course | null) => {
 		setWelcomed(true);
