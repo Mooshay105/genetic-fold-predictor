@@ -5,47 +5,38 @@ import { COMMON_LIGANDS } from "@/utils/bio-formats";
 import { MsaMode } from "@/utils/types";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
-import { TitleBar } from "./win98";
+import { button, control, dialogClass } from "./ui";
 
-type Tab = "io" | "inference" | "constraints" | "templates";
+export type AdvancedTab = "io" | "inference" | "constraints" | "templates";
 
 export function AdvancedDialog({
 	p,
-	variant = "modern",
+	tab,
+	setTab,
 }: {
 	p: Predictor;
-	variant?: "modern" | "win98";
+	tab: AdvancedTab;
+	setTab: (tab: AdvancedTab) => void;
 }) {
-	const isW98 = variant === "win98";
 	const close = () => p.setAdvancedOpen(false);
 	const [modalRef, onBackdropClick] = useModal(p.advancedOpen, close);
-	const [tab, setTab] = useState<Tab>("io");
 
-	// I/O tab states
 	const [fastaText, setFastaText] = useState("");
 	const [yamlText, setYamlText] = useState("");
 	const [pdbId, setPdbId] = useState("");
 	const [pdbBusy, setPdbBusy] = useState(false);
 
-	// Pocket constraint builder
 	const [pocketBinder, setPocketBinder] = useState("B");
 	const [pocketContacts, setPocketContacts] = useState("A:10, A:14, A:22");
 	const [pocketDist, setPocketDist] = useState(6);
 
-	// Bond constraint builder
 	const [bondA, setBondA] = useState("A:12:SG");
 	const [bondB, setBondB] = useState("B:1:C1");
 
-	const inputCls = isW98 ? "w98-field" : "border border-line rounded px-2 py-1 bg-background text-sm";
-	const btnCls = isW98
-		? "w98-btn"
-		: "border border-line rounded px-2 py-1 bg-background hover:bg-line/10 cursor-pointer text-sm whitespace-nowrap disabled:opacity-40";
+	const inputCls = `${control} text-sm`;
+	const btnCls = `${button} text-sm`;
 	const tabBtn = (active: boolean) =>
-		isW98
-			? `w98-btn !min-w-0 ${active ? "!font-bold" : ""}`
-			: `border border-line/60 rounded px-2.5 py-1 text-xs cursor-pointer ${
-					active ? "bg-line text-background font-bold" : "hover:bg-line/10"
-				}`;
+		`border border-line/60 rounded-lg px-2.5 py-1 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
 
 	const addPocket = () => {
 		const contacts: [string, number][] = [];
@@ -249,7 +240,7 @@ export function AdvancedDialog({
 							<option value="single">Single sequence (fast, private; custom per-chain MSAs still used)</option>
 							<option value="server">MMseqs2 MSA server (ColabFold / local fold-server MSA)</option>
 						</select>
-						<span className={isW98 ? "text-xs text-[var(--w98-shadow)]" : "text-xs text-secondary-font-color"}>
+						<span className="text-xs text-secondary-font-color">
 							Note: Cloud MMseqs2 sends protein sequences to api.colabfold.com. Enable Private / Local-only mode + a self-hosted{" "}
 							<code>fold-server --msa-server-url</code> to keep proprietary sequences on-premise.
 						</span>
@@ -257,7 +248,7 @@ export function AdvancedDialog({
 
 					<div className="grid grid-cols-2 gap-3">
 						<label className="flex flex-col gap-1">
-							<span>Recycling steps (1–10)</span>
+							<span>Recycling steps (1–10; NVIDIA uses at most 6)</span>
 							<input
 								type="number"
 								min={1}
@@ -316,7 +307,7 @@ export function AdvancedDialog({
 							/>
 						</label>
 						<label className="flex flex-col gap-1">
-							<span>Random seed (optional)</span>
+							<span>Random seed (fold-server only)</span>
 							<input
 								type="number"
 								placeholder="Random"
@@ -411,7 +402,7 @@ export function AdvancedDialog({
 
 					<ul className="flex flex-col gap-1">
 						{p.constraints.length === 0 && (
-							<li className={isW98 ? "text-[var(--w98-shadow)]" : "text-secondary-font-color"}>
+							<li className="text-secondary-font-color">
 								No constraints configured.
 							</li>
 						)}
@@ -437,7 +428,7 @@ export function AdvancedDialog({
 
 			{tab === "templates" && (
 				<div className="flex flex-col gap-2">
-					<p className={isW98 ? "text-xs text-[var(--w98-shadow)]" : "text-xs text-secondary-font-color"}>
+					<p className="text-xs text-secondary-font-color">
 						Attach experimental <code>.cif</code> or <code>.pdb</code> templates to guide Boltz-2 folding (requires your local <code>fold-server</code>).
 					</p>
 					<label className={`${btnCls} self-start inline-flex items-center`}>
@@ -455,7 +446,7 @@ export function AdvancedDialog({
 					</label>
 					<ul className="flex flex-col gap-1">
 						{p.templates.length === 0 && (
-							<li className={isW98 ? "text-[var(--w98-shadow)]" : "text-secondary-font-color"}>
+							<li className="text-secondary-font-color">
 								No templates attached.
 							</li>
 						)}
@@ -479,33 +470,15 @@ export function AdvancedDialog({
 		</div>
 	);
 
-	if (isW98) {
-		return (
-			<dialog ref={modalRef} className="w98-dialog">
-				<div className="w98-window" style={{ width: "min(620px, calc(100vw - 16px))" }}>
-					<TitleBar title="Advanced Settings & Import/Export" onClose={close} />
-					<div className="p-2 flex flex-col gap-2">
-						{content}
-						<div className="flex justify-end">
-							<button type="button" className="w98-btn w98-btn-default" onClick={close}>
-								OK
-							</button>
-						</div>
-					</div>
-				</div>
-			</dialog>
-		);
-	}
-
 	return (
 		<dialog
 			ref={modalRef}
 			onClick={onBackdropClick}
-			className="m-auto w-[min(44rem,calc(100vw-2rem))] max-h-[85vh] overflow-hidden border-2 border-line rounded-2xl bg-background text-font-color p-0 backdrop:bg-black/70"
+			className={`${dialogClass} w-[min(44rem,calc(100vw-2rem))]`}
 		>
 			<div className="flex flex-col p-3 gap-3">
 				<div className="flex flex-row justify-between items-center">
-					<h2 className="text-xl font-bold">Advanced Settings &amp; I/O</h2>
+					<h2 className="text-xl font-bold">Inputs and options</h2>
 					<button type="button" onClick={close} className={btnCls}>
 						Done
 					</button>

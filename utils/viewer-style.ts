@@ -26,6 +26,9 @@ export const DEFAULT_VIEWER_STYLE: ViewerStyle = {
 	surface: false,
 };
 
+/** Background colour of the 3D viewer; matches the page background. */
+export const VIEWER_BACKGROUND = "#121212";
+
 /** Menu labels for each representation. */
 export const REPRESENTATION_LABELS: Record<Representation, string> = {
 	cartoon: "Cartoon",

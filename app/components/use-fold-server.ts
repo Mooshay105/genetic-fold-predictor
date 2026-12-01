@@ -10,6 +10,7 @@ import { OrgServer } from "@/utils/org-servers";
 const STORAGE_KEY = "fold-server";
 const POLL_MS = 15_000;
 const TICKET_MARGIN_MS = 5 * 60_000;
+const TICKET_RETRY_MS = 60_000;
 
 type Saved = ServerConnection | { serverId: string } | { disconnected: true };
 
@@ -114,11 +115,12 @@ export function useFoldServer() {
 		let live = true;
 		let timer: ReturnType<typeof setTimeout> | undefined;
 		const load = async () => {
-			const result = await getServerTicket(orgServerId);
+			const result = await getServerTicket(orgServerId).catch(() => null);
 			if (!live) return;
-			if (!result.ok) {
+			if (!result?.ok) {
 				setTicket(null);
-				setStatus(result.message);
+				setStatus(result?.message ?? "Could not get access to your organization's server.");
+				timer = setTimeout(load, TICKET_RETRY_MS);
 				return;
 			}
 			setTicket({ ...result.value, serverId: orgServerId, orgKey });

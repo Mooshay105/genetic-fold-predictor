@@ -1,70 +1,95 @@
 import type { Metadata } from "next";
-import { ThemedPage } from "../components/themed-page";
+import { PageShell } from "../components/page-shell";
 
 export const metadata: Metadata = {
 	title: "Credits - Genetic Fold Predictor",
 };
 
-/** Software and services the app is built on, grouped by section. */
-const CREDITS: { heading: string; items: { name: string; by: string }[] }[] = [
+/** One project or service the site depends on. */
+type Credit = {
+	/** Project name. */
+	name: string;
+	/** Who makes it. */
+	by: string;
+	/** What it does for this site, in a few words. */
+	role: string;
+	/** Its home page. */
+	url: string;
+};
+
+/** Everything the site is built on, grouped by what it does for the user. */
+const CREDITS: { heading: string; intro: string; items: Credit[] }[] = [
 	{
-		heading: "Tech",
+		heading: "Structure prediction",
+		intro: "The models that turn letters into shapes.",
 		items: [
-			{ name: "Next.js", by: "By Vercel" },
-			{ name: "Vercel", by: "By Vercel" },
-			{ name: "React", by: "By Meta" },
-			{ name: "Tailwind", by: "By Tailwind Labs" },
-			{ name: "Bun", by: "By Oven/Anthropic" },
-			{ name: "3Dmol.js", by: "By the University of Pittsburgh" },
-			{ name: "Clerk", by: "By Clerk Inc" },
+			{ name: "Boltz-2", by: "MIT and Recursion", role: "The default model, for proteins, DNA, RNA and ligands", url: "https://github.com/jwohlwend/boltz" },
+			{ name: "OpenFold3", by: "AlQuraishi Lab, Columbia University", role: "The second model", url: "https://github.com/aqlaboratory/openfold-3" },
+			{ name: "NVIDIA BioNeMo", by: "NVIDIA", role: "Hosts both models in the cloud", url: "https://www.nvidia.com/en-us/clara/bionemo/" },
+			{ name: "ColabFold MMseqs2 server", by: "Steinegger and Mirdita labs", role: "Builds multiple sequence alignments", url: "https://colabfold.mmseqs.com" },
 		],
 	},
 	{
-		heading: "Predictor",
+		heading: "Data",
+		intro: "Where known proteins and structures come from.",
 		items: [
-			{ name: "Boltz-2", by: "By MIT and Recursion" },
-			{ name: "OpenFold", by: "By AlQuraishi Lab at Columbia University" },
-			{ name: "NVIDIA BioNeMo", by: "By Nvidia Corp" },
+			{ name: "UniProt", by: "The UniProt Consortium, CC BY 4.0", role: "Protein search and sequences", url: "https://www.uniprot.org" },
+			{ name: "RCSB Protein Data Bank", by: "RCSB PDB", role: "Experimental structures to import and compare against", url: "https://www.rcsb.org" },
+		],
+	},
+	{
+		heading: "Software",
+		intro: "What the site itself is made of.",
+		items: [
+			{ name: "3Dmol.js", by: "University of Pittsburgh", role: "The 3D viewer", url: "https://3dmol.csb.pitt.edu" },
+			{ name: "Next.js", by: "Vercel", role: "The web framework", url: "https://nextjs.org" },
+			{ name: "React", by: "Meta", role: "The interface library", url: "https://react.dev" },
+			{ name: "Tailwind CSS", by: "Tailwind Labs", role: "Styling", url: "https://tailwindcss.com" },
+			{ name: "Bun", by: "Oven, Anthropic", role: "Runs the build and fold-server", url: "https://bun.sh" },
+			{ name: "Clerk", by: "Clerk Inc", role: "Accounts and organizations", url: "https://clerk.com" },
+			{ name: "Vercel", by: "Vercel", role: "Hosting", url: "https://vercel.com" },
+		],
+	},
+	{
+		heading: "Fonts",
+		intro: "The typefaces you can pick in Settings.",
+		items: [
+			{ name: "Comic Neue", by: "Craig Rozynski", role: "The default font", url: "https://comicneue.com" },
+			{ name: "Atkinson Hyperlegible", by: "Braille Institute", role: "The low-vision font", url: "https://www.brailleinstitute.org/freefont" },
+			{ name: "Roboto", by: "Google", role: "The compact font", url: "https://fonts.google.com/specimen/Roboto" },
 		],
 	},
 ];
 
 export default function Credits() {
 	return (
-		<ThemedPage title="Credits">
-			<h1 className="text-2xl font-bold mt-4 text-center">Credits</h1>
+		<PageShell>
+			<div className="flex flex-col gap-3 pb-8 border-b-2 border-line">
+				<h1 className="text-4xl sm:text-5xl font-bold">Credits</h1>
+				<p className="text-lg text-secondary-font-color max-w-[36rem]">
+					Genetic Fold Predictor is free software under the GPL 3.0. It stands on the work of these projects, labs and
+					people.
+				</p>
+			</div>
 			{CREDITS.map((section) => (
-				<section key={section.heading} className="mt-4">
-					<h2 className="text-xl font-bold text-center">{section.heading}</h2>
-					<ul className="flex flex-row flex-wrap justify-center text-center gap-x-8 gap-y-2 mt-1">
+				<section key={section.heading} className="grid gap-4 py-8 border-b border-line/25 last:border-b-0 md:grid-cols-[14rem_1fr]">
+					<div>
+						<h2 className="text-2xl font-bold">{section.heading}</h2>
+						<p className="text-secondary-font-color">{section.intro}</p>
+					</div>
+					<ul className="grid gap-x-8 gap-y-5 sm:grid-cols-2">
 						{section.items.map((item) => (
-							<li key={item.name} className="flex flex-col">
-								<span className="font-bold">{item.name}</span>
-								<span className="text-secondary-font-color">{item.by}</span>
+							<li key={item.name} className="border-l-2 border-line pl-3 flex flex-col">
+								<a href={item.url} target="_blank" rel="noreferrer" className="font-bold text-lg underline decoration-line/30 underline-offset-4 hover:decoration-line">
+									{item.name}
+								</a>
+								<span className="text-secondary-font-color text-sm">{item.by}</span>
+								<span>{item.role}</span>
 							</li>
 						))}
 					</ul>
 				</section>
 			))}
-			<section className="mt-4">
-				<h2 className="text-xl font-bold text-center">Data</h2>
-				<p className="text-center">
-					Protein search results and sequences come from{" "}
-					<a href="https://www.uniprot.org" target="_blank" rel="noreferrer" className="underline">
-						UniProt
-					</a>{" "}
-					(The UniProt Consortium), used under the{" "}
-					<a
-						href="https://creativecommons.org/licenses/by/4.0/"
-						target="_blank"
-						rel="noreferrer"
-						className="underline"
-					>
-						CC BY 4.0
-					</a>{" "}
-					licence.
-				</p>
-			</section>
-		</ThemedPage>
+		</PageShell>
 	);
 }

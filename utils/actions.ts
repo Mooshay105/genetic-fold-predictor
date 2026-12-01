@@ -49,6 +49,9 @@ const ENDPOINTS: Record<Model, string> = {
 	openfold3: "https://health.api.nvidia.com/v1/biology/openfold/openfold3/predict",
 };
 
+/** Most recycling steps NVIDIA's hosted Boltz-2 accepts; fold-server allows more. */
+const NVIDIA_MAX_RECYCLING_STEPS = 6;
+
 const STATUS_ENDPOINT = "https://api.nvcf.nvidia.com/v2/nvcf/pexec/status/";
 
 /** Seconds NVIDIA holds each request open before answering 202 and leaving us to poll. */
@@ -162,12 +165,11 @@ function buildBody(
 		polymers,
 		...(ligands.length > 0 ? { ligands } : {}),
 		...(apiConstraints.length > 0 ? { constraints: apiConstraints } : {}),
-		recycling_steps: options?.recyclingSteps ?? 3,
+		recycling_steps: Math.min(NVIDIA_MAX_RECYCLING_STEPS, Math.max(1, options?.recyclingSteps ?? 3)),
 		sampling_steps: options?.samplingSteps ?? 50,
 		diffusion_samples: diffusionSamples,
 		...(options?.stepScale !== undefined ? { step_scale: options.stepScale } : {}),
-		...(options?.seed !== undefined ? { seed: options.seed } : {}),
-		...(options?.usePotentials !== undefined ? { use_potentials: options.usePotentials } : {}),
+		...(options?.usePotentials !== undefined ? { without_potentials: !options.usePotentials } : {}),
 		output_format: "mmcif",
 	};
 }

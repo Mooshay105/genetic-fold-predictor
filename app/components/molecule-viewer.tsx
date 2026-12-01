@@ -66,6 +66,12 @@ type MoleculeViewerProps = {
 	/** Receives the viewer once it exists and `undefined` when it goes away. */
 	onViewer: (viewer: Mol3DViewer | undefined) => void;
 	className?: string;
+	/** Controls drawn in the viewer's top-left corner. */
+	toolbar?: React.ReactNode;
+	/** Short text drawn in the top-right corner, such as the model and run time. */
+	status?: React.ReactNode;
+	/** Called by the Stop button shown while measuring. */
+	onStopMeasure?: () => void;
 };
 
 function waitFor3Dmol(signal: AbortSignal) {
@@ -170,6 +176,9 @@ export function MoleculeViewer({
 	onAddMeasurement,
 	onViewer,
 	className,
+	toolbar,
+	status,
+	onStopMeasure,
 }: MoleculeViewerProps) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const viewerRef = useRef<Mol3DViewer>(undefined);
@@ -283,8 +292,10 @@ export function MoleculeViewer({
 		return () => {
 			controller.abort();
 			observer?.disconnect();
-			viewerRef.current?.spin(false);
-			viewerRef.current?.clear();
+			try {
+				viewerRef.current?.spin(false);
+				viewerRef.current?.clear();
+			} catch {}
 			viewerRef.current = undefined;
 			container.innerHTML = "";
 			onViewerRef.current(undefined);
@@ -316,36 +327,46 @@ export function MoleculeViewer({
 	return (
 		<div className={className ?? "relative"}>
 			<div ref={containerRef} className="absolute inset-0" />
-			{hovered && (
-				<div className="pointer-events-none absolute top-2 left-2 z-10 rounded bg-black/75 px-2 py-1 text-xs text-white font-mono">
-					{hovered.chain}:{hovered.resn} {hovered.resi} ({hovered.atom}) · pLDDT{" "}
-					{hovered.plddt.toFixed(1)} ({plddtBandLabel(hovered.plddt)})
+			<div className="pointer-events-none absolute top-2 inset-x-2 z-10 flex flex-row flex-wrap items-start gap-2">
+				{toolbar && <div className="pointer-events-auto flex flex-row flex-wrap gap-1.5">{toolbar}</div>}
+				{measureMode && (
+					<div className="pointer-events-auto flex flex-row items-center gap-2 rounded-lg bg-amber-400 pl-2.5 pr-1 py-1 text-sm text-black font-semibold">
+						{pendingLabel ? `From ${pendingLabel}: click a second atom` : "Measuring: click the first atom"}
+						{onStopMeasure && (
+							<button type="button" onClick={onStopMeasure} className="rounded-md bg-black/15 hover:bg-black/25 px-2 py-0.5 cursor-pointer">
+								Stop
+							</button>
+						)}
+					</div>
+				)}
+				<div className="ml-auto flex flex-col items-end gap-1 text-xs">
+					{status && <div className="text-secondary-font-color">{status}</div>}
+					{hovered && (
+						<div className="rounded bg-black/75 px-2 py-1 text-white font-mono">
+							{hovered.chain}:{hovered.resn} {hovered.resi} ({hovered.atom}) · pLDDT {hovered.plddt.toFixed(1)} (
+							{plddtBandLabel(hovered.plddt)})
+						</div>
+					)}
 				</div>
-			)}
-			{measureMode && (
-				<div className="pointer-events-none absolute top-2 left-1/2 -translate-x-1/2 z-10 rounded bg-amber-500/90 px-2 py-0.5 text-xs text-black font-semibold">
-					{pendingLabel ? `From ${pendingLabel} — click second atom` : "Measure mode: click first atom"}
-				</div>
-			)}
-			{viewerStyle.color === "plddt" && (
-				<div className="pointer-events-none absolute bottom-2 left-2 z-10 flex flex-row flex-wrap gap-2 rounded bg-black/70 px-2 py-1 text-[11px] text-white">
-					<span className="font-semibold">pLDDT:</span>
-					{PLDDT_BANDS.map((band) => (
-						<span key={band.label} className="inline-flex items-center gap-1">
-							<span
-								className="inline-block w-2.5 h-2.5 rounded-sm"
-								style={{ backgroundColor: band.color }}
-							/>
-							{band.label}
-						</span>
-					))}
-				</div>
-			)}
-			{overlay && (
-				<div className="pointer-events-none absolute bottom-2 right-2 z-10 rounded bg-black/75 px-2 py-1 text-[11px] text-fuchsia-300">
-					Overlay: {overlay.label} · RMSD {overlay.rmsd.toFixed(2)} Å · TM-score {overlay.tmScore.toFixed(3)}
-				</div>
-			)}
+			</div>
+			<div className="pointer-events-none absolute bottom-2 inset-x-2 z-10 flex flex-row flex-wrap items-end justify-between gap-2 text-[11px]">
+				{viewerStyle.color === "plddt" && (
+					<div className="flex flex-row flex-wrap gap-2 rounded bg-black/70 px-2 py-1 text-white">
+						<span className="font-semibold">pLDDT:</span>
+						{PLDDT_BANDS.map((band) => (
+							<span key={band.label} className="inline-flex items-center gap-1">
+								<span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: band.color }} />
+								{band.label}
+							</span>
+						))}
+					</div>
+				)}
+				{overlay && (
+					<div className="ml-auto rounded bg-black/75 px-2 py-1 text-fuchsia-300">
+						Overlay: {overlay.label} · RMSD {overlay.rmsd.toFixed(2)} Å · TM-score {overlay.tmScore.toFixed(3)}
+					</div>
+				)}
+			</div>
 		</div>
 	);
 }

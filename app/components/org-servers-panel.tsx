@@ -1,37 +1,25 @@
 "use client";
 
-import { OrganizationSwitcher, SignInButton, UserButton, useAuth } from "@clerk/nextjs";
+import { OrganizationList, useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
 import { ServerInfo, parseServerLink } from "@/utils/fold-server-api";
 import { checkServerUpdate, getServerInfo, getServerStatus, startServerUpdate } from "@/utils/fold-server-client";
 import { OrgServerList, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } from "@/utils/org-server-actions";
 import { OrgServer } from "@/utils/org-servers";
-import { useTheme } from "./theme";
+import { button, control } from "./ui";
 
 const STATUS_POLL_MS = 5_000;
 
-type Styles = { button: string; field: string; box: string; heading: string; muted: string; error: string; table: string };
-
-const MODERN: Styles = {
-	button:
-		"border border-line rounded px-2 py-1 bg-background hover:bg-line/10 active:bg-line/20 whitespace-nowrap cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed",
-	field: "border border-line rounded px-2 py-1 bg-background min-w-0",
-	box: "border-2 border-line rounded-2xl p-3 flex flex-col gap-2",
+/** Class names shared by the panels on this page. */
+const s = {
+	button,
+	field: `${control} min-w-0`,
+	box: "border border-line/40 rounded-xl p-3 flex flex-col gap-2",
 	heading: "text-xl font-bold",
 	muted: "text-secondary-font-color",
 	error: "text-red-400",
-	table: "border border-line/30 rounded",
-};
-
-const WIN98: Styles = {
-	button: "w98-btn",
-	field: "w98-field min-w-0",
-	box: "w98-groupbox flex flex-col gap-2",
-	heading: "font-bold",
-	muted: "text-[var(--w98-shadow)]",
-	error: "text-[#a00000]",
-	table: "w98-sunken bg-white",
+	table: "border border-line/30 rounded-lg",
 };
 
 function gib(bytes: number): string {
@@ -50,7 +38,7 @@ function jobLabel(job: StatusJob): string {
 	return "Cancelled";
 }
 
-function ServerAdminPanel({ server, s }: { server: OrgServer; s: Styles }) {
+function ServerAdminPanel({ server }: { server: OrgServer }) {
 	const [status, setStatus] = useState<ServerStatus | null>(null);
 	const [message, setMessage] = useState("");
 	const [busy, setBusy] = useState(false);
@@ -79,10 +67,11 @@ function ServerAdminPanel({ server, s }: { server: OrgServer; s: Styles }) {
 		let expiresAt = 0;
 		const poll = async () => {
 			if (!connection || Date.now() > expiresAt - 60_000) {
-				const ticket = await getServerTicket(server.id);
+				const ticket = await getServerTicket(server.id).catch(() => null);
 				if (!live) return;
-				if (!ticket.ok) {
-					setMessage(ticket.message);
+				if (!ticket?.ok) {
+					setMessage(ticket?.message ?? "Could not get access to the server.");
+					timer = setTimeout(poll, STATUS_POLL_MS * 6);
 					return;
 				}
 				connection = ticket.value.connection;
@@ -231,7 +220,7 @@ function ServerAdminPanel({ server, s }: { server: OrgServer; s: Styles }) {
 	);
 }
 
-function ServerMemberPanel({ server, s }: { server: OrgServer; s: Styles }) {
+function ServerMemberPanel({ server }: { server: OrgServer }) {
 	const [info, setInfo] = useState<ServerInfo | null>(null);
 	const [message, setMessage] = useState("");
 
@@ -265,7 +254,7 @@ function ServerMemberPanel({ server, s }: { server: OrgServer; s: Styles }) {
 	);
 }
 
-function AddServerForm({ s, onAdded }: { s: Styles; onAdded: (servers: OrgServer[]) => void }) {
+function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void }) {
 	const [name, setName] = useState("");
 	const [link, setLink] = useState("");
 	const [message, setMessage] = useState("");
@@ -342,9 +331,7 @@ function AddServerForm({ s, onAdded }: { s: Styles; onAdded: (servers: OrgServer
 	);
 }
 
-export function SettingsView() {
-	const { theme } = useTheme();
-	const s = theme === "win98" ? WIN98 : MODERN;
+export function OrgServersPanel() {
 	const { isLoaded, isSignedIn, orgId } = useAuth();
 	const [list, setList] = useState<(OrgServerList & { key: string }) | null>(null);
 	const [message, setMessage] = useState("");
@@ -372,74 +359,54 @@ export function SettingsView() {
 		else if (current) setList({ ...current, servers: result.value });
 	};
 
-	if (!isLoaded) return <p className={`${s.muted} mt-4`}>Loading...</p>;
-
-	if (!isSignedIn) {
+	if (!isLoaded) return <p className={s.muted}>Loading...</p>;
+	if (!isSignedIn) return <p>Sign in to share fold servers with an organization.</p>;
+	if (!orgId) {
 		return (
-			<section className={`${s.box} mt-4`}>
-				<h1 className={s.heading}>Settings</h1>
-				<p>
-					Sign in to join your lab&apos;s organization. Its fold servers then show up in the predictor without pasting a
-					link, and admins can manage the servers here.
-				</p>
-				<div>
-					<SignInButton mode="modal">
-						<button type="button" className={s.button}>
-							Sign in or create an account
-						</button>
-					</SignInButton>
-				</div>
-			</section>
+			<div className="flex flex-col gap-3">
+				<p>Pick or create an organization to share fold servers with its members.</p>
+				<OrganizationList hidePersonal afterSelectOrganizationUrl={() => window.location.pathname} afterCreateOrganizationUrl={() => window.location.pathname} />
+			</div>
 		);
 	}
 
 	return (
-		<div className="flex flex-col gap-4 mt-4">
-			<section className={s.box}>
-				<h1 className={s.heading}>Account</h1>
-				<div className="flex flex-row flex-wrap items-center gap-4">
-					<UserButton showName />
-					<OrganizationSwitcher hidePersonal afterSelectOrganizationUrl="/settings" afterCreateOrganizationUrl="/settings" />
-				</div>
-				<p className={s.muted}>
-					Use the organization menu to create an organization, accept an invitation, or invite members (Manage).
-				</p>
-			</section>
-
-			<section className={s.box}>
+		<section className="flex flex-col gap-3">
+			<div>
 				<h2 className={s.heading}>Fold servers</h2>
-				{message && <p className={s.error}>{message}</p>}
-				{!orgId ? (
-					<p>Create or join an organization to share fold servers.</p>
-				) : current === null ? (
-					<p className={s.muted}>Loading...</p>
-				) : (
-					<>
-						{current.servers.length === 0 && (
-							<p className={s.muted}>
-								{current.isAdmin ? "No servers yet. Add one below." : "No servers yet. Ask an organization admin to add one."}
-							</p>
-						)}
-						{current.servers.map((server) => (
-							<div key={server.id} className={`${s.box} !gap-1`}>
-								<div className="flex flex-row flex-wrap items-baseline gap-2">
-									<h3 className="font-bold">{server.name}</h3>
-									<span className={`${s.muted} text-sm [overflow-wrap:anywhere]`}>
-										{server.url}, added by {server.addedBy}
-									</span>
-									{current.isAdmin && (
-										<button className={`${s.button} ml-auto`} onClick={() => remove(server)}>
-											Remove
-										</button>
-									)}
-								</div>
-								{current.isAdmin ? <ServerAdminPanel server={server} s={s} /> : <ServerMemberPanel server={server} s={s} />}
+				<p className={s.muted}>
+					Every member of this organization can send jobs to these servers. Admins see their status, jobs and logs here.
+				</p>
+			</div>
+			{message && <p className={s.error}>{message}</p>}
+			{current === null ? (
+				<p className={s.muted}>Loading...</p>
+			) : (
+				<>
+					{current.servers.length === 0 && (
+						<p className={s.muted}>
+							{current.isAdmin ? "No servers yet. Add one below." : "No servers yet. Ask an organization admin to add one."}
+						</p>
+					)}
+					{current.servers.map((server) => (
+						<div key={server.id} className={`${s.box} !gap-1`}>
+							<div className="flex flex-row flex-wrap items-baseline gap-2">
+								<h3 className="font-bold">{server.name}</h3>
+								<span className={`${s.muted} text-sm [overflow-wrap:anywhere]`}>
+									{server.url}, added by {server.addedBy}
+								</span>
+								{current.isAdmin && (
+									<button className={`${s.button} ml-auto`} onClick={() => remove(server)}>
+										Remove
+									</button>
+								)}
 							</div>
-						))}
-						{current.isAdmin && <AddServerForm s={s} onAdded={(servers) => setList({ ...current, servers })} />}
-					</>
-				)}
-			</section>
-		</div>
+							{current.isAdmin ? <ServerAdminPanel server={server} /> : <ServerMemberPanel server={server} />}
+						</div>
+					))}
+					{current.isAdmin && <AddServerForm onAdded={(servers) => setList({ ...current, servers })} />}
+				</>
+			)}
+		</section>
 	);
 }

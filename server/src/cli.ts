@@ -353,7 +353,7 @@ async function start() {
 	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	if (values["ui-port"] !== undefined || values["ui-host"] !== undefined || values["no-ui"]) {
-		log.info("The status page has moved to the Settings page of Genetic Fold Predictor, so --ui-port, --ui-host and --no-ui do nothing now.");
+		log.info("The status page has moved to the organization settings of Genetic Fold Predictor, so --ui-port, --ui-host and --no-ui do nothing now.");
 	}
 
 	let stopping = false;
@@ -439,7 +439,7 @@ async function start() {
 		lastCheckError = "";
 		if (!release) return;
 		if (!emergency || !emergencyUpdates) {
-			if (!announced) log.info(`fold-server ${release.version} is available. Update from the site's Settings page or run "fold-server update".`);
+			if (!announced) log.info(`fold-server ${release.version} is available. Update from the site's organization settings or run "fold-server update".`);
 			announced = true;
 			return;
 		}
