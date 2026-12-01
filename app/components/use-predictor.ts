@@ -32,6 +32,7 @@ import {
 	MAX_JOB_CHAINS,
 	MAX_JOB_NAME_LENGTH,
 	exceedsApiLimits,
+	toServerOptions,
 } from "@/utils/fold-server-api";
 import {
 	cancelJob,
@@ -53,6 +54,8 @@ import {
 	LocalEngine,
 	MODEL_CATALOG,
 	MODEL_LABELS,
+	engineInstallHint,
+	engineMissing,
 	isCloudModel,
 	isLocalEngine,
 	validateChainsForModel,
@@ -506,12 +509,16 @@ export function usePredictor() {
 				setError(`${reason}${compatibility}`);
 				return false;
 			}
+			if (engineMissing(targetEngine, server.info?.engines)) {
+				setError(`${reason}${MODEL_LABELS[targetEngine]} is not installed on your fold server. ${engineInstallHint(targetEngine)} Or pick another model.`);
+				return false;
+			}
 			try {
 				const job = await createJob(connection, {
 					name: jobName(name),
 					model: targetEngine,
 					chains: toJobChains(chains),
-					options,
+					options: toServerOptions(options),
 					...(constraints.length > 0 ? { constraints } : {}),
 					...(templates.length > 0 ? { templates } : {}),
 				});
@@ -526,7 +533,7 @@ export function usePredictor() {
 				return false;
 			}
 		},
-		[connection, model, name, options, constraints, templates, refreshServer],
+		[connection, model, name, options, constraints, templates, refreshServer, server.info?.engines],
 	);
 
 	const submitBatchJobs = useCallback(
@@ -536,6 +543,10 @@ export function usePredictor() {
 				return false;
 			}
 			const targetEngine: LocalEngine = isLocalEngine(model) ? model : "boltz2";
+			if (engineMissing(targetEngine, server.info?.engines)) {
+				setError(`${MODEL_LABELS[targetEngine]} is not installed on your fold server. ${engineInstallHint(targetEngine)} Or pick another model.`);
+				return false;
+			}
 			setServerBusy(true);
 			setError("");
 			let queued = 0;
@@ -545,7 +556,7 @@ export function usePredictor() {
 						name: jobName(spec.name),
 						model: targetEngine,
 						chains: spec.chains,
-						options,
+						options: toServerOptions(options),
 					});
 					queued++;
 				}
@@ -561,7 +572,7 @@ export function usePredictor() {
 				setServerBusy(false);
 			}
 		},
-		[connection, model, options, refreshServer],
+		[connection, model, options, refreshServer, server.info?.engines],
 	);
 
 	const cancelCloudPrediction = useCallback(() => {
@@ -611,14 +622,14 @@ export function usePredictor() {
 		const token = ++runTokenRef.current;
 		setLoading(true);
 		const started = performance.now();
-		const fallBack = async (reason: string, noServerError: string) => {
-			if (connection) await queueChains(chains, reason, isLocalEngine(model) ? model : "boltz2");
+		const fallBack = async (reason: string, noServerError: string, engine: LocalEngine = isLocalEngine(model) ? model : "boltz2") => {
+			if (connection) await queueChains(chains, reason, engine);
 			else setError(noServerError);
 		};
 		try {
 			if (templates.length > 0) {
 				const reason = "Structural templates are only supported by local Boltz-2 on your fold server. ";
-				await fallBack(reason, `${reason}Connect your own fold server in Settings to queue it there.`);
+				await fallBack(reason, `${reason}Connect your own fold server in Settings to queue it there.`, "boltz2");
 				return;
 			}
 			if (exceedsApiLimits(chains)) {
@@ -740,7 +751,7 @@ export function usePredictor() {
 				name: jobName(name),
 				...(isLocalEngine(model) ? { model } : {}),
 				chains: toJobChains(chains),
-				options,
+				options: toServerOptions(options),
 				constraints,
 				templates,
 			});
@@ -942,7 +953,7 @@ export function usePredictor() {
 		const yaml =
 			provenance?.yaml ??
 			(inputs.length > 0
-				? exportBoltzYaml({ chains: relabelChains(inputs), msaServer: options.msaMode === "server", constraints })
+				? exportBoltzYaml({ chains: relabelChains(inputs), msaServer: options.msaMode === "server" || options.msaMode === "nvidia", constraints })
 				: undefined);
 		const bytes = buildResultBundle({ name, models, yaml, provenance: provenance ?? undefined });
 		const copy = new Uint8Array(bytes.byteLength);
@@ -954,7 +965,7 @@ export function usePredictor() {
 		if (inputs.length === 0) return;
 		const yaml = exportBoltzYaml({
 			chains: relabelChains(inputs),
-			msaServer: options.msaMode === "server",
+			msaServer: options.msaMode === "server" || options.msaMode === "nvidia",
 			constraints,
 		});
 		downloadBlob(new Blob([yaml], { type: "text/yaml" }), `${fileSafeName(name)}.yaml`);

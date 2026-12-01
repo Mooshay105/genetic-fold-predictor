@@ -10,6 +10,8 @@ import {
 	jobResidues,
 	parseServerLink,
 	readChains,
+	toServerOptions,
+	wantsMsaServer,
 	readName,
 	serverLink,
 } from "./fold-server-api";
@@ -124,4 +126,19 @@ test("caps chain count and rejects short or malformed chains", () => {
 	expect(readChains([{ id: "A", type: "protein", sequence: 42 }])).toMatchObject({ ok: false });
 	expect(readChains([])).toMatchObject({ ok: false });
 	expect(readChains([{ id: "A", type: "protein", sequence: "mg" }])).toMatchObject({ ok: false });
+});
+
+test("wantsMsaServer ignores nvidia and falls back to the server default", () => {
+	expect(wantsMsaServer("server", false)).toBe(true);
+	expect(wantsMsaServer("nvidia", false)).toBe(false);
+	expect(wantsMsaServer("nvidia", true)).toBe(true);
+	expect(wantsMsaServer("single", true)).toBe(false);
+	expect(wantsMsaServer(undefined, true)).toBe(true);
+	expect(wantsMsaServer(undefined, false)).toBe(false);
+});
+
+test("toServerOptions drops nvidia and leaves other options alone", () => {
+	expect(toServerOptions({ msaMode: "nvidia", seed: 3 })).toEqual({ seed: 3 });
+	const single = { msaMode: "single" as const };
+	expect(toServerOptions(single)).toBe(single);
 });

@@ -18,7 +18,7 @@ import { UniprotDialog } from "./uniprot-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { Model } from "@/utils/actions";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
-import { isCloudModel } from "@/utils/models";
+import { engineMissing, isCloudModel } from "@/utils/models";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
 import {
@@ -301,11 +301,12 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 									<option value="openfold3">{MODEL_LABELS.openfold3}</option>
 								</optgroup>
 								<optgroup label="Fold Server (Local)">
-									<option value="boltz1">{MODEL_LABELS.boltz1}</option>
-									<option value="chai1">{MODEL_LABELS.chai1}</option>
-									<option value="protenix">{MODEL_LABELS.protenix}</option>
-									<option value="esmfold">{MODEL_LABELS.esmfold}</option>
-									<option value="alphafold3">{MODEL_LABELS.alphafold3}</option>
+									{(["boltz1", "chai1", "protenix", "esmfold", "alphafold3"] as const).map((engine) => (
+										<option key={engine} value={engine}>
+											{MODEL_LABELS[engine]}
+											{engineMissing(engine, p.server.info?.engines) ? " (not on your server)" : ""}
+										</option>
+									))}
 								</optgroup>
 							</select>
 							<button

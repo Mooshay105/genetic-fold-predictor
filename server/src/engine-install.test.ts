@@ -5,7 +5,11 @@ import { join } from "node:path";
 import {
 	MANAGED_ENGINE_SPECS,
 	installManagedEngines,
+	findManagedEngine,
 	managedEngineBin,
+	missingManagedEngines,
+	parseEngineSelection,
+	promptForEngines,
 	resolveEngineCommands,
 } from "./engine-install";
 
@@ -44,22 +48,23 @@ describe("engine-install", () => {
 		const logs: string[] = [];
 
 		const report = await installManagedEngines(dir, {
+			only: ["boltz", "chai1", "protenix", "openfold3"],
 			log: (line) => logs.push(line),
 			probe: (cmd) => cmd === "python3" || cmd === "boltz",
 			run: async (command, args) => {
 				calls.push({ command, args });
-				if (args.includes("fair-esm[esmfold]")) {
-					return { code: 1, output: "ERROR: nvcc not found\n" };
+				if (args.includes("openfold3")) {
+					return { code: 1, output: "ERROR: no matching distribution\n" };
 				}
 				return { code: 0, output: "Successfully installed" };
 			},
 		});
 
 		expect(report.skipped).toEqual(["boltz"]);
-		expect(report.installed).toEqual(["chai1", "protenix", "openfold3"]);
+		expect(report.installed).toEqual(["chai1", "protenix"]);
 		expect(report.failed).toHaveLength(1);
-		expect(report.failed[0].key).toBe("esmfold");
-		expect(report.failed[0].error).toContain("nvcc not found");
+		expect(report.failed[0].key).toBe("openfold3");
+		expect(report.failed[0].error).toContain("no matching distribution");
 		expect(calls.some((c) => c.command === "python3" && c.args[0] === "-m" && c.args[1] === "venv")).toBe(true);
 		expect(calls.some((c) => c.args.includes("chai_lab"))).toBe(true);
 		expect(calls.some((c) => c.args.includes("protenix"))).toBe(true);
@@ -75,5 +80,69 @@ describe("engine-install", () => {
 		});
 		expect(noPython.installed).toEqual([]);
 		expect(noPython.failed.map((f) => f.key)).toEqual(["boltz", "chai1"]);
+	});
+
+	test("installManagedEngines installs nothing unless told which engines", async () => {
+		const calls: string[] = [];
+		const report = await installManagedEngines(tempDir(), {
+			probe: () => true,
+			run: async (command) => {
+				calls.push(command);
+				return { code: 0, output: "" };
+			},
+		});
+		expect(report).toEqual({ installed: [], skipped: [], failed: [] });
+		expect(calls).toEqual([]);
+	});
+
+	test("resolveEngineCommands still finds an ESMFold venv from an earlier release", () => {
+		const dir = tempDir();
+		const legacy = join(dir, "engines", "esmfold", "bin", "esm-fold");
+		expect(resolveEngineCommands(dir, {}, (cmd) => cmd === legacy).esmfold).toBe(legacy);
+		expect(resolveEngineCommands(dir, {}, () => false).esmfold).toBe("esm-fold");
+	});
+
+	test("ESMFold is not installed automatically", () => {
+		expect(MANAGED_ENGINE_SPECS.map((s) => s.key)).toEqual(["boltz", "chai1", "protenix", "openfold3"]);
+		expect(findManagedEngine("esmfold")).toBeUndefined();
+	});
+
+	test("findManagedEngine accepts keys and aliases", () => {
+		expect(findManagedEngine("boltz2")?.key).toBe("boltz");
+		expect(findManagedEngine("Boltz1")?.key).toBe("boltz");
+		expect(findManagedEngine("chai")?.key).toBe("chai1");
+		expect(findManagedEngine("openfold")?.key).toBe("openfold3");
+		expect(findManagedEngine("Chai-1")?.key).toBe("chai1");
+		expect(findManagedEngine("boltz-2")?.key).toBe("boltz");
+		expect(findManagedEngine("openfold-3")?.key).toBe("openfold3");
+		expect(findManagedEngine("chai-lab")?.key).toBe("chai1");
+		expect(findManagedEngine("nope")).toBeUndefined();
+	});
+
+	test("missingManagedEngines lists engines found neither on PATH nor in a managed venv", () => {
+		const dir = tempDir();
+		const missing = missingManagedEngines(dir, (cmd) => cmd === "boltz");
+		expect(missing.map((s) => s.key)).toEqual(["chai1", "protenix", "openfold3"]);
+	});
+
+	test("parseEngineSelection reads numbers, names, all and none", () => {
+		const choices = MANAGED_ENGINE_SPECS;
+		expect(parseEngineSelection("", choices)).toEqual({ chosen: [], unknown: [] });
+		expect(parseEngineSelection("none", choices).chosen).toEqual([]);
+		expect(parseEngineSelection("all", choices).chosen).toHaveLength(4);
+		expect(parseEngineSelection("1, 3", choices).chosen.map((s) => s.key)).toEqual(["boltz", "protenix"]);
+		expect(parseEngineSelection("chai protenix chai1", choices).chosen.map((s) => s.key)).toEqual(["chai1", "protenix"]);
+		expect(parseEngineSelection("9 foo", choices)).toEqual({ chosen: [], unknown: ["9", "foo"] });
+		expect(parseEngineSelection("boltz", [choices[1]]).unknown).toEqual(["boltz"]);
+	});
+
+	test("promptForEngines asks again after an unknown answer and installs nothing on an empty answer", async () => {
+		const answers = ["wat", "2"];
+		const logs: string[] = [];
+		const chosen = await promptForEngines(MANAGED_ENGINE_SPECS, async () => answers.shift() ?? "", (line) => logs.push(line));
+		expect(chosen.map((s) => s.key)).toEqual(["chai1"]);
+		expect(logs.some((line) => line.includes("Not an engine in the list: wat"))).toBe(true);
+		expect(await promptForEngines(MANAGED_ENGINE_SPECS, async () => "", () => {})).toEqual([]);
+		expect(await promptForEngines([], async () => "all", () => {})).toEqual([]);
 	});
 });

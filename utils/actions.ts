@@ -291,6 +291,7 @@ export async function predictStructure(
 		}),
 	);
 
+	const requestStart = Date.now();
 	const colabfoldCache = new Map<string, string>();
 	const nvidiaMsaCache = new Map<string, Record<string, { a3m: { alignment: string; format: "a3m" } }>>();
 	let usedCustomMsa = false;
@@ -306,7 +307,7 @@ export async function predictStructure(
 		if (options?.msaMode === "nvidia") {
 			let alignments = nvidiaMsaCache.get(input.sequence);
 			if (!alignments) {
-				const msaResult = await fetchNvidiaMsa(input.sequence, key);
+				const msaResult = await fetchNvidiaMsa(input.sequence, key, requestStart);
 				if (!msaResult.ok) {
 					return {
 						ok: false,
@@ -342,6 +343,8 @@ export async function predictStructure(
 		buildBody(model, expanded, options, constraints),
 		key,
 		model,
+		undefined,
+		requestStart,
 	);
 	if (!call.ok) return call;
 

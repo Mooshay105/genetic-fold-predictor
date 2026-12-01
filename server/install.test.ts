@@ -124,14 +124,21 @@ test("resolves a relative install dir to an absolute path and cleans up staging 
 	expect(readdirSync(expectedDir)).toEqual(["fold-server"]);
 });
 
-test("runs fold-server engines install by default and skips it with --no-engines", () => {
+test("offers fold-server engines install only on a terminal and never with --no-engines", () => {
 	const logFile = join(dir, "invocations.txt");
 	publish(`#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.2.5; exit 0; fi\necho "$*" >> "${logFile}"\n`);
+	const hasTerminal = spawnSync("sh", ["-c", "(: </dev/tty) 2>/dev/null"]).status === 0;
 
-	expect(install().status).toBe(0);
-	expect(readFileSync(logFile, "utf8")).toContain("engines install");
+	const result = install();
+	expect(result.status).toBe(0);
+	if (hasTerminal) {
+		expect(readFileSync(logFile, "utf8")).toContain("engines install");
+	} else {
+		expect(existsSync(logFile)).toBe(false);
+		expect(result.stdout).toContain("No terminal to ask on");
+	}
 
-	rmSync(logFile);
+	if (existsSync(logFile)) rmSync(logFile);
 	expect(install("--no-engines").status).toBe(0);
 	expect(existsSync(logFile)).toBe(false);
 });

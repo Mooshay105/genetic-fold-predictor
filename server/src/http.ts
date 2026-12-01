@@ -9,7 +9,7 @@ import {
 	readOptions,
 	readTemplates,
 } from "../../utils/fold-server-api";
-import { LocalEngine, validateChainsForModel } from "../../utils/models";
+import { LocalEngine, MODEL_LABELS, engineInstallHint, validateChainsForModel } from "../../utils/models";
 import { buildResultBundle } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
 import { errorText } from "./log";
@@ -84,6 +84,15 @@ function json(status: number, body: unknown): Response {
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
 	const { store, queue, token, users, origins, version, msaMode, gpus, engines, admin } = options;
 
+	function requireEngine(model: LocalEngine) {
+		if (engines && !engines.includes(model)) {
+			throw new HttpError(
+				400,
+				`${MODEL_LABELS[model]} is not installed on this server. ${engineInstallHint(model)}`,
+			);
+		}
+	}
+
 	function findJob(id: string): Job {
 		const job = store.get(id);
 		if (!job) throw new HttpError(404, "job not found");
@@ -137,6 +146,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (!jobModel.ok) throw new HttpError(400, jobModel.message);
 			const modelProblem = validateChainsForModel(jobModel.model ?? "boltz2", chains.chains);
 			if (modelProblem) throw new HttpError(400, modelProblem);
+			requireEngine(jobModel.model ?? "boltz2");
 			const jobOptions = readOptions(body.options);
 			if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
 			const constraints = readConstraints(body.constraints);
@@ -196,6 +206,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const nextChains = patch.chains ?? job.chains;
 			const modelProblem = validateChainsForModel(nextModel, nextChains);
 			if (modelProblem) throw new HttpError(400, modelProblem);
+			if (patch.model !== undefined) requireEngine(patch.model);
 			const inputsChanged =
 				patch.chains !== undefined ||
 				patch.model !== undefined ||

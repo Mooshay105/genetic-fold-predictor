@@ -39,7 +39,17 @@ job's `owner`, and lets organization admins use its admin API
 queues jobs and runs the local `boltz predict` command. The browser talks to it
 directly (`utils/fold-server-client.ts`, `app/components/use-fold-server.ts`)
 when NVIDIA's API cannot take a job. `utils/fold-server-api.ts` holds the
-shared types and validation. Server code uses only `node:*` APIs plus
+shared types and validation. fold-server runs several local engines
+(`server/src/engines.ts`, `utils/models.ts`: Boltz-2, Boltz-1, Chai-1,
+Protenix, OpenFold3, ESMFold, AlphaFold3). `fold-server engines install` (also
+offered by `fold-server update` and `install.sh`, only on a terminal) asks which
+of Boltz, Chai-1, Protenix and OpenFold3 to install into their own venvs; it must
+never install an engine without an answer, and the auto-update paths (emergency
+updates, Settings update button) must never install engines. Engine command
+lines and file formats must match the engine's published documentation; do not
+add flags from memory. The site also calls NVIDIA's MSA Search and design NIMs
+(`utils/nvidia.ts`, `utils/design-actions.ts`), whose request shapes follow
+docs.api.nvidia.com; server action files may only export async functions. Server code uses only `node:*` APIs plus
 `Bun.serve` (typed locally in `server/src/cli.ts`), so the root typecheck and
 tests cover it. Build it with `bun run build` inside `server/`; its tests
 must never start a real Boltz process.

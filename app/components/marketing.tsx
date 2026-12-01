@@ -22,7 +22,7 @@ const STEPS = [
 	},
 	{
 		title: "Press Predict",
-		body: "Run Boltz-2 or OpenFold3 with NVIDIA MSA Search in the cloud, or route jobs to Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 on your own fold-server.",
+		body: "Run Boltz-2 or OpenFold3 with NVIDIA MSA Search in the cloud, or route jobs to Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 on a fold-server you host.",
 	},
 	{
 		title: "Inspect or design",
@@ -38,11 +38,11 @@ const FEATURES = [
 	},
 	{
 		title: "Generative protein design",
-		body: "Design de novo backbones with RFdiffusion, inverse-fold sequences with ProteinMPNN, or co-design structure and sequence with RFD4-Proteina, then fold to validate.",
+		body: "Design de novo backbones with RFdiffusion, inverse-fold sequences with ProteinMPNN, or generate structures and sequences together with RFD4-Proteina, then fold to validate.",
 	},
 	{
 		title: "Multi-engine fold-server on your GPU",
-		body: "fold-server installs and runs Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, and ESMFold in isolated venvs on your own machine, shared safely across your organization.",
+		body: "fold-server runs Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, and AlphaFold3 on your own machine. It can set up several of them in separate venvs when you ask, and you share it safely across your organization.",
 	},
 	{
 		title: "Screens and reproducible bundles",
@@ -113,8 +113,8 @@ export function Marketing() {
 							See the shape.
 						</h1>
 						<p className="text-lg sm:text-xl text-secondary-font-color max-w-[34rem]">
-							Fold proteins, DNA, RNA, and ligands with Boltz-2, OpenFold3, Chai-1, Protenix, or ESMFold — or design new
-							proteins with RFdiffusion, ProteinMPNN, and RFD4-Proteina. Free to try, no account needed.
+							Fold proteins, DNA, RNA, and ligands with Boltz-2 or OpenFold3 in the cloud, or with more models on your own fold-server.
+							Design new proteins with RFdiffusion, ProteinMPNN, and RFD4-Proteina. Free to try, no account needed.
 						</p>
 						<div className="flex flex-row flex-wrap gap-3">
 							<Link href="/workbench" className={`${primaryButton} text-lg px-5 py-2.5`}>

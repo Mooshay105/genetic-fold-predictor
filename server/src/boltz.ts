@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync
 import { join } from "node:path";
 import { exportBoltzYaml } from "../../utils/bio-formats";
 import { downsampleMatrix, normalizeConfidence, parseResidues } from "../../utils/confidence";
-import { JobChain } from "../../utils/fold-server-api";
+import { JobChain, wantsMsaServer } from "../../utils/fold-server-api";
 import { LocalEngine } from "../../utils/models";
 import {
 	ConfidenceMetrics,
@@ -309,12 +309,7 @@ export function boltzArgs(
 	jobOptions?: PredictionOptions,
 	model?: "boltz1" | "boltz2",
 ): string[] {
-	const useMsaServer =
-		jobOptions?.msaMode === "server"
-			? true
-			: jobOptions?.msaMode === "single"
-				? false
-				: options.msaServer;
+	const useMsaServer = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
 	const recycling = jobOptions?.recyclingSteps ?? 3;
 	const samples = jobOptions?.diffusionSamples ?? 1;
 
@@ -390,12 +385,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				templatePaths.push({ path: tplFile, ...(tpl.chainId ? { chainId: tpl.chainId } : {}) });
 			});
 
-			const useMsaServer =
-				extra?.options?.msaMode === "server"
-					? true
-					: extra?.options?.msaMode === "single"
-						? false
-						: options.msaServer;
+			const useMsaServer = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
 
 			const boltzModel = extra?.model === "boltz1" ? "boltz1" : "boltz2";
 			const effectiveChains =
