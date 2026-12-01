@@ -70,8 +70,8 @@ ones take hours.
 | **Chai-1** | `chai_lab` (`chai-lab`) | Yes, on request | Proteins, DNA, RNA, ligands (SMILES only) |
 | **Protenix** | `protenix` (`protenix`) | Yes, on request | Open AlphaFold3 reproduction (proteins, DNA, RNA, ligands) |
 | **OpenFold3** | `openfold3` (`run_openfold`) | Yes, on request | Open AlphaFold3-style complex prediction; downloads its weights to `~/.openfold3` on its first job (or `fold-server engines warmup openfold3`) |
-| **ESMFold** | `fair-esm[esmfold]` (`esm-fold`) | No | Fast protein folding without MSA. Install by hand: it needs a matching OpenFold build, a CUDA compiler (`nvcc`) and an older Python, then pass `--esmfold <path>` |
-| **AlphaFold3** | your own wrapper | No | Needs approved DeepMind weights. AlphaFold3 has no installed command: write a script that runs `python run_alphafold.py --model_dir=... --db_dir=... "$@"` and pass it as `--alphafold3 <script>`; fold-server adds `--json_path` and `--output_dir` |
+| **ESMFold** | `transformers` (`esmfold-hf`) | Yes, on request, with 16 GB of RAM | Fast protein folding without MSA, run through Hugging Face `transformers` (`facebook/esmfold_v1`, about 8 GB of weights). fold-server writes the `esmfold-hf` script into the venv; it takes `esm-fold`'s flags and joins chains with ESM's poly-G linker. Offered only on machines with at least 15 GiB of RAM, but `fold-server engines install esmfold` installs it anywhere. An older `esm-fold` install is still used |
+| **AlphaFold3** | your own wrapper | No | Needs Linux, an NVIDIA GPU and approved DeepMind weights; `fold-server engines alphafold3` prints the steps, as does `engines install` when it finishes. AlphaFold3 has no installed command: write a script that runs `python run_alphafold.py --model_dir=... --db_dir=... "$@"` and pass it as `--alphafold3 <script>`; fold-server adds `--json_path` and `--output_dir` |
 
 Manage engines at any time:
 
@@ -81,20 +81,22 @@ fold-server engines install              # asks which missing engines to install
 fold-server engines install chai1 boltz  # install the named engines without asking
 fold-server engines warmup               # fold a tiny protein with each installed engine so it downloads its weights
 fold-server engines warmup boltz --cpu   # the same for named engines, on the CPU
+fold-server engines alphafold3           # print how to set up AlphaFold3 by hand
 ```
 
 Each engine is installed into its own isolated virtual environment so conflicting
 PyTorch or dependency versions never interfere. The engines' published requirements need an
 older Python than current Linux releases ship: Boltz and Chai-1 need Python 3.10 to 3.12,
 Protenix exactly 3.11 (it pins `scikit-learn-extra`, which has wheels only up to 3.11, and a NumPy
-that needs 3.11 or newer) and OpenFold3 3.12 or 3.13. `engines install` uses the newest
+that needs 3.11 or newer), OpenFold3 3.12 or 3.13, and ESMFold (current `transformers` and
+`torch`) 3.11 or newer. `engines install` uses the newest
 `python3.X` on your `PATH` that the engine supports, then `python3`. When neither fits, it
 downloads uv (version pinned in `server/src/uv.ts`, checked against its SHA-256) and has it
 fetch a supported Python into `<dataDir>/tools/python`, instead of letting pip build old
 packages from source. Pass `--python <path>` to choose the interpreter yourself. pip's temporary files go in `<dataDir>/engines/.tmp` rather than `/tmp`,
 which is often a small RAM disk with a per-user quota. If one engine fails to install, the
 others still do. Weights are fetched by each engine itself on its first job, into its own
-cache (`~/.boltz`, Chai-1's download folder, `~/.openfold3`, ...); `fold-server engines warmup`
+cache (`~/.boltz`, Chai-1's download folder, `~/.openfold3`, the Hugging Face cache for ESMFold, ...); `fold-server engines warmup`
 runs that first job for you. The Protenix, Chai-1 and OpenFold3 command lines follow their published
 documentation but have not been run against every version, so if a job fails, the
 job's error shows the engine's own output.
@@ -251,7 +253,7 @@ devices. Allow it in the site's permissions.
 | `--chai`                 | auto (`chai-lab`)              | The `chai-lab` command for Chai-1                                                         |
 | `--protenix`             | auto (`protenix`)              | The `protenix` command for Protenix                                                       |
 | `--openfold3`            | auto (`run_openfold`)          | The `run_openfold` command for OpenFold3                                                  |
-| `--esmfold`              | auto (`esm-fold`)              | The `esm-fold` command for ESMFold                                                        |
+| `--esmfold`              | auto (`esm-fold`, `esmfold-hf`) | The command for ESMFold                                                                  |
 | `--alphafold3`           | `alphafold3`                   | Local AlphaFold3 runner command                                                           |
 | `--model`                | `boltz2`                       | Engine for `fold-server submit`                                                           |
 | `--cpu`                  | off                            | Run predictions on the CPU                                                                |

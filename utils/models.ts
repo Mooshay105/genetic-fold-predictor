@@ -196,8 +196,8 @@ export function isLocalEngine(value: unknown): value is LocalEngine {
  * @returns A sentence for an error message.
  */
 export function engineInstallHint(engine: LocalEngine): string {
-	if (engine === "esmfold" || engine === "alphafold3") {
-		return `${MODEL_LABELS[engine]} is set up by hand, not by "fold-server engines install": install it yourself, then start fold-server with --${engine === "esmfold" ? "esmfold" : "alphafold3"} <command> (see the Docs page).`;
+	if (engine === "alphafold3") {
+		return 'AlphaFold3 is set up by hand, not by "fold-server engines install": run "fold-server engines alphafold3" on that machine for the steps, then start fold-server with --alphafold3 <command> (see the Docs page).';
 	}
 	return 'Install it with "fold-server engines install" on that machine, then restart fold-server.';
 }

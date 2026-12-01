@@ -1,14 +1,20 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { ESMFOLD_HF_MODEL } from "./esmfold-wrapper";
 import {
+	ALPHAFOLD3_DOCS_URL,
+	ESMFOLD_MIN_MEMORY_BYTES,
 	MANAGED_ENGINE_SPECS,
+	alphafold3Guide,
 	choosePython,
+	hasMemoryFor,
 	installManagedEngines,
 	findManagedEngine,
 	isOutOfSpace,
 	managedEngineBin,
+	managedEnginePresent,
 	managedEngineVenvDir,
 	missingManagedEngines,
 	parseEngineSelection,
@@ -129,9 +135,101 @@ describe("engine-install", () => {
 		expect(resolveEngineCommands(dir, {}, () => false).esmfold).toBe("esm-fold");
 	});
 
-	test("ESMFold is not installed automatically", () => {
-		expect(MANAGED_ENGINE_SPECS.map((s) => s.key)).toEqual(["boltz", "chai1", "protenix", "openfold3"]);
-		expect(findManagedEngine("esmfold")).toBeUndefined();
+	test("ESMFold is installable through transformers, and AlphaFold3 is not", () => {
+		expect(MANAGED_ENGINE_SPECS.map((s) => s.key)).toEqual(["boltz", "chai1", "protenix", "openfold3", "esmfold"]);
+		const esm = findManagedEngine("esmfold")!;
+		expect(findManagedEngine("esm")).toBe(esm);
+		expect(esm.bin).toBe("esmfold-hf");
+		expect(esm.packages).toEqual(["transformers", "torch"]);
+		expect(esm.pythons.every((v) => Number(v.split(".")[1]) >= 11)).toBe(true);
+		expect(findManagedEngine("alphafold3")).toBeUndefined();
+	});
+
+	test("resolveEngineCommands prefers the installed esmfold-hf over an earlier esm-fold venv", () => {
+		const dir = tempDir();
+		const hf = managedEngineBin(dir, findManagedEngine("esmfold")!);
+		const legacy = join(dir, "engines", "esmfold", "bin", "esm-fold");
+		expect(resolveEngineCommands(dir, {}, (cmd) => cmd === hf || cmd === legacy).esmfold).toBe(hf);
+		expect(resolveEngineCommands(dir, {}, (cmd) => cmd === "esm-fold" || cmd === hf).esmfold).toBe("esm-fold");
+	});
+
+	test("managedEnginePresent counts an earlier esm-fold on PATH or in the venv as ESMFold", () => {
+		const dir = tempDir();
+		const esm = findManagedEngine("esmfold")!;
+		const legacy = join(dir, "engines", "esmfold", "bin", "esm-fold");
+		expect(managedEnginePresent(dir, esm, (cmd) => cmd === "esm-fold")).toBe(true);
+		expect(managedEnginePresent(dir, esm, (cmd) => cmd === legacy)).toBe(true);
+		expect(managedEnginePresent(dir, esm, (cmd) => cmd === managedEngineBin(dir, esm))).toBe(true);
+		expect(managedEnginePresent(dir, esm, () => false)).toBe(false);
+		expect(managedEnginePresent(dir, findManagedEngine("chai1")!, (cmd) => cmd === "esm-fold")).toBe(false);
+	});
+
+	test("ESMFold is offered only with enough RAM", () => {
+		const dir = tempDir();
+		const esm = findManagedEngine("esmfold")!;
+		const gib = 1024 ** 3;
+		expect(hasMemoryFor(esm, 8 * gib)).toBe(false);
+		expect(hasMemoryFor(esm, ESMFOLD_MIN_MEMORY_BYTES)).toBe(true);
+		expect(hasMemoryFor(findManagedEngine("boltz")!, 1)).toBe(true);
+		expect(missingManagedEngines(dir, () => false, 8 * gib).map((s) => s.key)).toEqual(["boltz", "chai1", "protenix", "openfold3"]);
+		expect(missingManagedEngines(dir, () => false, 15.6 * gib).map((s) => s.key)).toContain("esmfold");
+	});
+
+	test("installManagedEngines writes the esmfold-hf script into the venv after pip installs transformers", async () => {
+		const dir = tempDir();
+		const venv = managedEngineVenvDir(dir, "esmfold");
+		const calls: string[][] = [];
+		const report = await installManagedEngines(dir, {
+			managedPython: noDownload,
+			only: ["esmfold"],
+			probe: (cmd) => cmd === "python3.12",
+			run: async (command, args) => {
+				calls.push([command, ...args]);
+				if (args[0] === "-c") return { code: 0, output: "3.12\n" };
+				if (args[0] === "-m" && args[1] === "venv") {
+					mkdirSync(join(args[2], "bin"), { recursive: true });
+					writeFileSync(join(args[2], "bin", "pip"), "");
+				}
+				return { code: 0, output: "" };
+			},
+		});
+		expect(report.installed).toEqual(["esmfold"]);
+		expect(calls.some((c) => c.includes("transformers") && c.includes("torch"))).toBe(true);
+		const bin = join(venv, "bin", "esmfold-hf");
+		const script = readFileSync(bin, "utf8");
+		expect(script.startsWith(`#!${join(venv, "bin", "python")}\n`)).toBe(true);
+		expect(script).toContain(ESMFOLD_HF_MODEL);
+		expect(statSync(bin).mode & 0o111).toBe(0o111);
+	});
+
+	test("installManagedEngines replaces an earlier esm-fold venv and reports a script it cannot write", async () => {
+		const dir = tempDir();
+		const venv = managedEngineVenvDir(dir, "esmfold");
+		mkdirSync(join(venv, "bin"), { recursive: true });
+		writeFileSync(join(venv, "bin", "esm-fold"), "old");
+		writeFileSync(join(venv, "bin", "pip"), "old");
+		const logs: string[] = [];
+		const report = await installManagedEngines(dir, {
+			managedPython: noDownload,
+			only: ["esmfold"],
+			log: (line) => logs.push(line),
+			probe: (cmd) => cmd === "python3.12",
+			run: async (_command, args) => (args[0] === "-c" ? { code: 0, output: "3.12\n" } : { code: 0, output: "" }),
+		});
+		expect(logs.some((line) => line.includes("Replacing the earlier ESMFold install"))).toBe(true);
+		expect(existsSync(join(venv, "bin", "esm-fold"))).toBe(false);
+		expect(report.installed).toEqual([]);
+		expect(report.failed[0].key).toBe("esmfold");
+		expect(report.failed[0].error).toContain("could not write");
+	});
+
+	test("alphafold3Guide gives Linux steps, a one-liner elsewhere, and nothing once it is set up", () => {
+		const linux = alphafold3Guide("linux", false);
+		expect(linux.join("\n")).toContain("--alphafold3");
+		expect(linux.join("\n")).toContain("run_alphafold.py");
+		expect(linux.at(-1)).toContain(ALPHAFOLD3_DOCS_URL);
+		expect(alphafold3Guide("darwin", false)).toEqual(["AlphaFold3 needs Linux with an NVIDIA GPU, so it cannot run on this machine."]);
+		expect(alphafold3Guide("linux", true)).toEqual([]);
 	});
 
 	test("findManagedEngine accepts keys and aliases", () => {
@@ -148,15 +246,15 @@ describe("engine-install", () => {
 
 	test("missingManagedEngines lists engines found neither on PATH nor in a managed venv", () => {
 		const dir = tempDir();
-		const missing = missingManagedEngines(dir, (cmd) => cmd === "boltz");
-		expect(missing.map((s) => s.key)).toEqual(["chai1", "protenix", "openfold3"]);
+		const missing = missingManagedEngines(dir, (cmd) => cmd === "boltz", 32 * 1024 ** 3);
+		expect(missing.map((s) => s.key)).toEqual(["chai1", "protenix", "openfold3", "esmfold"]);
 	});
 
 	test("parseEngineSelection reads numbers, names, all and none", () => {
 		const choices = MANAGED_ENGINE_SPECS;
 		expect(parseEngineSelection("", choices)).toEqual({ chosen: [], unknown: [] });
 		expect(parseEngineSelection("none", choices).chosen).toEqual([]);
-		expect(parseEngineSelection("all", choices).chosen).toHaveLength(4);
+		expect(parseEngineSelection("all", choices).chosen).toHaveLength(5);
 		expect(parseEngineSelection("1, 3", choices).chosen.map((s) => s.key)).toEqual(["boltz", "protenix"]);
 		expect(parseEngineSelection("chai protenix chai1", choices).chosen.map((s) => s.key)).toEqual(["chai1", "protenix"]);
 		expect(parseEngineSelection("9 foo", choices)).toEqual({ chosen: [], unknown: ["9", "foo"] });
