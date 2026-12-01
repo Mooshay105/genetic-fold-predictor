@@ -166,8 +166,8 @@ export default function DocsPage() {
 						Run the installer on the computer with your GPU (or CPU). It verifies the release checksum, installs{" "}
 						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and then asks which folding engines you want. Each one you choose gets its own
 						Python virtual environment under <code className="font-mono">~/.local/share/fold-server/engines/</code> with its own PyTorch,
-						so expect several GB of downloads per engine. Nothing is installed without your answer. Every engine supports Python 3.12, but not
-						newer ones such as 3.14, so if your system Python is newer, install Python 3.12 first (for example{" "}
+						so expect several GB of downloads per engine. Nothing is installed without your answer. Every engine except Protenix supports Python 3.12,
+						and Protenix needs exactly 3.11. None support newer ones such as 3.14, so if your system Python is newer, install Python 3.12 (and 3.11 for Protenix) first (for example{" "}
 						<code className="font-mono">uv python install 3.12</code>) or pass <code className="font-mono">--python</code>.
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh`}</pre>

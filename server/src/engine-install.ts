@@ -62,7 +62,7 @@ export type InstallEnginesReport = {
 export const MANAGED_ENGINE_SPECS: readonly ManagedEngineSpec[] = [
 	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz"], pythons: ["3.12", "3.11", "3.10"] },
 	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab"], pythons: ["3.12", "3.11", "3.10"] },
-	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"], pythons: ["3.12", "3.13", "3.11"] },
+	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"], pythons: ["3.11"] },
 	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3"], pythons: ["3.12", "3.13"] },
 ];
 
@@ -187,7 +187,8 @@ export function managedEngineBin(dataDir: string, spec: ManagedEngineSpec): stri
 
 /**
  * Resolves the effective CLI command for every local engine, preferring explicit CLI flags,
- * then executables on `PATH`, then managed venvs under `<dataDir>/engines/`.
+ * then executables on `PATH`, then managed venvs under `<dataDir>/engines/`. A flag that does not
+ * point at a runnable command falls back to the others, and is kept only when nothing else runs.
  * @param dataDir `fold-server` data directory.
  * @param overrides Explicit CLI flag overrides provided by the user.
  * @param probe Optional availability probe for tests.
@@ -200,7 +201,7 @@ export function resolveEngineCommands(
 ): EngineCommands {
 	const resolve = <K extends keyof EngineCommands>(key: K): string => {
 		const explicit = overrides[key];
-		if (explicit) return explicit;
+		if (explicit && probe(explicit)) return explicit;
 		const fallback = DEFAULT_ENGINE_COMMANDS[key];
 		if (probe(fallback)) return fallback;
 		const spec = SPEC_BY_KEY.get(key);
@@ -212,7 +213,7 @@ export function resolveEngineCommands(
 			const legacy = join(dataDir, "engines", "esmfold", "bin", "esm-fold");
 			if (probe(legacy)) return legacy;
 		}
-		return fallback;
+		return explicit || fallback;
 	};
 	return {
 		boltz: resolve("boltz"),

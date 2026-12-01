@@ -55,10 +55,10 @@ describe("engine-install", () => {
 		const report = await installManagedEngines(dir, {
 			only: ["boltz", "chai1", "protenix", "openfold3"],
 			log: (line) => logs.push(line),
-			probe: (cmd) => cmd === "python3" || cmd === "boltz",
+			probe: (cmd) => cmd === "python3" || cmd === "python3.11" || cmd === "boltz",
 			run: async (command, args) => {
 				calls.push({ command, args });
-				if (args[0] === "-c") return { code: 0, output: "3.12\n" };
+				if (args[0] === "-c") return { code: 0, output: command === "python3.11" ? "3.11\n" : "3.12\n" };
 				if (args.includes("openfold3")) {
 					return { code: 1, output: "ERROR: no matching distribution\n" };
 				}
@@ -99,6 +99,22 @@ describe("engine-install", () => {
 		});
 		expect(report).toEqual({ installed: [], skipped: [], failed: [] });
 		expect(calls).toEqual([]);
+	});
+
+	test("resolveEngineCommands falls back from a flag that does not run, and keeps it when nothing else does", () => {
+		const dir = tempDir();
+		const boltzManaged = managedEngineBin(dir, findManagedEngine("boltz")!);
+		const resolved = resolveEngineCommands(dir, { boltz: "/home/me/old-env/bin/boltz", chai1: "/gone/chai-lab" }, (cmd) => cmd === boltzManaged);
+		expect(resolved.boltz).toBe(boltzManaged);
+		expect(resolved.chai1).toBe("/gone/chai-lab");
+	});
+
+	test("Protenix is installed only with Python 3.11, the one version all its pinned packages have wheels for", async () => {
+		const protenix = findManagedEngine("protenix")!;
+		const run = async (command: string) => ({ code: 0, output: command === "python3.11" ? "3.11\n" : "3.12\n" });
+		expect(await choosePython(protenix, { run, probe: (cmd) => cmd === "python3.11" || cmd === "python3" })).toEqual({ python: "python3.11" });
+		const only312 = await choosePython(protenix, { python: "/uv/python3.12", run, probe: () => true });
+		expect("error" in only312 && only312.error).toContain("needs Python 3.11");
 	});
 
 	test("resolveEngineCommands still finds an ESMFold venv from an earlier release", () => {
