@@ -1,9 +1,10 @@
 "use client";
 
-import { SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
+import { OrganizationSwitcher, SignInButton, SignUpButton, UserButton, useAuth } from "@clerk/nextjs";
 import Link from "next/link";
 import { useAccountDialogs } from "./account-dialogs";
 import { Logo, PeopleIcon, ServerIcon, SlidersIcon } from "./icons";
+import { OrgServersPanel } from "./org-servers-panel";
 import { FoldServerPanel, PreferencesPanel } from "./settings-panels";
 import { button } from "./ui";
 
@@ -13,7 +14,19 @@ export function AccountControls({ signedOutSettings = true }: { signedOutSetting
 	if (!isLoaded) return <span className="w-7 h-7" aria-hidden />;
 	if (isSignedIn) {
 		return (
-			<UserButton>
+			<>
+				<OrganizationSwitcher
+					hidePersonal
+					afterSelectOrganizationUrl={() => window.location.pathname}
+					afterCreateOrganizationUrl={() => window.location.pathname}
+				>
+					<OrganizationSwitcher.OrganizationProfilePage label="Fold servers" url="fold-servers" labelIcon={<ServerIcon />}>
+						<OrgServersPanel />
+					</OrganizationSwitcher.OrganizationProfilePage>
+					<OrganizationSwitcher.OrganizationProfilePage label="general" />
+					<OrganizationSwitcher.OrganizationProfilePage label="members" />
+				</OrganizationSwitcher>
+				<UserButton>
 				<UserButton.UserProfilePage label="Preferences" url="preferences" labelIcon={<SlidersIcon />}>
 					<PreferencesPanel />
 				</UserButton.UserProfilePage>
@@ -25,7 +38,8 @@ export function AccountControls({ signedOutSettings = true }: { signedOutSetting
 				<UserButton.MenuItems>
 					<UserButton.Action label="Organization" labelIcon={<PeopleIcon />} onClick={openOrganization} />
 				</UserButton.MenuItems>
-			</UserButton>
+				</UserButton>
+			</>
 		);
 	}
 	return (

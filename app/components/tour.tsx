@@ -131,6 +131,7 @@ type Box = { top: number; left: number; width: number; height: number };
 
 const PAD = 8;
 const GAP = 16;
+const EDGE = 4;
 const CARD_WIDTH = 384;
 
 function placeCard(target: Box | null, card: { width: number; height: number }) {
@@ -149,6 +150,14 @@ function placeCard(target: Box | null, card: { width: number; height: number }) 
 	const above = target.top - GAP - card.height;
 	if (above >= 12) return { left: clampLeft(target.left), top: above };
 	return { left: clampLeft(target.left + target.width - card.width - GAP), top: clampTop(target.top + target.height - card.height - GAP) };
+}
+
+function clampToViewport(rect: DOMRect): Box {
+	const top = Math.max(EDGE, rect.top - PAD);
+	const left = Math.max(EDGE, rect.left - PAD);
+	const bottom = Math.min(window.innerHeight - EDGE, rect.bottom + PAD);
+	const right = Math.min(window.innerWidth - EDGE, rect.right + PAD);
+	return { top, left, width: Math.max(0, right - left), height: Math.max(0, bottom - top) };
 }
 
 export function TourCard({
@@ -175,10 +184,7 @@ export function TourCard({
 		const measure = () => {
 			const element = step.target ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`) : null;
 			const rect = element?.getBoundingClientRect();
-			const hole =
-				rect && rect.width > 0 && rect.height > 0
-					? { top: rect.top - PAD, left: rect.left - PAD, width: rect.width + PAD * 2, height: rect.height + PAD * 2 }
-					: null;
+			const hole = rect && rect.width > 0 && rect.height > 0 ? clampToViewport(rect) : null;
 			const card = cardRef.current?.getBoundingClientRect();
 			setLayout({ hole, card: placeCard(hole, { width: card?.width ?? CARD_WIDTH, height: card?.height ?? 240 }) });
 		};

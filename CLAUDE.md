@@ -17,8 +17,9 @@ servers) and the organization profile (the organization's fold servers).
 `app/components/account-dialogs.tsx` opens them from anywhere with
 `clerk.openUserProfile`/`openOrganizationProfile` and portals the page content
 in itself; the avatar menu and organization switcher declare the same pages as
-children. Clerk's mounted (non-popup) profile components left custom pages
-empty, so do not use them. Preferences are stored in the user's
+children. A custom page listed first is Clerk's root page and only matches
+`/`, so never pass `__experimental_startPath` for it (that leaves the page
+blank); only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 

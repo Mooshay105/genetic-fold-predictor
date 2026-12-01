@@ -143,7 +143,7 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 				return;
 			}
 			clerk.closeOrganizationProfile();
-			clerk.openUserProfile({ customPages: pages.user, __experimental_startPath: `/${page ?? "preferences"}` });
+			clerk.openUserProfile({ customPages: pages.user, ...(page === "fold-servers" ? { __experimental_startPath: "/fold-servers" } : {}) });
 		},
 		[clerk, isSignedIn, pages],
 	);
@@ -158,7 +158,7 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 			return;
 		}
 		clerk.closeUserProfile();
-		clerk.openOrganizationProfile({ customPages: pages.organization, __experimental_startPath: "/fold-servers" });
+		clerk.openOrganizationProfile({ customPages: pages.organization });
 	}, [clerk, isSignedIn, orgId, pages]);
 
 	const close = useCallback(() => {

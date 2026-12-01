@@ -21,7 +21,7 @@ export function FontProvider({ initialFont, children }: { initialFont: Font; chi
 	const setFont = useCallback(
 		async (next: Font) => {
 			setChosen(next);
-			if (user) await user.update({ unsafeMetadata: { ...user.unsafeMetadata, font: next } });
+			if (user) await user.updateMetadata({ unsafeMetadata: { font: next } });
 		},
 		[user],
 	);

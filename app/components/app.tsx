@@ -41,7 +41,7 @@ export function App() {
 	const choose = (experience: Experience, course: Course | null) => {
 		setWelcomed(true);
 		if (course) startTour(course);
-		user?.update({ unsafeMetadata: { ...user.unsafeMetadata, experience } }).catch(() => {});
+		user?.updateMetadata({ unsafeMetadata: { experience } }).catch(() => {});
 	};
 
 	return (
