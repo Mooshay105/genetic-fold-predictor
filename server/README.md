@@ -1,13 +1,14 @@
 # fold-server
 
-A small self-hosted queue that runs [Boltz-2](https://github.com/jwohlwend/boltz)
-on your own computer for [Genetic Fold Predictor](https://genetic-fold-predictor.malcolmjh.com).
+A self-hosted folding queue for [Genetic Fold Predictor](https://genetic-fold-predictor.malcolmjh.com)
+that runs **Boltz-2**, **Boltz-1**, **Chai-1**, **Protenix**, **OpenFold3**, **ESMFold**, and local **AlphaFold3** on your own machine.
 
 When a prediction is too big for NVIDIA's hosted API (more than 12 chains, a
-chain over 4096 residues, or a job that will not finish in time), the site sends
-it to your fold-server instead. Jobs wait in a queue and run one at a time. On
-the site, **My server** lists your jobs, and you can edit any job until it has
-been predicted. Editing a running job restarts it with the new chains.
+chain over 4096 residues, or a job that will not finish in time), uses a
+local-only engine, or must stay private, the site sends it to your fold-server
+instead. Jobs wait in a queue and run across your configured GPU/CPU workers. On
+the site, **Jobs** lists your jobs, and you can edit any job until it has been
+predicted. Editing a running job restarts it with the new chains.
 
 ## Install
 
@@ -16,36 +17,65 @@ curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/
 ```
 
 This downloads the latest full release for Linux or macOS (x64 or arm64), checks its
-SHA-256 and puts `fold-server` in `~/.local/bin`. To install it as a systemd user service that starts at
-boot, pass `--service` and the server options in `FOLD_SERVER_ARGS`:
+SHA-256, puts `fold-server` in `~/.local/bin`, and runs `fold-server engines install`
+to set up isolated Python virtual environments under `~/.local/share/fold-server/engines/`
+for the open-source engines (**Boltz**, **Chai-1**, **Protenix**, **OpenFold3**, and **ESMFold**).
+
+Pass `--no-engines` if you want to skip automatic Python installs and manage your own environments:
+
+```sh
+curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
+```
+
+To install `fold-server` as a systemd user service that starts at boot, pass `--service` and the server options in `FOLD_SERVER_ARGS`:
 
 ```sh
 curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \
-  | FOLD_SERVER_ARGS="--cpu --boltz $HOME/boltz-env/bin/boltz" sh -s -- --service
+  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service
 ```
 
-fold-server needs Boltz to fold anything:
+Use a CUDA GPU if you can: on a CPU (`--cpu`), small proteins take minutes and long
+ones take hours.
+
+## Local engines
+
+`fold-server` automatically discovers engines in this order:
+1. An explicit CLI flag (`--boltz`, `--chai`, `--protenix`, `--openfold3`, `--esmfold`, `--alphafold3`).
+2. The executable on your `PATH`.
+3. The managed virtual environment under `<dataDir>/engines/<engine>/bin/`.
+
+| Engine | Package / Command | Auto-installed | Notes |
+| ------ | ----------------- | -------------- | ----- |
+| **Boltz-2 & Boltz-1** | `boltz` (`boltz`) | Yes | Proteins, DNA, RNA, ligands, affinity (Boltz-2), constraints, templates |
+| **Chai-1** | `chai_lab` (`chai-lab`) | Yes | Proteins, DNA, RNA, ligands, modified residues |
+| **Protenix** | `protenix` (`protenix`) | Yes | Open AlphaFold3 reproduction (proteins, DNA, RNA, ligands) |
+| **OpenFold3** | `openfold3` (`run_openfold`) | Yes | Open AlphaFold3-style complex prediction |
+| **ESMFold** | `fair-esm[esmfold]` (`esm-fold`) | Yes | Fast protein folding without MSA (may require CUDA/`nvcc` to build) |
+| **AlphaFold3** | local runner (`alphafold3`) | No | Requires approved DeepMind weights; pass `--alphafold3 <cmd>` |
+
+Manage engines at any time:
 
 ```sh
-python3 -m venv ~/boltz-env && ~/boltz-env/bin/pip install boltz
+fold-server engines list                 # show which engines are detected
+fold-server engines install              # install all missing open-source engines
+fold-server engines install chai1 boltz  # install specific engines only
 ```
 
-Boltz can lag behind new Python releases; if `pip install boltz` fails, make
-the venv with Python 3.12 (for example `uv venv --python 3.12 ~/boltz-env`). Use
-a CUDA GPU if you can: on a CPU (`--cpu`), small proteins take minutes and long
-ones take hours.
+Each engine is installed into its own isolated virtual environment so conflicting
+PyTorch or dependency versions never interfere. If one optional engine fails to
+build on your machine (for example `fair-esm[esmfold]` without `nvcc`), the rest
+still install normally. Model weights download automatically on first use.
 
 ## Releases and channels
 
 Changes go into a branch and, after review, a pull request into `main`. Every
 merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
-`<next version>-n<k>`: after `0.2.13`, the nightlies are `0.2.14-n1`,
-`0.2.14-n2` and so on. When `main` is ready, a pull request from `main` into
-`prod` publishes the **full** release `0.2.14`, and nightlies go on with
-`0.2.15-n1`. Each release's notes start with the description of the pull
-request it came from, which the site's Settings > Fold servers page shows organization admins
-as the update notice, so write the `main` to `prod` description for the people
-updating.
+`<next version>-n<k>`: for example `0.3.1-n1`, `0.3.1-n2` and so on. When `main`
+is ready, a pull request from `main` into `prod` publishes the **full** release
+`0.3.1`, and nightlies go on with `0.3.2-n1`. Each release's notes start with
+the description of the pull request it came from, which the site's Settings >
+Fold servers page shows organization admins as the update notice, so write the
+`main` to `prod` description for the people updating.
 
 A server follows one channel. `stable` (the default) gets only full releases;
 `nightly` also gets nightly builds, whichever is newer:
@@ -60,15 +90,15 @@ it; `start --channel <name>` also sets it. Settings > Fold servers shows the cha
 
 ## Update
 
-On the site, open **Settings** (as an admin of the organization the server
-belongs to) and press **Update and restart** under the server. It installs the new
-version straight away; if a job is running, it lets that job finish, starts
-nothing new, then restarts into the new version and carries on with the
-queue. Or run `fold-server update` and then restart the server yourself
-(a manual restart puts a running job back in the queue). Running the install script
-again also updates, and it restarts the service if one is running. Updates
-check the download against the release's `SHA256SUMS` and only replace the
-binary once the new one runs.
+On the site, open **Settings > Fold servers** (as an admin of the organization
+the server belongs to) and press **Update and restart** under the server. It
+installs the new version and any missing managed engines; if a job is running,
+it lets that job finish, starts nothing new, then restarts into the new version
+and carries on with the queue. Or run `fold-server update` (add `--no-engines`
+to skip Python engine installs) and restart the server yourself. Running the
+install script again also updates and restarts the service if one is running.
+Updates check the download against the release's `SHA256SUMS` and only replace
+the binary once the new one runs.
 
 ### Emergency updates
 
@@ -112,20 +142,16 @@ organization again afterwards).
 ### Sharing it with an organization
 
 Sign in on the site, create or join an organization, and as an organization
-admin open **Settings** and add the server with a name and its link. Everyone
-in the organization then gets the server in **My server** without pasting
-anything: the site keeps the token and gives each member a ticket that lasts an
-hour, signed with the server's token. The server records the member's name on
-every job they add. Organization admins get admin tickets, so Settings > Fold servers
-shows them each server's version, update notices and **Update and restart**
-button, CPU, RAM and swap use, Boltz's setup, every job with who added it, and
-the recent log. Members can use the server but not manage it.
+admin open **Settings > Fold servers** and add the server with a name and its
+link. Everyone in the organization then gets the server automatically without
+pasting anything: the site keeps the token and gives each member a ticket that
+lasts an hour, signed with the server's token. The server records the member's
+name on every job they add. Organization admins get admin tickets, so Settings >
+Fold servers shows them each server's version, installed engines, update notices
+and **Update and restart** button, CPU, RAM and swap use, every job with who
+added it, and the recent log. Members can use the server but not manage it.
 
 You can still paste the link under **Your fold-server** in Settings > Fold servers yourself, with or without an account.
-
-The status page that used to run on port 8766 is gone; Settings > Fold servers
-replaces it. `--ui-port`, `--ui-host` and `--no-ui` are still accepted so old
-service files keep working, but do nothing.
 
 ### Using it from another device
 
@@ -146,47 +172,56 @@ devices. Allow it in the site's permissions.
 
 ## Commands and options
 
-| Command                           | What it does                                                      |
-| --------------------------------- | ----------------------------------------------------------------- |
-| `fold-server start`               | Start the server and print the link                               |
-| `fold-server link`                | Print the link again                                              |
-| `fold-server jobs`                | List jobs, status, owner, and confidence metrics in the terminal  |
-| `fold-server submit <file>`       | Queue a `.fasta`/`.fa` or Boltz `.yaml` file directly from CLI    |
-| `fold-server cancel <id>`         | Cancel a queued or running job                                    |
-| `fold-server retry <id>`          | Re-queue a failed or cancelled job                                |
-| `fold-server export <id> [out]`   | Export a finished job's reproducible `.zip` bundle                |
-| `fold-server user add <name>`     | Issue a per-user bearer token and shareable connection link       |
-| `fold-server user list`           | List configured lab user names                                    |
-| `fold-server user revoke <name>`  | Revoke a user's bearer token                                      |
-| `fold-server update`              | Install the latest release on your channel (`--channel` switches) |
-| `fold-server token --rotate`      | Make a new admin access token                                     |
+| Command                                | What it does                                                      |
+| -------------------------------------- | ----------------------------------------------------------------- |
+| `fold-server start`                    | Start the server and print the link                               |
+| `fold-server link`                     | Print the link again                                              |
+| `fold-server engines list`             | Show detected and missing local folding engines                   |
+| `fold-server engines install [names]`  | Install missing open-source engines into isolated venvs           |
+| `fold-server jobs`                     | List jobs, status, owner, and confidence metrics in the terminal  |
+| `fold-server submit <file>`            | Queue a `.fasta`/`.fa` or Boltz `.yaml` file (`--model <engine>`) |
+| `fold-server cancel <id>`              | Cancel a queued or running job                                    |
+| `fold-server retry <id>`               | Re-queue a failed or cancelled job                                |
+| `fold-server export <id> [out]`        | Export a finished job's reproducible `.zip` bundle                |
+| `fold-server user add <name>`          | Issue a per-user bearer token and shareable connection link       |
+| `fold-server user list`                | List configured lab user names                                    |
+| `fold-server user revoke <name>`       | Revoke a user's bearer token                                      |
+| `fold-server update`                   | Install the latest release and missing engines (`--no-engines`)   |
+| `fold-server token --rotate`           | Make a new admin access token                                     |
 
-| Option                   | Default                       | Meaning                                                                                   |
-| ------------------------ | ----------------------------- | ----------------------------------------------------------------------------------------- |
-| `--port`                 | `8765`                        | Port for the API the site talks to                                                        |
-| `--host`                 | `127.0.0.1`                   | Address for the API                                                                       |
-| `--no-emergency-updates` | off                           | Do not install emergency releases by themselves                                           |
-| `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                            |
-| `--public-url`           |                               | https URL a tunnel gives the server, used in the link and remembered                      |
-| `--origin`               |                               | Extra site origin allowed by CORS (repeatable)                                            |
-| `--data-dir`             | `~/.local/share/fold-server`  | Where jobs, results and tokens are kept                                                   |
-| `--boltz`                | `boltz`                       | The Boltz command                                                                         |
-| `--cpu`                  | off                           | Run Boltz on the CPU                                                                      |
-| `--gpus`                 |                               | Comma-separated CUDA GPU IDs (e.g. `0,1,2,3`), spawning one worker per GPU                |
-| `--workers`              | `1`                           | Concurrent worker slots when `--gpus` is not specified                                    |
-| `--max-memory`           | `75%`                         | RAM one Boltz job may hold before the rest goes to swap (`6G`, `75%`, or `off`). Linux    |
-| `--msa-server`           | off                           | Build MSAs with the public ColabFold server (sends sequences to a third party)            |
-| `--msa-server-url`       |                               | Private self-hosted ColabFold/MMseqs2 MSA server URL (enables MSAs without leaving LAN)   |
-| `--msa-pairing-strategy` |                               | Boltz MSA pairing strategy (`greedy` or `complete`)                                       |
+| Option                   | Default                        | Meaning                                                                                   |
+| ------------------------ | ------------------------------ | ----------------------------------------------------------------------------------------- |
+| `--port`                 | `8765`                         | Port for the API the site talks to                                                        |
+| `--host`                 | `127.0.0.1`                    | Address for the API                                                                       |
+| `--no-emergency-updates` | off                            | Do not install emergency releases by themselves                                           |
+| `--no-engines`           | off                            | Skip automatic Python engine installs during `update`                                     |
+| `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                             |
+| `--public-url`           |                                | https URL a tunnel gives the server, used in the link and remembered                      |
+| `--origin`               |                                | Extra site origin allowed by CORS (repeatable)                                            |
+| `--data-dir`             | `~/.local/share/fold-server`   | Where jobs, results, tokens, and managed engine venvs are kept                            |
+| `--boltz`                | auto (`boltz`)                 | The `boltz` command for Boltz-2 and Boltz-1                                               |
+| `--chai`                 | auto (`chai-lab`)              | The `chai-lab` command for Chai-1                                                         |
+| `--protenix`             | auto (`protenix`)              | The `protenix` command for Protenix                                                       |
+| `--openfold3`            | auto (`run_openfold`)          | The `run_openfold` command for OpenFold3                                                  |
+| `--esmfold`              | auto (`esm-fold`)              | The `esm-fold` command for ESMFold                                                        |
+| `--alphafold3`           | `alphafold3`                   | Local AlphaFold3 runner command                                                           |
+| `--model`                | `boltz2`                       | Engine for `fold-server submit`                                                           |
+| `--cpu`                  | off                            | Run predictions on the CPU                                                                |
+| `--gpus`                 |                                | Comma-separated CUDA GPU IDs (e.g. `0,1,2,3`), spawning one worker per GPU                |
+| `--workers`              | `1`                            | Concurrent worker slots when `--gpus` is not specified                                    |
+| `--max-memory`           | `75%`                          | RAM one job may hold before the rest goes to swap (`6G`, `75%`, or `off`). Linux          |
+| `--msa-server`           | off                            | Build MSAs with the public ColabFold server (sends sequences to a third party)            |
+| `--msa-server-url`       |                                | Private self-hosted ColabFold/MMseqs2 MSA server URL (enables MSAs without leaving LAN)   |
+| `--msa-pairing-strategy` |                                | Boltz MSA pairing strategy (`greedy` or `complete`)                                       |
 
 Chains can be protein, DNA, RNA, or ligands (SMILES/CCD with optional Boltz-2 binding affinity, cyclic polymers, PTMs, pocket/bond constraints, custom `.a3m`/`.csv` MSAs, and `.cif`/`.pdb` templates). Without `--msa-server` or `--msa-server-url`, protein chains without a custom MSA run in single-sequence mode.
 
-On Linux, each Boltz job runs in its own systemd user scope with
-its RAM capped at `--max-memory`. A job that needs more is not stopped: the
-memory over the cap is moved to swap, so big inputs still finish, only slower,
-and the rest of the machine keeps its RAM. If swap is full or missing, only
-that job is killed and marked failed; fold-server keeps running. To fold very
-long chains, give the machine a large swap file, for example:
+On Linux, each job runs in its own systemd user scope with its RAM capped at
+`--max-memory`. A job that needs more is not stopped: the memory over the cap is
+moved to swap, so big inputs still finish, only slower, and the rest of the
+machine keeps its RAM. If swap is full or missing, only that job is killed and
+marked failed; fold-server keeps running. To fold very long chains, give the
+machine a large swap file, for example:
 
 ```sh
 sudo fallocate -l 32G /swapfile.fold && sudo chmod 600 /swapfile.fold
@@ -223,11 +258,11 @@ Every `/api` request needs `Authorization: Bearer <token>` (admin token or a use
 
 | Method   | Path                        | Does                                                                                     |
 | -------- | --------------------------- | ---------------------------------------------------------------------------------------- |
-| `GET`    | `/api/info`                 | Version, queue size, worker/GPU count, MSA privacy mode, authenticated user              |
-| `GET`    | `/api/jobs`                 | All jobs, newest first (with live `progress`, `owner`, and confidence `summary`)         |
-| `POST`   | `/api/jobs`                 | Queue `{ name, chains, options?, constraints?, templates? }`                             |
+| `GET`    | `/api/info`                 | Version, installed `engines`, queue size, worker/GPU count, MSA posture, current user    |
+| `GET`    | `/api/jobs`                 | All jobs, newest first (with `model`, live `progress`, `owner`, and confidence `summary`)|
+| `POST`   | `/api/jobs`                 | Queue `{ name, chains, model?, options?, constraints?, templates? }`                     |
 | `GET`    | `/api/jobs/:id`             | One job                                                                                  |
-| `PATCH`  | `/api/jobs/:id`             | Edit `{ name?, chains?, options?, constraints?, templates? }`; `409` once done           |
+| `PATCH`  | `/api/jobs/:id`             | Edit `{ name?, chains?, model?, options?, constraints?, templates? }`; `409` once done   |
 | `POST`   | `/api/jobs/:id/cancel`      | Cancel a queued or running job                                                           |
 | `POST`   | `/api/jobs/:id/retry`       | Re-queue a failed or cancelled job                                                       |
 | `DELETE` | `/api/jobs/:id`             | Delete, stopping it if it is running                                                     |
@@ -237,9 +272,9 @@ Every `/api` request needs `Authorization: Bearer <token>` (admin token or a use
 ## Development
 
 The code lives in `server/src` and shares its request types and validation with
-the site through `utils/fold-server-api.ts`. Its tests run with the rest of the
-project (`bun run test` at the repo root) and use a fake runner, so they never
-start Boltz.
+the site through `utils/fold-server-api.ts` and `utils/models.ts`. Its tests run
+with the rest of the project (`bun run test` at the repo root) and use stubbed
+runners, so they never start real folding models.
 
 To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
 `bun run build` writes `dist/fold-server` for this machine. Releases come from

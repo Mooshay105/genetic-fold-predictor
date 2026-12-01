@@ -22,11 +22,11 @@ const STEPS = [
 	},
 	{
 		title: "Press Predict",
-		body: "Boltz-2 or OpenFold3 runs on NVIDIA's hosted API. Jobs too big for it, or that must stay private, run on a fold-server you host.",
+		body: "Run Boltz-2 or OpenFold3 with NVIDIA MSA Search in the cloud, or route jobs to Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 on your own fold-server.",
 	},
 	{
-		title: "Check how sure it is",
-		body: "Colour by pLDDT, read the PAE map, superpose a known structure and measure distances between atoms.",
+		title: "Inspect or design",
+		body: "Colour by pLDDT, read the PAE map, superpose known PDBs, or generate new backbones and sequences with RFdiffusion, ProteinMPNN, and RFD4-Proteina.",
 	},
 ];
 
@@ -34,19 +34,19 @@ const STEPS = [
 const FEATURES = [
 	{
 		title: "Complexes, not only single chains",
-		body: "Fold proteins, DNA, RNA and ligands together, with copies, cyclic peptides, modified residues and predicted binding affinity.",
+		body: "Fold proteins, DNA, RNA and ligands together, with copies, cyclic peptides, modified residues, pocket constraints, and predicted binding affinity.",
 	},
 	{
-		title: "Your lab's own GPU",
-		body: "fold-server is a small program that runs Boltz on your own machine. Share it with your organization; members get access without ever seeing its key.",
+		title: "Generative protein design",
+		body: "Design de novo backbones with RFdiffusion, inverse-fold sequences with ProteinMPNN, or co-design structure and sequence with RFD4-Proteina, then fold to validate.",
 	},
 	{
-		title: "Screens in one go",
-		body: "Point-mutation scans, multi-FASTA batches and CSV ligand screens each queue as separate jobs and export their metrics as a table.",
+		title: "Multi-engine fold-server on your GPU",
+		body: "fold-server installs and runs Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, and ESMFold in isolated venvs on your own machine, shared safely across your organization.",
 	},
 	{
-		title: "Results you can reproduce",
-		body: "Every run downloads as one bundle: all ranked models, confidence scores, the PAE matrix, the Boltz input and the exact settings used.",
+		title: "Screens and reproducible bundles",
+		body: "Queue point-mutation scans, multi-FASTA batches, and CSV ligand screens, then download every run as a ZIP with ranked models, confidence scores, PAE, and exact settings.",
 	},
 ];
 
@@ -94,6 +94,9 @@ export function Marketing() {
 					Genetic Fold Predictor
 				</Link>
 				<div className="ml-auto flex flex-row flex-wrap items-center gap-2">
+					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10">
+						Docs
+					</Link>
 					<AccountControls signedOutSettings={false} />
 					<Link href="/workbench" className={primaryButton}>
 						Try it without an account
@@ -110,8 +113,8 @@ export function Marketing() {
 							See the shape.
 						</h1>
 						<p className="text-lg sm:text-xl text-secondary-font-color max-w-[34rem]">
-							Paste a protein, DNA or RNA sequence and get its predicted 3D structure in a few minutes, from Boltz-2 or
-							OpenFold3. Free to try, no account needed.
+							Fold proteins, DNA, RNA, and ligands with Boltz-2, OpenFold3, Chai-1, Protenix, or ESMFold — or design new
+							proteins with RFdiffusion, ProteinMPNN, and RFD4-Proteina. Free to try, no account needed.
 						</p>
 						<div className="flex flex-row flex-wrap gap-3">
 							<Link href="/workbench" className={`${primaryButton} text-lg px-5 py-2.5`}>
@@ -179,6 +182,9 @@ export function Marketing() {
 			</main>
 
 			<footer className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 flex flex-row flex-wrap gap-x-6 gap-y-2 text-secondary-font-color text-sm">
+				<Link href="/docs" className="underline hover:text-font-color">
+					Docs
+				</Link>
 				<Link href="/credits" className="underline hover:text-font-color">
 					Credits
 				</Link>
