@@ -232,7 +232,7 @@ export function ChainList({ p }: { p: Predictor }) {
 					<li key={index} className="flex flex-col gap-1">
 						<div className="flex flex-row gap-1.5 items-center">
 							<span
-								className="w-7 h-7 shrink-0 rounded-full border border-line flex items-center justify-center font-bold text-sm"
+								className={`w-7 h-7 shrink-0 rounded-full border border-line flex items-center justify-center font-bold text-sm ${p.loading ? "opacity-40" : ""}`}
 								title={`Chain ${input.id}`}
 							>
 								{input.id}

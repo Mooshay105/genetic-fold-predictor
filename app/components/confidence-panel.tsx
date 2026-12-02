@@ -123,8 +123,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 					<button
 						type="button"
 						onClick={() => toggleTab("pae")}
-						disabled={!hasPae}
-						title={hasPae ? "Inspect 2D PAE matrix" : "PAE matrix not returned by this prediction backend"}
+						title={hasPae ? "Inspect 2D PAE matrix" : "This prediction has no PAE matrix"}
 						className={btnClass(tab === "pae")}
 					>
 						PAE
@@ -148,6 +147,14 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 					onToggleChain={p.toggleChainVisibility}
 					onSelectResidue={(sel) => p.setHighlight(sel)}
 				/>
+			)}
+
+			{tab === "pae" && !hasPae && (
+				<p className="text-secondary-font-color">
+					{p.provenance?.backend === "nvidia-cloud"
+						? "NVIDIA's hosted Boltz-2 does not return a PAE matrix, so there is none to show for this job."
+						: "This prediction did not include a PAE matrix."}
+				</p>
 			)}
 
 			{tab === "pae" && hasPae && conf?.pae && (

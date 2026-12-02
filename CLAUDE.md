@@ -1,8 +1,8 @@
 # Genetic Fold Predictor
 
 Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
-sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 (default, returns mmCIF) or OpenFold3
-(returns PDB) API (`utils/actions.ts`, a server action, polling NVCF while a
+sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 API (returns mmCIF; OpenFold3 runs only on
+fold-server) (`utils/actions.ts`, a server action, polling NVCF while a
 job is queued; `app/page.tsx` sets `maxDuration = 300` for it) and renders the
 result with 3Dmol.js in the browser. Signed-out visitors get a marketing page
 at `/` (`app/components/marketing.tsx`) and use the app without an account at
@@ -23,6 +23,12 @@ root page and only matches `/`, so never pass `__experimental_startPath` for
 it; only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
+
+The Help menu shows the site's version: `/api/version` matches the deployed
+commit (`VERCEL_GIT_COMMIT_SHA`, inlined into the client as `BUILD_COMMIT` by
+`next.config.ts`) to the fold-server release built from it
+(`utils/site-version.ts`), and after an NVIDIA job finishes the workbench asks
+the user to refresh when a newer deployment is live.
 
 Analytics use PostHog (US cloud) from the browser (`app/components/analytics.tsx`,
 helpers in `utils/analytics.ts`), only when `NEXT_PUBLIC_POSTHOG_KEY` is set.

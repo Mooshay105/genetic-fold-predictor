@@ -39,7 +39,7 @@ describe("models catalog", () => {
 		expect(isPredictionModel(42)).toBe(false);
 
 		expect(isCloudModel("boltz2")).toBe(true);
-		expect(isCloudModel("openfold3")).toBe(true);
+		expect(isCloudModel("openfold3")).toBe(false);
 		expect(isCloudModel("chai1")).toBe(false);
 		expect(isCloudModel("esmfold")).toBe(false);
 

@@ -85,6 +85,7 @@ import {
 } from "./molecule-viewer";
 import { useFoldServer } from "./use-fold-server";
 import { useLocalOnly } from "./use-local-only";
+import { useSiteVersion } from "./use-site-version";
 
 /** The sequence being typed into the "add chain" row. */
 export type Draft = {
@@ -234,6 +235,8 @@ export function usePredictor() {
 	const runTokenRef = useRef(0);
 
 	const server = useFoldServer();
+	const site = useSiteVersion();
+	const checkForSiteUpdate = site.checkForUpdate;
 	const [localOnly, setLocalOnly] = useLocalOnly();
 	const history = useSyncExternalStore(subscribeHistory, readHistorySnapshot, () => EMPTY_HISTORY);
 
@@ -673,6 +676,7 @@ export function usePredictor() {
 				};
 				appendRunHistory(readHistorySnapshot(), record);
 				notifyHistory();
+				void checkForSiteUpdate();
 			} else {
 				await fallBack(
 					`NVIDIA's API could not predict it: ${result.message} `,
@@ -698,6 +702,7 @@ export function usePredictor() {
 		options,
 		constraints,
 		loadModelsResult,
+		checkForSiteUpdate,
 		name,
 	]);
 
@@ -1089,6 +1094,7 @@ export function usePredictor() {
 		localOnly,
 		setLocalOnly,
 		history,
+		site,
 		openHistoryRun,
 		removeHistoryRun,
 		addDraft,

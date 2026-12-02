@@ -123,25 +123,6 @@ test("sends ligands, affinity, cyclic, modifications, constraints and inference 
 	expect(body).not.toHaveProperty("seed");
 });
 
-test("sends molecules to OpenFold3 and returns the PDB structure", async () => {
-	const calls = stubFetch([
-		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1 N MET A 1", ptm: 0.88 }] }] })),
-	]);
-
-	const result = await predictStructure("openfold3", [protein]);
-
-	expect(result.ok).toBe(true);
-	if (result.ok) {
-		expect(result.structure).toEqual({ text: "ATOM 1 N MET A 1", format: "pdb" });
-		expect(result.confidence?.ptm).toBe(0.88);
-		expect(result.provenance?.model).toBe("openfold3");
-	}
-	expect(calls[0].url).toContain("openfold3/predict");
-	const body = JSON.parse(calls[0].init?.body as string);
-	expect(body.inputs[0].molecules).toEqual([protein]);
-	expect(body.inputs[0].output_format).toBe("pdb");
-});
-
 test("polls the NVCF status endpoint while the job is queued", async () => {
 	const calls = stubFetch([
 		new Response(null, { status: 202, headers: { "nvcf-reqid": "job-1" } }),
@@ -344,21 +325,13 @@ test("shortens long details and explains unknown statuses", async () => {
 test("does not repeat a detail that the friendly message already says", async () => {
 	stubFetch([new Response("", { status: 429 })]);
 
-	const result = await predictStructure("openfold3", [protein]);
+	const result = await predictStructure("boltz2", [protein]);
 
 	expect(result).toEqual({
 		ok: false,
 		status: 429,
 		message: "Too many requests to NVIDIA right now. Wait a moment and try again.",
 	});
-});
-
-test("reports an OpenFold3 response with an empty structure", async () => {
-	stubFetch([new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "" }] }] }))]);
-
-	const result = await predictStructure("openfold3", [protein]);
-
-	expect(result).toMatchObject({ ok: false, status: 200 });
 });
 
 test("rejects non-array or malformed prediction inputs without calling NVIDIA", async () => {
@@ -374,7 +347,6 @@ test("rejects non-array or malformed prediction inputs without calling NVIDIA", 
 test("rebuilds inputs so caller-supplied msa and extra fields do not reach NVIDIA", async () => {
 	const calls = stubFetch([
 		new Response(JSON.stringify({ structures: [{ structure: "data_model" }] })),
-		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1" }] }] })),
 	]);
 	const forgedProtein = {
 		type: "protein",
@@ -394,10 +366,8 @@ test("rebuilds inputs so caller-supplied msa and extra fields do not reach NVIDI
 	} as unknown as PredictionInput;
 
 	const boltz = await predictStructure("boltz2", [forgedProtein, forgedDna]);
-	const openfold = await predictStructure("openfold3", [forgedProtein, forgedDna]);
 
 	expect(boltz.ok).toBe(true);
-	expect(openfold.ok).toBe(true);
 	const boltzBody = JSON.parse(calls[0].init?.body as string);
 	expect(boltzBody.polymers).toEqual([
 		{
@@ -407,17 +377,6 @@ test("rebuilds inputs so caller-supplied msa and extra fields do not reach NVIDI
 			msa: { main_db: { csv: { alignment: "key,sequence\n-1,MGREE", format: "csv" } } },
 		},
 		{ id: "B", molecule_type: "dna", sequence: "ACGT" },
-	]);
-	const openfoldBody = JSON.parse(calls[1].init?.body as string);
-	expect(openfoldBody.inputs[0].molecules).toEqual([
-		{
-			type: "protein",
-			sequence: "MGREE",
-			id: "A",
-			msa: { main_db: { csv: { alignment: "key,sequence\n-1,MGREE", format: "csv" } } },
-			output_format: "pdb",
-		},
-		{ type: "dna", sequence: "ACGT", id: "B", output_format: "pdb" },
 	]);
 });
 
@@ -436,7 +395,7 @@ test("rejects inputs that exceed NVIDIA API limits, are too short, or have inval
 	expect(await predictStructure("boltz2", tooMany)).toMatchObject({ ok: false, status: 400 });
 	expect(await predictStructure("boltz2", tooLong)).toMatchObject({ ok: false, status: 400 });
 	expect(await predictStructure("boltz2", tooShort)).toMatchObject({ ok: false, status: 400 });
-	expect(await predictStructure("openfold3", badResidues)).toMatchObject({ ok: false, status: 400 });
+	expect(await predictStructure("boltz2", badResidues)).toMatchObject({ ok: false, status: 400 });
 	expect(calls).toHaveLength(0);
 });
 
@@ -468,7 +427,7 @@ test("uses NVIDIA BioNeMo MSA Search when msaMode is nvidia and caches identical
 	});
 });
 
-test("caps NVIDIA MSA Search alignments to 3 databases for OpenFold3", async () => {
+test("caps NVIDIA MSA Search alignments to 3 databases", async () => {
 	const calls = stubFetch([
 		new Response(
 			JSON.stringify({
@@ -480,14 +439,14 @@ test("caps NVIDIA MSA Search alignments to 3 databases for OpenFold3", async () 
 				},
 			}),
 		),
-		new Response(JSON.stringify({ outputs: [{ structures_with_scores: [{ structure: "ATOM 1 N MET A 1", ptm: 0.9 }] }] })),
+		new Response(JSON.stringify({ structures: [{ structure: "data_model" }] })),
 	]);
 
-	const result = await predictStructure("openfold3", [protein], { msaMode: "nvidia" });
+	const result = await predictStructure("boltz2", [protein], { msaMode: "nvidia" });
 
 	expect(result.ok).toBe(true);
-	const openfoldBody = JSON.parse(calls[1].init?.body as string);
-	const msaKeys = Object.keys(openfoldBody.inputs[0].molecules[0].msa);
+	const boltzBody = JSON.parse(calls[1].init?.body as string);
+	const msaKeys = Object.keys(boltzBody.polymers[0].msa);
 	expect(msaKeys).toHaveLength(3);
 	expect(msaKeys).toContain("uniref30_2302");
 	expect(msaKeys).toContain("colabfold_envdb_202108");
@@ -498,6 +457,7 @@ test("caps NVIDIA MSA Search alignments to 3 databases for OpenFold3", async () 
 test("rejects local-only models without calling NVIDIA", async () => {
 	const calls = stubFetch([]);
 	expect(await predictStructure("chai1", [protein])).toMatchObject({ ok: false, status: 400 });
+	expect(await predictStructure("openfold3", [protein])).toMatchObject({ ok: false, status: 400 });
 	expect(await predictStructure("esmfold", [protein])).toMatchObject({ ok: false, status: 400 });
 	expect(calls).toHaveLength(0);
 });

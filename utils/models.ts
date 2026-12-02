@@ -11,7 +11,7 @@ export type PredictionModel =
 	| "alphafold3";
 
 /** Structure prediction models hosted on NVIDIA's BioNeMo API. */
-export type CloudModel = "boltz2" | "openfold3";
+export type CloudModel = "boltz2";
 
 /** Local structure prediction engines supported by `fold-server`. */
 export type LocalEngine = "boltz2" | "boltz1" | "chai1" | "protenix" | "openfold3" | "esmfold" | "alphafold3";
@@ -47,10 +47,7 @@ export type ModelSpec = {
 };
 
 /** Ordered list of all cloud structure prediction models. */
-export const CLOUD_MODELS: readonly CloudModel[] = [
-	"boltz2",
-	"openfold3",
-];
+export const CLOUD_MODELS: readonly CloudModel[] = ["boltz2"];
 
 /** Ordered list of all local `fold-server` prediction engines. */
 export const LOCAL_ENGINES: readonly LocalEngine[] = [
@@ -66,10 +63,10 @@ export const LOCAL_ENGINES: readonly LocalEngine[] = [
 /** Ordered list of all prediction models shown in the app. */
 export const ALL_PREDICTION_MODELS: readonly PredictionModel[] = [
 	"boltz2",
-	"openfold3",
 	"boltz1",
 	"chai1",
 	"protenix",
+	"openfold3",
 	"esmfold",
 	"alphafold3",
 ];
@@ -88,8 +85,8 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 	openfold3: {
 		id: "openfold3",
 		label: "OpenFold3",
-		description: "Open AlphaFold3-style biomolecular complex prediction.",
-		backends: ["nvidia-cloud", "fold-server"],
+		description: "Open AlphaFold3-style biomolecular complex prediction on your local fold-server.",
+		backends: ["fold-server"],
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "pdb",
