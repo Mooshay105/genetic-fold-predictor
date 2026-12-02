@@ -86,7 +86,7 @@ function escape(text: string): string {
 /**
  * Picks the version of a build. The next full version is one more than the
  * highest released patch for the `major.minor` in `package.json`, starting at
- * 1, so versions never skip. A full release from `prod` gets that version,
+ * 0, so versions never skip. A full release from `prod` gets that version,
  * such as `0.2.14`. A nightly build from `main` gets `<next full version>-n<k>`,
  * where `k` is one more than the last nightly on the way to that version, such
  * as `0.2.14-n2`; after `0.2.14` ships, nightlies go on with `0.2.15-n1`.
@@ -111,16 +111,16 @@ export function planRelease(packageVersion: string, tags: TagRef[], commit: stri
 		const tag = `${TAG_PREFIX}${existing.version}`;
 		return { version: existing.version, channel, existingTag: tag, publish: false, skipReason: `${commit} is already released as ${tag}` };
 	}
-	const highest = (pattern: RegExp) => {
+	const highest = (pattern: RegExp, none: number) => {
 		const found = versions.flatMap((tag) => {
 			const match = tag.version.match(pattern);
 			return match ? [Number(match[1])] : [];
 		});
-		return found.length === 0 ? 0 : Math.max(...found);
+		return found.length === 0 ? none : Math.max(...found);
 	};
 	const [major = "0", minor = "0"] = packageVersion.split(".");
-	const full = `${major}.${minor}.${highest(new RegExp(`^${escape(`${major}.${minor}.`)}(\\d+)$`)) + 1}`;
-	const version = channel === "stable" ? full : `${full}-n${highest(new RegExp(`^${escape(full)}-n(\\d+)$`)) + 1}`;
+	const full = `${major}.${minor}.${highest(new RegExp(`^${escape(`${major}.${minor}.`)}(\\d+)$`), -1) + 1}`;
+	const version = channel === "stable" ? full : `${full}-n${highest(new RegExp(`^${escape(full)}-n(\\d+)$`), 0) + 1}`;
 	const skipReason =
 		branch !== NIGHTLY_BRANCH && branch !== STABLE_BRANCH
 			? `${branch} is not ${NIGHTLY_BRANCH} or ${STABLE_BRANCH}, so nothing is released from it`
