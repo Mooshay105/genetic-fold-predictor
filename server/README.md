@@ -105,9 +105,10 @@ job's error shows the engine's own output.
 
 Changes go into a branch and, after review, a pull request into `main`. Every
 merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
-`<next version>-n<k>`: for example `0.3.1-n1`, `0.3.1-n2` and so on. When `main`
+`<next version>-n<k>`: for example `1.0.0-n1`, `1.0.0-n2` and so on. When `main`
 is ready, a pull request from `main` into `prod` publishes the **full** release
-`0.3.1`, and nightlies go on with `0.3.2-n1`. Each release's notes start with
+`1.0.0`, and nightlies go on with `1.0.1-n1`. A new major or minor version
+starts at patch 0. Each release's notes start with
 the description of the pull request it came from, which the site's Settings >
 Fold servers page shows organization admins as the update notice, so write the
 `main` to `prod` description for the people updating.
