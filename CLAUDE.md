@@ -89,7 +89,7 @@ builds fold-server for Linux and macOS and publishes a GitHub release with
 `install.sh` and `SHA256SUMS`: on every push to `main` a nightly prerelease
 tagged `fold-server-v<major>.<minor>.<n>-n<k>` (such as `0.2.14-n2`), and on
 every push to `prod` a full release `fold-server-v<major>.<minor>.<n>`, where
-`n` is one more than the last full release for that `major.minor` and `k` one
+`n` is one more than the last full release for that `major.minor` (0 for the first, such as `1.0.0`) and `k` one
 more than the last nightly for that `n` (`server/src/release.ts`), so numbers
 never skip. A commit that already has a release on its channel is not published
 again, and only the current tip of `main` or `prod` is ever published (a re-run
