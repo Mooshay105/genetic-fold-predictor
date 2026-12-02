@@ -39,7 +39,7 @@ describe("models catalog", () => {
 		expect(isPredictionModel(42)).toBe(false);
 
 		expect(isCloudModel("boltz2")).toBe(true);
-		expect(isCloudModel("openfold3")).toBe(true);
+		expect(isCloudModel("openfold3")).toBe(false);
 		expect(isCloudModel("chai1")).toBe(false);
 		expect(isCloudModel("esmfold")).toBe(false);
 
@@ -71,9 +71,10 @@ describe("models catalog", () => {
 		expect(validateChainsForModel("boltz2", [ccd])).toBeNull();
 	});
 
-	test("engineInstallHint points hand-installed engines at their flags", () => {
+	test("engineInstallHint points AlphaFold3 at its steps and the rest at engines install", () => {
 		expect(engineInstallHint("chai1")).toContain("fold-server engines install");
-		expect(engineInstallHint("esmfold")).toContain("--esmfold");
+		expect(engineInstallHint("esmfold")).toContain("fold-server engines install");
+		expect(engineInstallHint("alphafold3")).toContain("fold-server engines alphafold3");
 		expect(engineInstallHint("alphafold3")).toContain("--alphafold3");
 		expect(engineInstallHint("alphafold3")).toContain("by hand");
 	});

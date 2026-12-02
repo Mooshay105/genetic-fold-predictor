@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAccountDialogs } from "./account-dialogs";
+import { ConsentChoice } from "./analytics";
 import { useFont } from "./font";
 import { OrgServersPanel } from "./org-servers-panel";
 import { ExperienceChoices } from "./tour";
@@ -79,6 +80,13 @@ export function PreferencesPanel() {
 				</div>
 			</Section>
 
+			<Section title="Usage analytics" description="Whether PostHog may set a cookie to count your visits.">
+				<ConsentChoice />
+				<Link href="/privacy" onClick={close} className="underline text-secondary-font-color hover:text-font-color self-start">
+					Privacy policy
+				</Link>
+			</Section>
+
 			{user && (
 				<Section
 					title="Guidance"
@@ -112,6 +120,7 @@ export function FoldServerPanel() {
 	const [localOnly, setLocalOnly] = useLocalOnly();
 	const [link, setLink] = useState("");
 	const { isSignedIn } = useUser();
+	const { close } = useAccountDialogs();
 
 	return (
 		<div className="flex flex-col">
@@ -179,7 +188,7 @@ export function FoldServerPanel() {
 						</label>
 						<p className="text-secondary-font-color text-sm">
 							No server yet?{" "}
-							<Link href="/docs#install" className="underline hover:text-font-color">
+							<Link href="/docs#install" onClick={close} className="underline hover:text-font-color">
 								Read the setup guide
 							</Link>
 							.

@@ -59,10 +59,14 @@ test("compares patches as numbers, not text", () => {
 	expect(planRelease("0.2.0", tags, "d", "prod", "d").version).toBe("0.2.11");
 });
 
-test("starts a new minor at 1, above the package version source builds report", () => {
-	expect(planRelease("0.3.0", [tag("0.2.7", "a")], "b", "prod", "b").version).toBe("0.3.1");
-	expect(planRelease("0.3.0", [tag("0.2.7", "a")], "b", "main", "b").version).toBe("0.3.1-n1");
-	expect(planRelease("0.2.0", [], "a", "prod", "a").version).toBe("0.2.1");
+test("starts a new major or minor at patch 0", () => {
+	expect(planRelease("1.0.0", [tag("0.3.4", "a"), tag("0.3.5-n5", "b")], "c", "prod", "c").version).toBe("1.0.0");
+	expect(planRelease("1.0.0", [tag("0.3.4", "a"), tag("0.3.5-n5", "b")], "c", "main", "c").version).toBe("1.0.0-n1");
+	expect(planRelease("1.0.0", [tag("1.0.0-n1", "a"), tag("1.0.0-n2", "b")], "c", "main", "c").version).toBe("1.0.0-n3");
+	expect(planRelease("1.0.0", [tag("1.0.0-n2", "b")], "c", "prod", "c").version).toBe("1.0.0");
+	expect(planRelease("1.0.0", [tag("1.0.0", "a")], "b", "main", "b").version).toBe("1.0.1-n1");
+	expect(planRelease("1.0.0", [tag("1.0.0", "a")], "b", "prod", "b").version).toBe("1.0.1");
+	expect(planRelease("0.2.0", [], "a", "prod", "a").version).toBe("0.2.0");
 });
 
 test("keeps the version of a commit that is already released on its channel, so re-runs publish nothing", () => {
@@ -89,7 +93,7 @@ test("never publishes a commit that is no longer the tip of its branch", () => {
 
 test("never publishes from a branch other than main or prod", () => {
 	const plan = planRelease("0.2.0", [], "a", "feat/x", "a");
-	expect(plan).toMatchObject({ version: "0.2.1-n1", publish: false });
+	expect(plan).toMatchObject({ version: "0.2.0-n1", publish: false });
 	expect(plan.skipReason).toContain("feat/x is not main or prod");
 });
 

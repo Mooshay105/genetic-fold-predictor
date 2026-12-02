@@ -24,12 +24,12 @@ const CREDITS: { heading: string; intro: string; items: Credit[] }[] = [
 		intro: "The models that turn sequences into 3D structures.",
 		items: [
 			{ name: "Boltz-2 & Boltz-1", by: "MIT and Recursion", role: "Default complex folding for proteins, DNA, RNA, ligands, and binding affinity", url: "https://github.com/jwohlwend/boltz" },
-			{ name: "OpenFold3", by: "AlQuraishi Lab & OpenFold Consortium", role: "Open AlphaFold3-style complex prediction in the cloud and locally", url: "https://github.com/aqlaboratory/openfold-3" },
+			{ name: "OpenFold3", by: "AlQuraishi Lab & OpenFold Consortium", role: "Open AlphaFold3-style complex prediction on fold-server", url: "https://github.com/aqlaboratory/openfold-3" },
 			{ name: "Chai-1", by: "Chai Discovery (Apache 2.0)", role: "Local multi-modal folding for proteins, nucleic acids, and ligands", url: "https://github.com/chaidiscovery/chai-lab" },
 			{ name: "Protenix", by: "ByteDance AML AI4Science (Apache 2.0)", role: "Open AlphaFold3 reproduction on local fold-server", url: "https://github.com/bytedance/Protenix" },
 			{ name: "ESMFold", by: "Meta Fundamental AI Research", role: "Fast single-sequence language-model protein folding on local fold-server", url: "https://github.com/facebookresearch/esm" },
 			{ name: "AlphaFold 3", by: "Google DeepMind", role: "Optional local runner on fold-server with approved DeepMind weights", url: "https://github.com/google-deepmind/alphafold3" },
-			{ name: "NVIDIA BioNeMo", by: "NVIDIA", role: "Cloud hosting for Boltz-2, OpenFold3, MSA Search, and protein design NIMs", url: "https://www.nvidia.com/en-us/clara/bionemo/" },
+			{ name: "NVIDIA BioNeMo", by: "NVIDIA", role: "Cloud hosting for Boltz-2, MSA Search, and protein design NIMs", url: "https://www.nvidia.com/en-us/clara/bionemo/" },
 			{ name: "ColabFold MMseqs2", by: "Steinegger and Mirdita labs", role: "Builds multiple sequence alignments", url: "https://colabfold.mmseqs.com" },
 		],
 	},
@@ -61,6 +61,7 @@ const CREDITS: { heading: string; intro: string; items: Credit[] }[] = [
 			{ name: "Bun", by: "Oven, Anthropic", role: "Runs the build and fold-server", url: "https://bun.sh" },
 			{ name: "Clerk", by: "Clerk Inc", role: "Accounts and organizations", url: "https://clerk.com" },
 			{ name: "Vercel", by: "Vercel", role: "Hosting", url: "https://vercel.com" },
+			{ name: "PostHog", by: "PostHog Inc", role: "Counts visits, with your consent", url: "https://posthog.com" },
 		],
 	},
 	{

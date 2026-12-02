@@ -3,13 +3,15 @@ import type { Metadata } from "next";
 import { cookies } from "next/headers";
 import Script from "next/script";
 import { AccountDialogsProvider } from "./components/account-dialogs";
+import { AnalyticsProvider } from "./components/analytics";
 import { FontProvider } from "./components/font";
+import { CONSENT_COOKIE, parseConsent } from "@/utils/analytics";
 import { DEFAULT_FONT, FONT_COOKIE, parseFont } from "@/utils/preferences";
 import "./styles.css";
 
 export const metadata: Metadata = {
 	title: "Genetic Fold Predictor",
-	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 or OpenFold3.",
+	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 and more models.",
 };
 
 /** Clerk's sign-in and settings screens, drawn in the site's black and white and its chosen font. */
@@ -40,7 +42,9 @@ export default async function RootLayout({
 }: Readonly<{
 	children: React.ReactNode;
 }>) {
-	const font = parseFont((await cookies()).get(FONT_COOKIE)?.value) ?? DEFAULT_FONT;
+	const jar = await cookies();
+	const font = parseFont(jar.get(FONT_COOKIE)?.value) ?? DEFAULT_FONT;
+	const consent = parseConsent(jar.get(CONSENT_COOKIE)?.value);
 
 	return (
 		<html lang="en" data-font={font}>
@@ -54,9 +58,11 @@ export default async function RootLayout({
 			</head>
 			<body className="text-font-color bg-background">
 				<ClerkProvider appearance={CLERK_APPEARANCE} signInFallbackRedirectUrl="/" signUpFallbackRedirectUrl="/">
-					<FontProvider initialFont={font}>
-						<AccountDialogsProvider>{children}</AccountDialogsProvider>
-					</FontProvider>
+					<AnalyticsProvider initialConsent={consent}>
+						<FontProvider initialFont={font}>
+							<AccountDialogsProvider>{children}</AccountDialogsProvider>
+						</FontProvider>
+					</AnalyticsProvider>
 				</ClerkProvider>
 				<Script
 					src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"

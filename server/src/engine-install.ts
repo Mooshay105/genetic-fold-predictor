@@ -1,11 +1,14 @@
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { totalmem } from "node:os";
 import { join } from "node:path";
 import { canRun } from "./config";
 import { DEFAULT_ENGINE_COMMANDS, EngineCommands } from "./engines";
+import { ESMFOLD_HF_BIN, esmfoldWrapperScript } from "./esmfold-wrapper";
+import { ensureUv, uvManagedPython } from "./uv";
 
-/** Keys in `EngineCommands` that `fold-server` can install into its own virtual environments. ESMFold needs a matching OpenFold build and a CUDA compiler, so it is installed by hand. */
-export type ManagedEngineKey = Exclude<keyof EngineCommands, "alphafold3" | "esmfold">;
+/** Keys in `EngineCommands` that `fold-server` can install into its own virtual environments. AlphaFold3 needs weights only Google DeepMind hands out, so it is set up by hand. */
+export type ManagedEngineKey = Exclude<keyof EngineCommands, "alphafold3">;
 
 /** Installation specification for one PyPI-managed local folding engine. */
 export type ManagedEngineSpec = {
@@ -19,6 +22,14 @@ export type ManagedEngineSpec = {
 	packages: readonly string[];
 	/** Python versions (`major.minor`) the engine's published requirements support, best first. */
 	pythons: readonly string[];
+	/** Builds a script written to the venv's `bin/<bin>` after `pip install`, given the venv's Python path, for engines whose package has no command of its own. */
+	script?: (python: string) => string;
+	/** Commands from earlier installs of the same engine, on `PATH` or in the venv's `bin/`, that count as already installed. */
+	legacyBins?: readonly string[];
+	/** Smallest total RAM, in bytes, for the engine to be offered at the install prompt. */
+	minMemoryBytes?: number;
+	/** Extra note shown next to the engine at the install prompt. */
+	note?: string;
 };
 
 /** Result of running a subprocess during engine installation. */
@@ -46,7 +57,12 @@ export type InstallEnginesOptions = {
 	run?: CommandRunner;
 	/** Custom executable availability probe for tests. */
 	probe?: (command: string) => boolean;
+	/** Fetches a Python of the given `major.minor` version when none on the system fits (default: uv, downloaded into the data directory). */
+	managedPython?: ManagedPython;
 };
+
+/** Gets a Python of a given `major.minor` version from outside the system, returning its path or why it could not. */
+export type ManagedPython = (version: string) => Promise<{ python: string } | { error: string }>;
 
 /** Outcome summary returned by `installManagedEngines`. */
 export type InstallEnginesReport = {
@@ -58,12 +74,26 @@ export type InstallEnginesReport = {
 	failed: { key: ManagedEngineKey; error: string }[];
 };
 
+/** Total RAM below which ESMFold is not offered: 15 GiB, since machines sold as 16 GB report a little less. */
+export const ESMFOLD_MIN_MEMORY_BYTES = 15 * 1024 ** 3;
+
 /** Open-source PyPI engines `fold-server` can install on request, each into its own venv with its own PyTorch (several GB each). */
 export const MANAGED_ENGINE_SPECS: readonly ManagedEngineSpec[] = [
 	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz"], pythons: ["3.12", "3.11", "3.10"] },
 	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab"], pythons: ["3.12", "3.11", "3.10"] },
-	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"], pythons: ["3.12", "3.13", "3.11"] },
+	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"], pythons: ["3.11"] },
 	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3"], pythons: ["3.12", "3.13"] },
+	{
+		key: "esmfold",
+		label: "ESMFold",
+		bin: ESMFOLD_HF_BIN,
+		packages: ["transformers", "torch"],
+		pythons: ["3.12", "3.13", "3.11"],
+		script: esmfoldWrapperScript,
+		legacyBins: ["esm-fold"],
+		minMemoryBytes: ESMFOLD_MIN_MEMORY_BYTES,
+		note: "downloads about 8 GB of weights and needs 16 GB of RAM",
+	},
 ];
 
 const SPEC_BY_KEY = new Map<string, ManagedEngineSpec>(MANAGED_ENGINE_SPECS.map((s) => [s.key, s]));
@@ -74,6 +104,7 @@ const SPEC_ALIASES: Record<string, ManagedEngineKey> = {
 	chai: "chai1",
 	chailab: "chai1",
 	openfold: "openfold3",
+	esm: "esmfold",
 };
 
 /**
@@ -87,13 +118,42 @@ export function findManagedEngine(name: string): ManagedEngineSpec | undefined {
 }
 
 /**
- * Lists the managed engines that are neither on `PATH` nor in a managed venv.
+ * Tells whether a managed engine is already installed, on `PATH` or in its venv, under its
+ * current command or one from an earlier install.
+ * @param dataDir `fold-server` data directory.
+ * @param spec Engine to look for.
+ * @param probe Optional availability probe for tests.
+ * @returns True when one of its commands runs.
+ */
+export function managedEnginePresent(dataDir: string, spec: ManagedEngineSpec, probe: (command: string) => boolean = canRun): boolean {
+	const binDir = join(managedEngineVenvDir(dataDir, spec.key), "bin");
+	return [spec.bin, ...(spec.legacyBins ?? [])].some((name) => probe(name) || probe(join(binDir, name)));
+}
+
+/**
+ * Tells whether the machine has enough RAM for an engine.
+ * @param spec Engine to check.
+ * @param totalMemory Total RAM in bytes (default: this machine's).
+ * @returns True when the engine has no RAM minimum or the machine meets it.
+ */
+export function hasMemoryFor(spec: ManagedEngineSpec, totalMemory: number = totalmem()): boolean {
+	return spec.minMemoryBytes === undefined || totalMemory >= spec.minMemoryBytes;
+}
+
+/**
+ * Lists the managed engines to offer: those that are not installed, leaving out engines this
+ * machine has too little RAM for.
  * @param dataDir `fold-server` data directory.
  * @param probe Optional availability probe for tests.
+ * @param totalMemory Total RAM in bytes (default: this machine's).
  * @returns Specs of the engines that are missing.
  */
-export function missingManagedEngines(dataDir: string, probe: (command: string) => boolean = canRun): ManagedEngineSpec[] {
-	return MANAGED_ENGINE_SPECS.filter((spec) => !probe(spec.bin) && !probe(managedEngineBin(dataDir, spec)));
+export function missingManagedEngines(
+	dataDir: string,
+	probe: (command: string) => boolean = canRun,
+	totalMemory: number = totalmem(),
+): ManagedEngineSpec[] {
+	return MANAGED_ENGINE_SPECS.filter((spec) => hasMemoryFor(spec, totalMemory) && !managedEnginePresent(dataDir, spec, probe));
 }
 
 /**
@@ -140,13 +200,36 @@ export async function promptForEngines(
 	if (choices.length === 0) return [];
 	log("These folding engines are not installed. Each goes into its own Python venv with its own PyTorch,");
 	log("so expect several GB of downloads and a few minutes per engine:");
-	choices.forEach((spec, index) => log(`  ${index + 1}. ${spec.label}`));
+	choices.forEach((spec, index) => log(`  ${index + 1}. ${spec.label}${spec.note ? ` (${spec.note})` : ""}`));
 	for (;;) {
 		const answer = await ask("Install which? (numbers or names, 'all', or Enter for none): ");
 		const { chosen, unknown } = parseEngineSelection(answer, choices);
 		if (unknown.length === 0) return chosen;
 		log(`Not an engine in the list: ${unknown.join(", ")}`);
 	}
+}
+
+/** Site page with the full AlphaFold3 setup steps. */
+export const ALPHAFOLD3_DOCS_URL = "https://genetic-fold-predictor.malcolmjh.com/docs";
+
+/**
+ * Explains how to add AlphaFold3 by hand, which fold-server cannot do because its weights come only
+ * from Google DeepMind.
+ * @param platform `process.platform` of this machine.
+ * @param found Whether AlphaFold3 is already set up.
+ * @returns Lines to print, or none when AlphaFold3 is already set up.
+ */
+export function alphafold3Guide(platform: string, found: boolean): string[] {
+	if (found) return [];
+	if (platform !== "linux") return ["AlphaFold3 needs Linux with an NVIDIA GPU, so it cannot run on this machine."];
+	return [
+		"AlphaFold3 is not set up. fold-server cannot install it, because only Google DeepMind hands out its weights. To add it:",
+		"  1. Request the model weights from Google DeepMind (see github.com/google-deepmind/alphafold3).",
+		"  2. Install AlphaFold3 and download its genetic databases (several hundred GB) as its README describes.",
+		"  3. Write a script that runs 'python run_alphafold.py --model_dir <weights> --db_dir <databases> \"$@\"'.",
+		"  4. Start fold-server with --alphafold3 <that script>.",
+		`Details: ${ALPHAFOLD3_DOCS_URL}`,
+	];
 }
 
 /**
@@ -187,7 +270,8 @@ export function managedEngineBin(dataDir: string, spec: ManagedEngineSpec): stri
 
 /**
  * Resolves the effective CLI command for every local engine, preferring explicit CLI flags,
- * then executables on `PATH`, then managed venvs under `<dataDir>/engines/`.
+ * then executables on `PATH`, then managed venvs under `<dataDir>/engines/`. A flag that does not
+ * point at a runnable command falls back to the others, and is kept only when nothing else runs.
  * @param dataDir `fold-server` data directory.
  * @param overrides Explicit CLI flag overrides provided by the user.
  * @param probe Optional availability probe for tests.
@@ -200,19 +284,19 @@ export function resolveEngineCommands(
 ): EngineCommands {
 	const resolve = <K extends keyof EngineCommands>(key: K): string => {
 		const explicit = overrides[key];
-		if (explicit) return explicit;
+		if (explicit && probe(explicit)) return explicit;
 		const fallback = DEFAULT_ENGINE_COMMANDS[key];
 		if (probe(fallback)) return fallback;
 		const spec = SPEC_BY_KEY.get(key);
 		if (spec) {
 			const managed = managedEngineBin(dataDir, spec);
 			if (probe(managed)) return managed;
+			for (const name of spec.legacyBins ?? []) {
+				const legacy = join(managedEngineVenvDir(dataDir, spec.key), "bin", name);
+				if (probe(legacy)) return legacy;
+			}
 		}
-		if (key === "esmfold") {
-			const legacy = join(dataDir, "engines", "esmfold", "bin", "esm-fold");
-			if (probe(legacy)) return legacy;
-		}
-		return fallback;
+		return explicit || fallback;
 	};
 	return {
 		boltz: resolve("boltz"),
@@ -288,14 +372,20 @@ export async function pythonVersion(run: CommandRunner, python: string): Promise
 
 /**
  * Finds a Python interpreter whose version an engine supports: the given one, or else `python3.X`
- * for each supported version, then `python3`.
+ * for each supported version, then `python3`, and last one fetched with `managed`.
  * @param spec Engine whose supported versions to match.
- * @param options `python` to check only that interpreter, plus the runner, probe and a version cache shared between engines.
+ * @param options `python` to check only that interpreter, the runner, probe, a version cache shared between engines, and `managed` to fetch a Python when none fits.
  * @returns The interpreter to use, or an error explaining which versions are needed and what was found.
  */
 export async function choosePython(
 	spec: ManagedEngineSpec,
-	options: { python?: string; run: CommandRunner; probe: (command: string) => boolean; versions?: Map<string, string | undefined> },
+	options: {
+		python?: string;
+		run: CommandRunner;
+		probe: (command: string) => boolean;
+		versions?: Map<string, string | undefined>;
+		managed?: ManagedPython;
+	},
 ): Promise<{ python: string } | { error: string }> {
 	const versions = options.versions ?? new Map<string, string | undefined>();
 	const candidates = options.python ? [options.python] : [...spec.pythons.map((v) => `python${v}`), "python3"];
@@ -306,6 +396,11 @@ export async function choosePython(
 		const version = versions.get(candidate);
 		if (version && spec.pythons.includes(version)) return { python: candidate };
 		found.push(version ? `${candidate} is ${version}` : `${candidate} did not run`);
+	}
+	if (!options.python && options.managed) {
+		const fetched = await options.managed(spec.pythons[0]);
+		if ("python" in fetched) return fetched;
+		found.push(fetched.error);
 	}
 	const seen = found.length > 0 ? found.join(", ") : "no python3 was found";
 	return {
@@ -354,18 +449,43 @@ export async function installManagedEngines(
 	const tmpDir = join(dataDir, "engines", ".tmp");
 	mkdirSync(tmpDir, { recursive: true, mode: 0o700 });
 	try {
-		await installEach(dataDir, toInstall, report, { log, run, probe, python: options.python, tmpDir });
+		const fetched = new Map<string, Promise<{ python: string } | { error: string }>>();
+		const fetchPython = options.managedPython ?? uvPythonFetcher(dataDir, run, log);
+		const managed: ManagedPython = (version) => {
+			if (!fetched.has(version)) fetched.set(version, fetchPython(version));
+			return fetched.get(version)!;
+		};
+		await installEach(dataDir, toInstall, report, { log, run, probe, python: options.python, tmpDir, managed });
 	} finally {
 		rmSync(tmpDir, { recursive: true, force: true });
 	}
 	return report;
 }
 
+function uvPythonFetcher(dataDir: string, run: CommandRunner, log: (message: string) => void): ManagedPython {
+	return async (version) => {
+		try {
+			log(`No Python ${version} on this system, so fold-server is downloading one with uv into ${dataDir}/tools...`);
+			const uv = await ensureUv(dataDir, { run });
+			return await uvManagedPython(uv, version, dataDir, run);
+		} catch (error) {
+			return { error: error instanceof Error ? error.message : String(error) };
+		}
+	};
+}
+
 async function installEach(
 	dataDir: string,
 	toInstall: ManagedEngineSpec[],
 	report: InstallEnginesReport,
-	ctx: { log: (message: string) => void; run: CommandRunner; probe: (command: string) => boolean; python?: string; tmpDir: string },
+	ctx: {
+		log: (message: string) => void;
+		run: CommandRunner;
+		probe: (command: string) => boolean;
+		python?: string;
+		tmpDir: string;
+		managed: ManagedPython;
+	},
 ): Promise<void> {
 	const { log, run } = ctx;
 	const env = { TMPDIR: ctx.tmpDir };
@@ -374,7 +494,7 @@ async function installEach(
 		const venvDir = managedEngineVenvDir(dataDir, spec.key);
 		const pipBin = join(venvDir, "bin", "pip");
 
-		const chosen = await choosePython(spec, { python: ctx.python, run, probe: ctx.probe, versions });
+		const chosen = await choosePython(spec, { python: ctx.python, run, probe: ctx.probe, versions, managed: ctx.managed });
 		if ("error" in chosen) {
 			log(`Warning: could not install ${spec.label}: it ${chosen.error}.`);
 			report.failed.push({ key: spec.key, error: `${spec.label} ${chosen.error}` });
@@ -382,6 +502,11 @@ async function installEach(
 		}
 		log(`Installing ${spec.label} into ${venvDir} with ${chosen.python}...`);
 
+		const legacy = (spec.legacyBins ?? []).some((name) => existsSync(join(venvDir, "bin", name)));
+		if (legacy && !existsSync(managedEngineBin(dataDir, spec))) {
+			log(`Replacing the earlier ${spec.label} install in ${venvDir}.`);
+			rmSync(venvDir, { recursive: true, force: true });
+		}
 		if (existsSync(pipBin)) {
 			const venvVersion = await pythonVersion(run, join(venvDir, "bin", "python"));
 			const usable = venvVersion !== undefined && spec.pythons.includes(venvVersion);
@@ -419,6 +544,17 @@ async function installEach(
 		}
 
 		const binPath = managedEngineBin(dataDir, spec);
+		if (spec.script) {
+			try {
+				writeFileSync(binPath, spec.script(join(venvDir, "bin", "python")));
+				chmodSync(binPath, 0o755);
+			} catch (error) {
+				const message = error instanceof Error ? error.message : String(error);
+				log(`Warning: could not write ${binPath}: ${message}`);
+				report.failed.push({ key: spec.key, error: `could not write ${binPath}: ${message}` });
+				continue;
+			}
+		}
 		log(`Installed ${spec.label} (${binPath}).`);
 		report.installed.push(spec.key);
 	}

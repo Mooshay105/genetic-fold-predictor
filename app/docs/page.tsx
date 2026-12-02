@@ -66,21 +66,21 @@ const LOCAL_ENGINE_DOCS: readonly EngineDoc[] = [
 		packageName: "openfold3 (run_openfold)",
 		flag: "--openfold3",
 		autoInstall: "On request",
-		notes: "Open AlphaFold3-style complex prediction for proteins, DNA, RNA, and small-molecule ligands. Run setup_openfold once to download its weights.",
+		notes: "Open AlphaFold3-style complex prediction for proteins, DNA, RNA, and small-molecule ligands. Downloads its weights on its first job or with fold-server engines warmup.",
 	},
 	{
 		name: "ESMFold",
-		packageName: "fair-esm[esmfold] (esm-fold)",
+		packageName: "transformers (esmfold-hf)",
 		flag: "--esmfold",
-		autoInstall: "Manual",
-		notes: "Fast language-model protein folding with no MSA required. Needs a matching OpenFold build, a CUDA compiler and an older Python, so install it yourself and pass --esmfold.",
+		autoInstall: "On request",
+		notes: "Fast language-model protein folding with no MSA required, run through Hugging Face transformers. Downloads about 8 GB of weights and needs 16 GB of RAM, so it is only offered on machines with that much. An older esm-fold install is still used.",
 	},
 	{
 		name: "AlphaFold3",
 		packageName: "alphafold3",
 		flag: "--alphafold3",
 		autoInstall: "Manual",
-		notes: "Needs your own approved Google DeepMind weights. It has no installed command: pass --alphafold3 a script that runs python run_alphafold.py with your --model_dir and --db_dir.",
+		notes: "Needs Linux, an NVIDIA GPU and your own approved Google DeepMind weights. It has no installed command: pass --alphafold3 a script that runs python run_alphafold.py with your --model_dir and --db_dir and passes on its arguments. fold-server engines alphafold3 prints these steps.",
 	},
 ];
 
@@ -89,6 +89,9 @@ const COMMAND_DOCS: readonly CommandDoc[] = [
 	{ command: "fold-server link", summary: "Print the admin connection link again" },
 	{ command: "fold-server engines list", summary: "Show which local folding engines are installed or missing" },
 	{ command: "fold-server engines install [names...]", summary: "Install the named engines into isolated venvs, or ask which ones" },
+	{ command: "fold-server engines warmup [names...]", summary: "Fold a tiny protein with each engine so it downloads its weights now" },
+	{ command: "fold-server engines alphafold3", summary: "Print the steps for setting up AlphaFold3 by hand" },
+	{ command: "fold-server name [<name>]", summary: "Show or set the display name the printed link carries to the site" },
 	{ command: "fold-server jobs", summary: "List queued, running, and completed jobs in the terminal" },
 	{ command: "fold-server submit <file> [--model <engine>]", summary: "Queue a .fasta or Boltz .yaml file directly from the CLI" },
 	{ command: "fold-server export <id> [out.zip]", summary: "Export a completed job as a reproducible ZIP bundle" },
@@ -107,7 +110,8 @@ const OPTION_DOCS: readonly OptionDoc[] = [
 	{ flag: "--max-memory <size>", defaultValue: "75%", meaning: "Linux systemd RAM cap per job (overflow swaps instead of killing the server)" },
 	{ flag: "--msa-server / --msa-server-url", defaultValue: "off", meaning: "Use public ColabFold or a private local MMseqs2 MSA server by default" },
 	{ flag: "--no-engines", defaultValue: "off", meaning: "Do not ask about installing Python engines during install.sh or fold-server update" },
-	{ flag: "--python <path>", defaultValue: "auto", meaning: "Python for engine venvs (default: the newest python3.X each engine supports, then python3)" },
+	{ flag: "--python <path>", defaultValue: "auto", meaning: "Python for engine venvs (default: the newest python3.X each engine supports, then python3, then one uv downloads)" },
+	{ flag: "--no-telemetry / --telemetry", defaultValue: "on", meaning: "Stop (or restart) the anonymous daily heartbeat: install id, version, channel, emergency updates on/off; remembered" },
 	{ flag: "--channel <stable|nightly>", defaultValue: "current", meaning: "Switch update channel between prod full releases and main nightly builds" },
 	{ flag: "--data-dir <dir>", defaultValue: "~/.local/share/fold-server", meaning: "Directory storing jobs, results, tokens, and managed engine venvs" },
 ];
@@ -132,7 +136,7 @@ export default function DocsPage() {
 				</div>
 				<div className="flex flex-col gap-4">
 					<p>
-						The workbench connects to NVIDIA BioNeMo for cloud structure prediction (<strong>Boltz-2</strong> and <strong>OpenFold3</strong>), fast{" "}
+						The workbench connects to NVIDIA BioNeMo for cloud structure prediction with <strong>Boltz-2</strong> (OpenFold3 runs on a fold-server only), fast{" "}
 						<strong>NVIDIA MSA Search</strong> (selectable under <em>Run &gt; Prediction options</em> or from the single-sequence banner),
 						and generative protein design under the <strong>Design</strong> menu:
 					</p>
@@ -163,16 +167,31 @@ export default function DocsPage() {
 				</div>
 				<div className="flex flex-col gap-3">
 					<p>
-						Run the installer on the computer with your GPU (or CPU). It verifies the release checksum, installs{" "}
-						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and then asks which folding engines you want. Each one you choose gets its own
-						Python virtual environment under <code className="font-mono">~/.local/share/fold-server/engines/</code> with its own PyTorch,
-						so expect several GB of downloads per engine. Nothing is installed without your answer. Every engine supports Python 3.12, but not
-						newer ones such as 3.14, so if your system Python is newer, install Python 3.12 first (for example{" "}
-						<code className="font-mono">uv python install 3.12</code>) or pass <code className="font-mono">--python</code>.
+						Run this one command on the computer with your GPU (or CPU). It is all a new server needs. It verifies the release checksum, installs{" "}
+						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and asks three things:
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
+					<ol className="list-decimal pl-5 flex flex-col gap-1.5 text-secondary-font-color">
+						<li>
+							<strong className="text-font-color">A name for the server.</strong> The link it prints carries the name, so the site fills it in when you add the server.
+							Change it later with <code className="font-mono">fold-server name</code>.
+						</li>
+						<li>
+							<strong className="text-font-color">Which models to install.</strong> Nothing is installed without your answer. Each model gets its own Python virtual environment
+							under <code className="font-mono">~/.local/share/fold-server/engines/</code> with its own PyTorch. When your system Python is too new for a model (Ubuntu 26 ships
+							3.14), fold-server downloads a supported Python with a pinned, checksum-checked uv into its own folder. Nothing is installed system-wide.
+						</li>
+						<li>
+							<strong className="text-font-color">Whether to run it in the background</strong> as a systemd user service that starts with the computer (Linux).
+						</li>
+					</ol>
+					<p>
+						Each new model then folds one tiny protein so it downloads its weights right away (<code className="font-mono">fold-server engines warmup</code>). Expect roughly
+						10 GB per model and, on a CPU, several minutes per model. Without an NVIDIA GPU the script adds <code className="font-mono">--cpu</code> for you. It ends by printing the
+						link to add under Settings &gt; Fold servers. Run the same command again to update.
+					</p>
 					<p className="text-sm text-secondary-font-color">
-						Install and start as a Linux systemd user service that restarts automatically on updates and reboots:
+						Create the systemd user service without being asked, with your own server options:
 					</p>
 					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \\\n  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service`}</pre>
 					<p className="text-sm text-secondary-font-color">
@@ -191,7 +210,7 @@ export default function DocsPage() {
 					<p>
 						At startup, <code className="font-mono">fold-server</code> checks explicit CLI flags first, then <code className="font-mono">PATH</code>, then its managed virtual environments in{" "}
 						<code className="font-mono">&lt;dataDir&gt;/engines/</code>. It looks again each time it starts, so restart it after installing an engine.
-						Engines fetch their own weights; see each project for its first-run steps.
+						Engines fetch their own weights on their first job; <code className="font-mono">fold-server engines warmup</code> runs that first job for you.
 					</p>
 					<div className="overflow-x-auto border border-line/30 rounded-lg">
 						<table className="w-full text-sm">
@@ -217,7 +236,7 @@ export default function DocsPage() {
 							</tbody>
 						</table>
 					</div>
-					<pre className={codeCls}>{`fold-server engines list\nfold-server engines install\nfold-server engines install boltz chai1`}</pre>
+					<pre className={codeCls}>{`fold-server engines list\nfold-server engines install\nfold-server engines install boltz chai1\nfold-server engines warmup`}</pre>
 				</div>
 			</section>
 

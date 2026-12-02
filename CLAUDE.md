@@ -1,8 +1,8 @@
 # Genetic Fold Predictor
 
 Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
-sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 (default, returns mmCIF) or OpenFold3
-(returns PDB) API (`utils/actions.ts`, a server action, polling NVCF while a
+sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 API (returns mmCIF; OpenFold3 runs only on
+fold-server) (`utils/actions.ts`, a server action, polling NVCF while a
 job is queued; `app/page.tsx` sets `maxDuration = 300` for it) and renders the
 result with 3Dmol.js in the browser. Signed-out visitors get a marketing page
 at `/` (`app/components/marketing.tsx`) and use the app without an account at
@@ -24,6 +24,24 @@ it; only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 
+The Help menu shows the site's version: `/api/version` matches the deployed
+commit (`VERCEL_GIT_COMMIT_SHA`, inlined into the client as `BUILD_COMMIT` by
+`next.config.ts`) to the fold-server release built from it
+(`utils/site-version.ts`), and after an NVIDIA job finishes the workbench asks
+the user to refresh when a newer deployment is live.
+
+Analytics use PostHog (US cloud) from the browser (`app/components/analytics.tsx`,
+helpers in `utils/analytics.ts`), only when `NEXT_PUBLIC_POSTHOG_KEY` is set.
+Visitors are asked first: until they accept (or after they decline), PostHog
+runs in cookieless mode with no stored id; on accept it uses cookies and
+identifies signed-in users by Clerk user id only. Autocapture, session replay,
+surveys and flags stay off. The choice lives in the `analytics_consent` cookie
+and the user's `unsafeMetadata.analytics`, and can be changed in Preferences
+or on `/privacy`, which must describe any new data collection. fold-server
+sends a daily heartbeat (install id, version, channel, emergency updates on/off;
+`server/src/telemetry.ts`) to `/api/heartbeat`, which forwards it to PostHog;
+`--no-telemetry` or `FOLD_SERVER_TELEMETRY=0` stops it.
+
 Accounts use Clerk (`@clerk/nextjs`, Core 3: use `<Show>`, not `SignedIn`;
 `proxy.ts` runs `clerkMiddleware`). Users join Clerk organizations; an
 organization's fold servers (URL plus admin token) live in its private
@@ -43,9 +61,19 @@ shared types and validation. fold-server runs several local engines
 (`server/src/engines.ts`, `utils/models.ts`: Boltz-2, Boltz-1, Chai-1,
 Protenix, OpenFold3, ESMFold, AlphaFold3). `fold-server engines install` (also
 offered by `fold-server update` and `install.sh`, only on a terminal) asks which
-of Boltz, Chai-1, Protenix and OpenFold3 to install into their own venvs; it must
+of Boltz, Chai-1, Protenix, OpenFold3 and ESMFold to install into their own venvs
+(ESMFold runs through Hugging Face `transformers` with the `esmfold-hf` script in
+`server/src/esmfold-wrapper.ts`, and is only offered with 15 GiB of RAM or more; AlphaFold3
+is set up by hand, and `fold-server engines alphafold3` prints how); it must
 never install an engine without an answer, and the auto-update paths (emergency
-updates, Settings update button) must never install engines. Engine command
+updates, Settings update button) must never install engines. Each engine has the
+Python versions its PyPI pins allow (`MANAGED_ENGINE_SPECS`); when no system
+Python fits, `server/src/uv.ts` downloads a pinned, SHA-256-checked uv into the
+data directory to fetch one (pick uv releases at least two weeks old). On a
+terminal, `install.sh` also asks for the server's display name (`fold-server
+name`, carried in the printed link as `&name=`) and whether to create the
+systemd service, then runs `fold-server engines warmup` (one tiny job per new
+engine) so the engines download their weights. Engine command
 lines and file formats must match the engine's published documentation; do not
 add flags from memory. The site also calls NVIDIA's MSA Search and design NIMs
 (`utils/nvidia.ts`, `utils/design-actions.ts`), whose request shapes follow
@@ -61,7 +89,7 @@ builds fold-server for Linux and macOS and publishes a GitHub release with
 `install.sh` and `SHA256SUMS`: on every push to `main` a nightly prerelease
 tagged `fold-server-v<major>.<minor>.<n>-n<k>` (such as `0.2.14-n2`), and on
 every push to `prod` a full release `fold-server-v<major>.<minor>.<n>`, where
-`n` is one more than the last full release for that `major.minor` and `k` one
+`n` is one more than the last full release for that `major.minor` (0 for the first, such as `1.0.0`) and `k` one
 more than the last nightly for that `n` (`server/src/release.ts`), so numbers
 never skip. A commit that already has a release on its channel is not published
 again, and only the current tip of `main` or `prod` is ever published (a re-run

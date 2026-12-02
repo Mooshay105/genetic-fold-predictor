@@ -63,7 +63,7 @@ const INSTALL_HINTS: Record<LocalEngine, string> = {
 	chai1: 'Install Chai-1 with "pip install chai_lab" or pass --chai.',
 	protenix: 'Install Protenix with "pip install protenix" or pass --protenix.',
 	openfold3: 'Install OpenFold3 (run_openfold) or pass --openfold3.',
-	esmfold: 'Install ESMFold ("pip install fair-esm") or pass --esmfold.',
+	esmfold: 'Install ESMFold with "fold-server engines install esmfold" or pass --esmfold.',
 	alphafold3: "Install AlphaFold3 with your approved weights or pass --alphafold3.",
 };
 

@@ -6,12 +6,16 @@ import { parseArgs } from "node:util";
 import { parseBoltzYaml, parseFasta } from "../../utils/bio-formats";
 import { ServerMsaMode, jobResidues, serverLink } from "../../utils/fold-server-api";
 import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
+import { readServerName } from "../../utils/org-servers";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { dataDir, loadConfig, newToken, saveConfig } from "./config";
 import {
+	MANAGED_ENGINE_SPECS,
+	alphafold3Guide,
 	askOnTerminal,
 	findManagedEngine,
+	hasMemoryFor,
 	installManagedEngines,
 	missingManagedEngines,
 	promptForEngines,
@@ -23,7 +27,9 @@ import { LogBuffer, errorText } from "./log";
 import { JobQueue } from "./queue";
 import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
+import { HEARTBEAT_INTERVAL_MS, applyTelemetryFlags, sendHeartbeat, telemetryEnabled, withInstallId } from "./telemetry";
 import { createStatsSampler } from "./system";
+import { warmUpEngines, warmupTargets } from "./warmup";
 import { UpdateStatus, toStatusJob } from "./status";
 import {
 	CHANNELS,
@@ -74,14 +80,23 @@ Usage:
                                     missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
                                     List the folding engines, or install the named ones (boltz, chai1, protenix,
-                                    openfold3). Without names, asks on a terminal. ESMFold and AlphaFold3 are manual
+                                    openfold3, esmfold). Without names, asks on a terminal. AlphaFold3 is manual.
+                                    When no system Python fits an engine, uv fetches one into the data directory
+  fold-server engines alphafold3    Print how to set up AlphaFold3 by hand
+  fold-server engines warmup [names...] [--cpu]
+                                    Fold a tiny protein once with each installed engine (or the named ones), so each
+                                    downloads its weights now instead of on the first real job
   fold-server token --rotate        Make a new admin token (old admin links stop working)
+  fold-server name [<name>]         Show or set the server's display name; the printed link carries it so the
+                                    site fills it in ("" clears it)
 
 Options:
   --port <n>          Port for the API the site talks to (default 8765)
   --host <addr>       Address for the API (default 127.0.0.1; 0.0.0.0 for every interface)
   --no-emergency-updates
                       Do not install emergency releases automatically
+  --no-telemetry      Stop the anonymous daily heartbeat (install id, version, channel, emergency updates
+                      on/off); remembered. --telemetry turns it back on. FOLD_SERVER_TELEMETRY=0 also stops it
   --channel <name>    Update channel: stable or nightly; remembered
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
@@ -90,7 +105,7 @@ Options:
   --chai <cmd>        The chai-lab command for Chai-1 (default "chai-lab")
   --protenix <cmd>    The protenix command for Protenix (default "protenix")
   --openfold3 <cmd>   The run_openfold command for OpenFold3 (default "run_openfold")
-  --esmfold <cmd>     The esm-fold command for ESMFold (default "esm-fold")
+  --esmfold <cmd>     The command for ESMFold (default "esm-fold", then the installed esmfold-hf)
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
   --no-engines        Do not ask about installing folding engines during 'fold-server update'
   --python <path>     Python used for engine venvs (default: the newest python3.X each engine supports)
@@ -147,6 +162,8 @@ const { values, positionals } = (() => {
 				"ui-host": { type: "string" },
 				"no-ui": { type: "boolean", default: false },
 				"no-emergency-updates": { type: "boolean", default: false },
+				"no-telemetry": { type: "boolean", default: false },
+				telemetry: { type: "boolean", default: false },
 				"public-url": { type: "string" },
 				origin: { type: "string", multiple: true, default: [] },
 				"data-dir": { type: "string" },
@@ -201,8 +218,9 @@ function printLink(
 	token: string,
 	publicUrl: string | undefined,
 	label = "Add this link to your organization in Genetic Fold Predictor (Settings, Fold servers), or paste it into My server:",
+	name?: string,
 ) {
-	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token)}\n`);
+	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token, name)}\n`);
 	if (!publicUrl) {
 		console.log("Using the site from another device? Put this server behind an https:// tunnel");
 		console.log("(for example Tailscale or a Cloudflare tunnel) and pass --public-url.\n");
@@ -243,8 +261,60 @@ function explicitEngineOverrides(): Partial<EngineCommands> {
 	};
 }
 
+async function installEnginesCommand() {
+	const names = positionals.slice(2);
+	const unknown = names.filter((name) => !findManagedEngine(name));
+	if (unknown.length > 0) fail(`cannot install ${unknown.join(", ")} here; installable engines: ${MANAGED_ENGINE_SPECS.map((spec) => spec.key).join(", ")} (AlphaFold3 is set up by hand: see 'fold-server engines alphafold3')`);
+	for (const spec of names.map(findManagedEngine)) {
+		if (spec && !hasMemoryFor(spec)) console.log(`Warning: this machine has less RAM than ${spec.label} needs, so its jobs may run out of memory.`);
+	}
+	let only = names;
+	if (names.length === 0) {
+		const missing = missingManagedEngines(dir);
+		if (missing.length === 0) {
+			console.log("All installable folding engines are already installed.");
+			return;
+		}
+		if (!process.stdin.isTTY) {
+			console.log(`Not installed: ${missing.map((spec) => spec.key).join(", ")}. Run 'fold-server engines install <names>' to install some.`);
+			return;
+		}
+		only = (await promptForEngines(missing, askOnTerminal, (line) => console.log(line))).map((spec) => spec.key);
+		if (only.length === 0) {
+			console.log("Nothing installed.");
+			return;
+		}
+	}
+	const report = await installManagedEngines(dir, { only, python: values.python, log: (line) => console.log(line) });
+	if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
+	if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
+	if (report.failed.length > 0) {
+		console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+		process.exitCode = 1;
+	}
+	if (report.installed.length > 0) console.log("Restart fold-server so it picks up the new engines.");
+}
+
+function printAlphaFold3Guide() {
+	if (!process.stdout.isTTY || process.env.FOLD_SERVER_SKIP_AF3_NOTE === "1") return;
+	const found = detectEngines(resolveEngineCommands(dir, explicitEngineOverrides())).status.alphafold3.found;
+	const lines = alphafold3Guide(process.platform, found);
+	if (lines.length > 0) console.log(["", ...lines].join("\n"));
+}
+
 async function runEnginesCommand() {
 	const sub = positionals[1] ?? "list";
+	if (sub === "alphafold3") {
+		const found = detectEngines(resolveEngineCommands(dir, explicitEngineOverrides())).status.alphafold3.found;
+		const lines = alphafold3Guide(process.platform, found);
+		console.log(lines.length > 0 ? lines.join("\n") : "AlphaFold3 is already set up.");
+		return;
+	}
+	if (sub === "install") {
+		await installEnginesCommand();
+		printAlphaFold3Guide();
+		return;
+	}
 	if (sub === "list") {
 		const commands = resolveEngineCommands(dir, explicitEngineOverrides());
 		const detected = detectEngines(commands);
@@ -254,38 +324,41 @@ async function runEnginesCommand() {
 		}
 		return;
 	}
-	if (sub === "install") {
+	if (sub === "warmup") {
 		const names = positionals.slice(2);
-		const unknown = names.filter((name) => !findManagedEngine(name));
-		if (unknown.length > 0) fail(`cannot install ${unknown.join(", ")} here; installable engines: boltz, chai1, protenix, openfold3 (ESMFold and AlphaFold3 are installed by hand)`);
-		let only = names;
-		if (names.length === 0) {
-			const missing = missingManagedEngines(dir);
-			if (missing.length === 0) {
-				console.log("All installable folding engines are already installed.");
-				return;
-			}
-			if (!process.stdin.isTTY) {
-				console.log(`Not installed: ${missing.map((spec) => spec.key).join(", ")}. Run 'fold-server engines install <names>' to install some.`);
-				return;
-			}
-			only = (await promptForEngines(missing, askOnTerminal, (line) => console.log(line))).map((spec) => spec.key);
-			if (only.length === 0) {
-				console.log("Nothing installed.");
-				return;
-			}
+		const unknown = names.filter((name) => warmupTargets([name]).length === 0);
+		if (unknown.length > 0) fail(`cannot warm up ${unknown.join(", ")}; engines: boltz, boltz1, boltz2, chai1, protenix, openfold3, esmfold`);
+		const commands = resolveEngineCommands(dir, explicitEngineOverrides());
+		const detected = detectEngines(commands);
+		const wanted = warmupTargets(names.length > 0 ? names : MANAGED_ENGINE_SPECS.map((spec) => spec.key));
+		const missing = wanted.filter((engine) => !detected.status[engine].found);
+		if (names.length > 0 && missing.length > 0) console.log(`Not installed, so not warmed up: ${missing.join(", ")}`);
+		const engines = wanted.filter((engine) => detected.status[engine].found);
+		if (engines.length === 0) {
+			console.log("No installed engines to warm up.");
+			return;
 		}
-		const report = await installManagedEngines(dir, { only, python: values.python, log: (line) => console.log(line) });
-		if (report.installed.length > 0) console.log(`Installed: ${report.installed.join(", ")}`);
-		if (report.skipped.length > 0) console.log(`Already installed: ${report.skipped.join(", ")}`);
+		const runner = multiEngineRunner({
+			commands,
+			accelerator: values.cpu ? "cpu" : "gpu",
+			msaServer: false,
+			workDir: join(dir, "work"),
+			onOutput: (_id, chunk) => process.stdout.write(chunk),
+		});
+		const controller = new AbortController();
+		process.once("SIGINT", () => {
+			console.log("\nStopping the warm-up. Press Ctrl-C again to quit at once.");
+			controller.abort();
+		});
+		const report = await warmUpEngines(engines, runner, (line) => console.log(line), controller.signal);
+		if (report.ready.length > 0) console.log(`Ready: ${report.ready.join(", ")}`);
 		if (report.failed.length > 0) {
-			console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+			console.log(`Not ready: ${report.failed.map((f) => `${f.engine} (${f.error})`).join("; ")}`);
 			process.exitCode = 1;
 		}
-		if (report.installed.length > 0) console.log("Restart fold-server so it picks up the new engines.");
 		return;
 	}
-	fail("usage: fold-server engines <install [names...]|list>");
+	fail("usage: fold-server engines <install [names...]|warmup [names...]|alphafold3|list>");
 }
 
 async function offerEngines() {
@@ -297,9 +370,11 @@ async function offerEngines() {
 		return;
 	}
 	const chosen = await promptForEngines(missing, askOnTerminal, (line) => console.log(line));
-	if (chosen.length === 0) return;
-	const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), python: values.python, log: (line) => console.log(line) });
-	if (report.failed.length > 0) console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+	if (chosen.length > 0) {
+		const report = await installManagedEngines(dir, { only: chosen.map((spec) => spec.key), python: values.python, log: (line) => console.log(line) });
+		if (report.failed.length > 0) console.log(`Could not install: ${report.failed.map((f) => `${f.key} (${f.error})`).join("; ")}`);
+	}
+	printAlphaFold3Guide();
 }
 
 async function runUpdate() {
@@ -340,7 +415,7 @@ function runUserCommand() {
 		const token = newToken();
 		users[username] = token;
 		saveConfig(dir, { ...config, users });
-		printLink(token, publicUrlFlag ?? config.publicUrl, `Created link for user "${username}" (restart server to apply):`);
+		printLink(token, publicUrlFlag ?? config.publicUrl, `Created link for user "${username}" (restart server to apply):`, config.name);
 		return;
 	}
 	if (sub === "revoke") {
@@ -421,8 +496,26 @@ async function start() {
 		saveConfig(dir, config);
 	}
 	const channel = config.channel ?? channelOf(VERSION);
+	const telemetryChange = applyTelemetryFlags(config, values["no-telemetry"], values.telemetry);
+	if (telemetryChange) {
+		if (telemetryChange.telemetry === false) config.telemetry = false;
+		else delete config.telemetry;
+		saveConfig(dir, config);
+	}
+	const telemetry = telemetryEnabled(config, process.env.FOLD_SERVER_TELEMETRY);
+	if (telemetry) {
+		const withId = withInstallId(config);
+		if (withId?.installId) {
+			config.installId = withId.installId;
+			saveConfig(dir, config);
+		}
+	}
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
-	const engineCommands = resolveEngineCommands(dir, explicitEngineOverrides());
+	const overrides = explicitEngineOverrides();
+	const engineCommands = resolveEngineCommands(dir, overrides);
+	for (const [key, command] of Object.entries(overrides) as [keyof EngineCommands, string][]) {
+		if (engineCommands[key] !== command) log.info(`Warning: the ${key} command "${command}" from the command line does not run; using ${engineCommands[key]} instead.`);
+	}
 	const detected = detectEngines(engineCommands);
 	const boltzFound = detected.status.boltz2.found;
 	if (detected.available.length === 0) {
@@ -472,10 +565,12 @@ async function start() {
 	let stopping = false;
 	let api: { port: number; stop: () => void } | null = null;
 	let emergencyTimer: ReturnType<typeof setInterval> | null = null;
+	let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
 
 	async function stop() {
 		stopping = true;
 		if (emergencyTimer) clearInterval(emergencyTimer);
+		if (heartbeatTimer) clearInterval(heartbeatTimer);
 		api?.stop();
 		await queue.close();
 	}
@@ -641,7 +736,7 @@ async function start() {
 	log.info(
 		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${server.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
 	);
-	printLink(token, publicUrl);
+	printLink(token, publicUrl, undefined, config.name);
 
 	queue.wake();
 
@@ -650,6 +745,16 @@ async function start() {
 		if (!emergencyUpdates) log.info("Emergency updates are off (--no-emergency-updates).");
 		watchForEmergencies();
 		emergencyTimer = setInterval(watchForEmergencies, EMERGENCY_CHECK_MS);
+	}
+
+	if (telemetry && config.installId) {
+		const installId = config.installId;
+		const beat = () => void sendHeartbeat({ installId, version: VERSION, channel, emergencyUpdates: canUpdate && emergencyUpdates });
+		log.info("Sending an anonymous daily heartbeat (install id, version, channel, emergency updates on/off). Turn it off with --no-telemetry.");
+		beat();
+		heartbeatTimer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
+	} else {
+		log.info("The anonymous heartbeat is off.");
 	}
 
 	const shutdown = async () => {
@@ -669,10 +774,27 @@ if (values.version) {
 } else if (command === "token") {
 	if (!values.rotate) fail("use 'fold-server token --rotate' to make a new token, or 'fold-server link' to see the link");
 	const config = loadConfig(dir, true);
-	printLink(config.token, publicUrlFlag ?? config.publicUrl);
+	printLink(config.token, publicUrlFlag ?? config.publicUrl, undefined, config.name);
 } else if (command === "link") {
 	const config = loadConfig(dir);
-	printLink(config.token, publicUrlFlag ?? config.publicUrl);
+	printLink(config.token, publicUrlFlag ?? config.publicUrl, undefined, config.name);
+} else if (command === "name") {
+	const config = loadConfig(dir);
+	if (positionals.length < 2) {
+		console.log(config.name ?? "");
+	} else {
+		const given = positionals.slice(1).join(" ");
+		if (given.trim() === "") {
+			delete config.name;
+			saveConfig(dir, config);
+			console.log("Cleared the server name.");
+		} else {
+			const name = readServerName(given);
+			if (!name) fail("the name must be 1 to 60 characters");
+			saveConfig(dir, { ...config, name });
+			console.log(`Named this server "${name}". Links it prints now carry the name.`);
+		}
+	}
 } else if (command === "user") {
 	runUserCommand();
 } else if (command === "submit") {

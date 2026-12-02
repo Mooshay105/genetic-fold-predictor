@@ -15,6 +15,7 @@ import { MoleculeViewer } from "./molecule-viewer";
 import { SiteHeader } from "./site-header";
 import { button, control, primaryButton } from "./ui";
 import { UniprotDialog } from "./uniprot-dialog";
+import { UpdateDialog } from "./update-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { Model } from "@/utils/actions";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
@@ -141,6 +142,9 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						<MenuSeparator />
 						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
+						<MenuLink href="/privacy">Privacy &amp; cookies</MenuLink>
+						<MenuSeparator />
+						<p className="px-2.5 py-1.5 text-sm text-secondary-font-color whitespace-nowrap">Version {p.site.label}</p>
 					</Menu>
 				</nav>
 			</SiteHeader>
@@ -298,10 +302,9 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							>
 								<optgroup label="NVIDIA Cloud & Fold Server">
 									<option value="boltz2">{MODEL_LABELS.boltz2}</option>
-									<option value="openfold3">{MODEL_LABELS.openfold3}</option>
 								</optgroup>
 								<optgroup label="Fold Server (Local)">
-									{(["boltz1", "chai1", "protenix", "esmfold", "alphafold3"] as const).map((engine) => (
+									{(["boltz1", "chai1", "protenix", "openfold3", "esmfold", "alphafold3"] as const).map((engine) => (
 										<option key={engine} value={engine}>
 											{MODEL_LABELS[engine]}
 											{engineMissing(engine, p.server.info?.engines) ? " (not on your server)" : ""}
@@ -419,6 +422,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 			<AdvancedDialog p={p} tab={advancedTab} setTab={setAdvancedTab} />
 			<DesignDialog p={p} tab={designTab} setTab={setDesignTab} />
 			<BatchDialog p={p} />
+			<UpdateDialog site={p.site} />
 		</div>
 	);
 }

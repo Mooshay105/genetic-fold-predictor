@@ -22,7 +22,7 @@ const STEPS = [
 	},
 	{
 		title: "Press Predict",
-		body: "Run Boltz-2 or OpenFold3 with NVIDIA MSA Search in the cloud, or route jobs to Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 on a fold-server you host.",
+		body: "Run Boltz-2 with NVIDIA MSA Search in the cloud, or route jobs to Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 on a fold-server you host.",
 	},
 	{
 		title: "Inspect or design",
@@ -113,7 +113,7 @@ export function Marketing() {
 							See the shape.
 						</h1>
 						<p className="text-lg sm:text-xl text-secondary-font-color max-w-[34rem]">
-							Fold proteins, DNA, RNA, and ligands with Boltz-2 or OpenFold3 in the cloud, or with more models on your own fold-server.
+							Fold proteins, DNA, RNA, and ligands with Boltz-2 in the cloud, or with more models on your own fold-server.
 							Design new proteins with RFdiffusion, ProteinMPNN, and RFD4-Proteina. Free to try, no account needed.
 						</p>
 						<div className="flex flex-row flex-wrap gap-3">
@@ -187,6 +187,9 @@ export function Marketing() {
 				</Link>
 				<Link href="/credits" className="underline hover:text-font-color">
 					Credits
+				</Link>
+				<Link href="/privacy" className="underline hover:text-font-color">
+					Privacy
 				</Link>
 				<a
 					href="https://github.com/Mooshay105/genetic-fold-predictor"

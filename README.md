@@ -13,7 +13,7 @@ wanted to publish it.
 
 - **Framework:** Next.js 16 + React 19
 - **Styling:** Tailwind CSS 4
-- **Cloud Folding & Design (NVIDIA BioNeMo):** Boltz-2, OpenFold3, NVIDIA MSA Search, RFdiffusion, ProteinMPNN, and RFD4-Proteina
+- **Cloud Folding & Design (NVIDIA BioNeMo):** Boltz-2, NVIDIA MSA Search, RFdiffusion, ProteinMPNN, and RFD4-Proteina
 - **Self-hosted Multi-Engine Folding:** [fold-server](server/README.md), a small CLI that queues jobs on your own machine and runs Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, and local AlphaFold3 (you choose which engines to install, each into its own venv)
 - **Accounts:** Clerk. Organizations share their fold servers with members, and organization admins manage the servers from Settings > Fold servers
 
