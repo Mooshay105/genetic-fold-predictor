@@ -88,17 +88,17 @@ function HeroStructure() {
 export function Marketing() {
 	return (
 		<div className="min-h-dvh flex flex-col">
-			<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 py-3 border-b-2 border-line">
+			<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] border-b-2 border-line">
 				<Link href="/" className="flex flex-row items-center gap-2 font-bold text-lg">
 					<Logo />
 					Genetic Fold Predictor
 				</Link>
 				<div className="ml-auto flex flex-row flex-wrap items-center gap-2">
-					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10">
+					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
 						Docs
 					</Link>
 					<AccountControls signedOutSettings={false} />
-					<Link href="/workbench" className={primaryButton}>
+					<Link href="/workbench" className={`${primaryButton} hidden sm:inline-flex items-center`}>
 						Try it without an account
 					</Link>
 				</div>

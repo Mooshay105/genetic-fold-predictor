@@ -195,6 +195,7 @@ export function MoleculeViewer({
 	const onViewerRef = useRef(onViewer);
 	const [hovered, setHovered] = useState<HoveredAtom | null>(null);
 	const [pendingLabel, setPendingLabel] = useState<string>("");
+	const [touchInteractive, setTouchInteractive] = useState(false);
 
 	useEffect(() => {
 		styleRef.current = viewerStyle;
@@ -255,6 +256,13 @@ export function MoleculeViewer({
 			viewer.setClickable({ model: 0 }, true, (atom) => {
 				const chain = atom.chain ?? "A";
 				const resi = atom.resi ?? 0;
+				setHovered({
+					chain,
+					resn: atom.resn ?? "?",
+					resi,
+					atom: atom.atom ?? "",
+					plddt: Math.max(0, Math.min(100, (atom.b ?? 0) * scale)),
+				});
 				const label = `${chain}:${atom.resn ?? ""}${resi}.${atom.atom ?? ""}`;
 				if (measureModeRef.current) {
 					const first = pendingAtomRef.current;
@@ -326,21 +334,28 @@ export function MoleculeViewer({
 
 	return (
 		<div className={className ?? "relative"}>
-			<div ref={containerRef} className="absolute inset-0" />
+			<div
+				ref={containerRef}
+				className={`absolute inset-0 ${touchInteractive || measureMode ? "" : "max-md:pointer-events-none"}`}
+			/>
 			<div className="pointer-events-none absolute top-2 inset-x-2 z-10 flex flex-row flex-wrap items-start gap-2">
 				{toolbar && <div className="pointer-events-auto flex flex-row flex-wrap gap-1.5">{toolbar}</div>}
 				{measureMode && (
-					<div className="pointer-events-auto flex flex-row items-center gap-2 rounded-lg bg-amber-400 pl-2.5 pr-1 py-1 text-sm text-black font-semibold">
-						{pendingLabel ? `From ${pendingLabel}: click a second atom` : "Measuring: click the first atom"}
+					<div className="pointer-events-auto flex flex-row items-center justify-between gap-2 max-sm:w-full rounded-lg bg-amber-400 pl-2.5 pr-1 py-1 text-sm text-black font-semibold">
+						<span>{pendingLabel ? `From ${pendingLabel}: click a second atom` : "Measuring: click the first atom"}</span>
 						{onStopMeasure && (
-							<button type="button" onClick={onStopMeasure} className="rounded-md bg-black/15 hover:bg-black/25 px-2 py-0.5 cursor-pointer">
+							<button
+								type="button"
+								onClick={onStopMeasure}
+								className="rounded-md bg-black/15 hover:bg-black/25 px-2 py-0.5 max-md:min-h-8 cursor-pointer"
+							>
 								Stop
 							</button>
 						)}
 					</div>
 				)}
 				<div className="ml-auto flex flex-col items-end gap-1 text-xs">
-					{status && <div className="text-secondary-font-color">{status}</div>}
+					{status && <div className="rounded bg-black/65 px-1.5 py-0.5 text-secondary-font-color">{status}</div>}
 					{hovered && (
 						<div className="rounded bg-black/75 px-2 py-1 text-white font-mono">
 							{hovered.chain}:{hovered.resn} {hovered.resi} ({hovered.atom}) · pLDDT {hovered.plddt.toFixed(1)} (
@@ -351,21 +366,37 @@ export function MoleculeViewer({
 			</div>
 			<div className="pointer-events-none absolute bottom-2 inset-x-2 z-10 flex flex-row flex-wrap items-end justify-between gap-2 text-[11px]">
 				{viewerStyle.color === "plddt" && (
-					<div className="flex flex-row flex-wrap gap-2 rounded bg-black/70 px-2 py-1 text-white">
+					<div className="flex flex-row flex-wrap gap-x-2 gap-y-1 rounded bg-black/70 px-2 py-1 text-white">
 						<span className="font-semibold">pLDDT:</span>
-						{PLDDT_BANDS.map((band) => (
-							<span key={band.label} className="inline-flex items-center gap-1">
-								<span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: band.color }} />
-								{band.label}
-							</span>
-						))}
+						{PLDDT_BANDS.map((band) => {
+							const shortLabel = band.label.match(/\(([^)]+)\)/)?.[1] ?? band.label;
+							return (
+								<span key={band.label} className="inline-flex items-center gap-1">
+									<span className="inline-block w-2.5 h-2.5 rounded-sm" style={{ backgroundColor: band.color }} />
+									<span className="sm:hidden">{shortLabel}</span>
+									<span className="hidden sm:inline">{band.label}</span>
+								</span>
+							);
+						})}
 					</div>
 				)}
-				{overlay && (
-					<div className="ml-auto rounded bg-black/75 px-2 py-1 text-fuchsia-300">
-						Overlay: {overlay.label} · RMSD {overlay.rmsd.toFixed(2)} Å · TM-score {overlay.tmScore.toFixed(3)}
-					</div>
-				)}
+				<div className="ml-auto flex flex-row flex-wrap items-end gap-1.5">
+					{overlay && (
+						<div className="rounded bg-black/75 px-2 py-1 text-fuchsia-300">
+							Overlay: {overlay.label} · RMSD {overlay.rmsd.toFixed(2)} Å · TM-score {overlay.tmScore.toFixed(3)}
+						</div>
+					)}
+					{!measureMode && (
+						<button
+							type="button"
+							onClick={() => setTouchInteractive((v) => !v)}
+							aria-pressed={touchInteractive}
+							className="pointer-events-auto md:hidden rounded-lg border border-line/60 bg-background/85 px-2.5 py-1.5 min-h-9 text-xs font-semibold text-font-color hover:bg-line/15 cursor-pointer"
+						>
+							{touchInteractive ? "Done" : "Interact 3D"}
+						</button>
+					)}
+				</div>
 			</div>
 		</div>
 	);

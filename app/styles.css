@@ -35,3 +35,9 @@ body {
 		outline-offset: 2px;
 	}
 }
+
+@media (max-width: 47.99rem) {
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not(.text-lg, .text-xl, .text-2xl) {
+		font-size: 16px;
+	}
+}

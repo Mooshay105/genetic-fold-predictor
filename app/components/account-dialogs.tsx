@@ -69,12 +69,12 @@ function Popup({ title, onClose, children }: { title: string; onClose: () => voi
 				if (event.target === event.currentTarget) onClose();
 			}}
 		>
-			<div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className="relative outline-none max-w-full">
+			<div ref={panelRef} role="dialog" aria-modal="true" aria-label={title} tabIndex={-1} className="relative outline-none w-[min(44rem,calc(100vw-1rem))] max-w-full">
 				<button
 					type="button"
 					onClick={onClose}
 					aria-label={`Close ${title}`}
-					className="absolute -top-3 -right-3 z-10 rounded-full p-1.5 bg-raised border-2 border-line hover:bg-line hover:text-background cursor-pointer"
+					className="absolute top-2 right-2 sm:-top-3 sm:-right-3 z-10 rounded-full p-1.5 max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center bg-raised border-2 border-line hover:bg-line hover:text-background cursor-pointer"
 				>
 					<CrossIcon />
 				</button>
@@ -86,7 +86,7 @@ function Popup({ title, onClose, children }: { title: string; onClose: () => voi
 
 function SignedOutSettings() {
 	return (
-		<div className="w-[min(44rem,calc(100vw-1rem))] rounded-2xl border-2 border-line bg-background p-5 flex flex-col gap-6">
+		<div className="w-full rounded-2xl border-2 border-line bg-background p-5 flex flex-col gap-6">
 			<div className="flex flex-col gap-2">
 				<h1 className="text-2xl font-bold">Settings</h1>
 				<p className="text-secondary-font-color">

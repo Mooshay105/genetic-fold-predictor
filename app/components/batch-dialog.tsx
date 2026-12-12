@@ -22,7 +22,7 @@ export function BatchDialog({ p }: { p: Predictor }) {
 	const inputCls = `${control} text-sm`;
 	const btnCls = `${button} text-sm`;
 	const tabBtn = (active: boolean) =>
-		`border border-line/60 rounded-lg px-2.5 py-1 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
+		`border border-line/60 rounded-lg px-2.5 py-1 max-md:min-h-10 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
 
 	const proteinChains = p.inputs
 		.map((c, idx) => ({ chain: c, idx }))
@@ -82,7 +82,7 @@ export function BatchDialog({ p }: { p: Predictor }) {
 	};
 
 	const body = (
-		<div className="flex flex-col gap-3 max-h-[75vh] overflow-y-auto text-sm">
+		<div className="flex flex-col gap-3 min-h-0 flex-1 overflow-y-auto text-sm">
 			{!p.server.connection && (
 				<div className="flex flex-row items-center justify-between gap-2 rounded border border-amber-400/60 px-2.5 py-1.5 text-xs">
 					<span>Batch screening queues multiple jobs on your local fold-server.</span>
@@ -172,7 +172,7 @@ export function BatchDialog({ p }: { p: Predictor }) {
 
 			{tab === "csv" && (
 				<div className="flex flex-col gap-2">
-					<div className="flex flex-row items-center justify-between">
+					<div className="flex flex-row flex-wrap items-center justify-between gap-2">
 						<p className="text-xs text-secondary-font-color">
 							Columns: <code>name,sequence[,ligand_smiles]</code> (automatically enables affinity when ligand is present).
 						</p>
@@ -243,7 +243,7 @@ export function BatchDialog({ p }: { p: Predictor }) {
 			onClick={onBackdropClick}
 			className={`${dialogClass} w-[min(42rem,calc(100vw-2rem))]`}
 		>
-			<div className="flex flex-col p-3 gap-3">
+			<div className="flex flex-col max-h-[85vh] max-md:max-h-[calc(100dvh-1rem)] p-3 gap-3">
 				<div className="flex flex-row justify-between items-center">
 					<h2 className="text-xl font-bold">Batch Screening</h2>
 					<button type="button" onClick={close} className={btnCls}>

@@ -1,5 +1,5 @@
 import { ClerkProvider } from "@clerk/nextjs";
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
 import Script from "next/script";
 import { AccountDialogsProvider } from "./components/account-dialogs";
@@ -12,6 +12,10 @@ import "./styles.css";
 export const metadata: Metadata = {
 	title: "Genetic Fold Predictor",
 	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 and more models.",
+};
+
+export const viewport: Viewport = {
+	viewportFit: "cover",
 };
 
 /** Clerk's sign-in and settings screens, drawn in the site's black and white and its chosen font. */

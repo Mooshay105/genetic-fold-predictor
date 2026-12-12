@@ -129,7 +129,7 @@ export default function DocsPage() {
 				</p>
 			</div>
 
-			<section id="cloud" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
+			<section id="cloud" className="grid grid-cols-[minmax(0,1fr)] gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Cloud models &amp; design</h2>
 					<p className="text-secondary-font-color">Ready in the browser with no local setup.</p>
@@ -160,7 +160,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="install" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
+			<section id="install" className="grid grid-cols-[minmax(0,1fr)] gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Install fold-server</h2>
 					<p className="text-secondary-font-color">Linux &amp; macOS (x64 and arm64).</p>
@@ -178,7 +178,7 @@ export default function DocsPage() {
 						</li>
 						<li>
 							<strong className="text-font-color">Which models to install.</strong> Nothing is installed without your answer. Each model gets its own Python virtual environment
-							under <code className="font-mono">~/.local/share/fold-server/engines/</code> with its own PyTorch. When your system Python is too new for a model (Ubuntu 26 ships
+							under <code className="font-mono break-all">~/.local/share/fold-server/engines/</code> with its own PyTorch. When your system Python is too new for a model (Ubuntu 26 ships
 							3.14), fold-server downloads a supported Python with a pinned, checksum-checked uv into its own folder. Nothing is installed system-wide.
 						</li>
 						<li>
@@ -201,7 +201,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="engines" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
+			<section id="engines" className="grid grid-cols-[minmax(0,1fr)] gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Local engines</h2>
 					<p className="text-secondary-font-color">Isolated venvs so dependencies never clash.</p>
@@ -240,7 +240,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="connect" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
+			<section id="connect" className="grid grid-cols-[minmax(0,1fr)] gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Connect &amp; share</h2>
 					<p className="text-secondary-font-color">Personal use or shared lab organizations.</p>
@@ -248,7 +248,7 @@ export default function DocsPage() {
 				<div className="flex flex-col gap-3">
 					<p>
 						Start the server with <code className="font-mono">fold-server start</code> (add <code className="font-mono">--cpu</code> if there is no GPU). It prints a secret connection link like{" "}
-						<code className="font-mono">http://127.0.0.1:8765/#token=...</code>.
+						<code className="font-mono break-all">http://127.0.0.1:8765/#token=...</code>.
 					</p>
 					<ul className="list-disc pl-5 flex flex-col gap-1.5 text-secondary-font-color">
 						<li>
@@ -265,7 +265,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="update" className="grid gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
+			<section id="update" className="grid grid-cols-[minmax(0,1fr)] gap-4 py-8 border-b border-line/25 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">Updating</h2>
 					<p className="text-secondary-font-color">In-app updates and release channels.</p>
@@ -279,7 +279,7 @@ export default function DocsPage() {
 				</div>
 			</section>
 
-			<section id="reference" className="grid gap-4 py-8 md:grid-cols-[14rem_minmax(0,1fr)]">
+			<section id="reference" className="grid grid-cols-[minmax(0,1fr)] gap-4 py-8 md:grid-cols-[14rem_minmax(0,1fr)]">
 				<div>
 					<h2 className="text-2xl font-bold">CLI reference</h2>
 					<p className="text-secondary-font-color">Common commands and startup flags.</p>

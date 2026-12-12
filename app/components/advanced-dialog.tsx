@@ -36,7 +36,7 @@ export function AdvancedDialog({
 	const inputCls = `${control} text-sm`;
 	const btnCls = `${button} text-sm`;
 	const tabBtn = (active: boolean) =>
-		`border border-line/60 rounded-lg px-2.5 py-1 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
+		`border border-line/60 rounded-lg px-2.5 py-1 max-md:min-h-10 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
 
 	const addPocket = () => {
 		const contacts: [string, number][] = [];
@@ -74,7 +74,7 @@ export function AdvancedDialog({
 	};
 
 	const content = (
-		<div className="flex flex-col gap-3 max-h-[75vh] overflow-y-auto text-sm">
+		<div className="flex flex-col gap-3 min-h-0 flex-1 overflow-y-auto text-sm">
 			<div className="flex flex-row flex-wrap gap-1.5 border-b border-line/30 pb-2">
 				<button type="button" onClick={() => setTab("io")} className={tabBtn(tab === "io")}>
 					Import / Export
@@ -100,7 +100,7 @@ export function AdvancedDialog({
 								value={pdbId}
 								onChange={(e) => setPdbId(e.target.value)}
 								placeholder="4-character PDB ID (e.g. 1CRN, 6LU7)"
-								className={`${inputCls} flex-1`}
+								className={`${inputCls} flex-1 min-w-0`}
 							/>
 							<button
 								type="button"
@@ -355,7 +355,7 @@ export function AdvancedDialog({
 									type="text"
 									value={pocketContacts}
 									onChange={(e) => setPocketContacts(e.target.value)}
-									className={`${inputCls} flex-1 font-mono`}
+									className={`${inputCls} flex-1 min-w-0 font-mono`}
 								/>
 							</label>
 							<label className="flex items-center gap-1">
@@ -477,7 +477,7 @@ export function AdvancedDialog({
 			onClick={onBackdropClick}
 			className={`${dialogClass} w-[min(44rem,calc(100vw-2rem))]`}
 		>
-			<div className="flex flex-col p-3 gap-3">
+			<div className="flex flex-col max-h-[85vh] max-md:max-h-[calc(100dvh-1rem)] p-3 gap-3">
 				<div className="flex flex-row justify-between items-center">
 					<h2 className="text-xl font-bold">Inputs and options</h2>
 					<button type="button" onClick={close} className={btnCls}>
