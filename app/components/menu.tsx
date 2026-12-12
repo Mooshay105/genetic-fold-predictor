@@ -18,9 +18,14 @@ export function Menu({ label, children }: { label: string; children: React.React
 	useLayoutEffect(() => {
 		const list = listRef.current;
 		if (!open || !list) return;
-		list.style.left = "";
-		const overflow = list.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
-		if (overflow > 0) list.style.left = `${-overflow}px`;
+		const position = () => {
+			list.style.left = "";
+			const overflow = list.getBoundingClientRect().right - (document.documentElement.clientWidth - 8);
+			if (overflow > 0) list.style.left = `${-overflow}px`;
+		};
+		position();
+		window.addEventListener("resize", position);
+		return () => window.removeEventListener("resize", position);
 	}, [open]);
 
 	useEffect(() => {
@@ -58,7 +63,7 @@ export function Menu({ label, children }: { label: string; children: React.React
 				aria-expanded={open}
 				aria-controls={id}
 				onClick={() => setOpen(!open)}
-				className={`flex flex-row items-center gap-1 rounded-lg px-1.5 sm:px-2.5 py-1.5 md:py-1 cursor-pointer hover:bg-line/10 ${open ? "bg-line/10" : ""}`}
+				className={`flex flex-row items-center gap-1 rounded-lg px-1.5 sm:px-2.5 py-1.5 md:py-1 max-md:min-h-10 cursor-pointer hover:bg-line/10 ${open ? "bg-line/10" : ""}`}
 			>
 				{label}
 				<ChevronIcon />

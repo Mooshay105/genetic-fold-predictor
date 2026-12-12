@@ -10,8 +10,9 @@ export function PageShell({ children }: { children: React.ReactNode }) {
 		<div className="min-h-dvh flex flex-col">
 			<SiteHeader
 				actions={
-					<Link href={isSignedIn ? "/" : "/workbench"} className="rounded-lg px-2.5 py-1 hover:bg-line/10">
-						Back to the workbench
+					<Link href={isSignedIn ? "/" : "/workbench"} className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
+						<span className="sm:hidden">Workbench</span>
+						<span className="hidden sm:inline">Back to the workbench</span>
 					</Link>
 				}
 			/>

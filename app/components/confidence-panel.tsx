@@ -20,7 +20,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 	const hasPae = Boolean(conf?.pae && conf.pae.length > 0);
 
 	const btnClass = (active: boolean) =>
-		`border border-line/60 rounded px-2 py-0.5 text-xs cursor-pointer whitespace-nowrap ${
+		`border border-line/60 rounded px-2 py-0.5 text-xs cursor-pointer whitespace-nowrap inline-flex items-center justify-center max-md:min-h-10 max-md:px-2.5 ${
 					active ? "bg-line text-background font-semibold" : "hover:bg-line/10"
 				}`;
 
@@ -51,7 +51,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 							aria-label="Predicted model rank"
 							value={p.activeModelIndex}
 							onChange={(e) => p.setActiveModelIndex(Number(e.target.value))}
-							className="border border-line rounded px-1.5 py-0.5 bg-background"
+							className="border border-line rounded px-1.5 py-0.5 bg-background max-md:min-h-10 max-md:px-2"
 						>
 							{p.models.map((m, idx) => (
 								<option key={m.index} value={idx}>
@@ -116,7 +116,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 					</span>
 				)}
 
-				<div className="ml-auto flex flex-row flex-wrap gap-1">
+				<div className="sm:ml-auto flex flex-row flex-wrap gap-1">
 					<button type="button" onClick={() => toggleTab("sequence")} className={btnClass(tab === "sequence")}>
 						Sequence ({p.residueSummary.chains.length})
 					</button>
@@ -177,7 +177,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 							onChange={(e) => setPdbInput(e.target.value)}
 							placeholder="PDB ID (e.g. 1CRN)"
 							aria-label="Reference PDB ID"
-							className="border border-line rounded px-2 py-0.5 bg-background w-32"
+							className="border border-line rounded px-2 py-0.5 bg-background w-32 max-md:min-h-10"
 						/>
 						<button
 							type="button"
@@ -216,7 +216,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 									}
 									e.target.value = "";
 								}}
-								className="border border-line rounded px-1.5 py-0.5 bg-background"
+								className="border border-line rounded px-1.5 py-0.5 bg-background max-md:min-h-10 max-md:px-2 max-w-full"
 							>
 								<option value="">Align vs ensemble model...</option>
 								{p.models.map((m, idx) =>

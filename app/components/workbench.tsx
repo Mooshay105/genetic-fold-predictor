@@ -58,7 +58,13 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 				home={isSignedIn ? "/" : "/workbench"}
 				actions={
 					<button type="button" data-tour="jobs" onClick={() => p.setServerOpen(true)} className={button}>
-						Jobs{activeJobs > 0 ? ` (${activeJobs} running)` : ""}
+						Jobs
+						{activeJobs > 0 && (
+							<>
+								<span className="sm:hidden"> ({activeJobs})</span>
+								<span className="hidden sm:inline"> ({activeJobs} running)</span>
+							</>
+						)}
 					</button>
 				}
 			>
@@ -158,7 +164,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							value={p.name}
 							onChange={(event) => p.setName(event.target.value)}
 							placeholder="Name this job"
-							className="text-xl font-bold bg-transparent rounded-lg px-1 -mx-1 hover:bg-line/5 focus:bg-line/5 min-w-0"
+							className="text-xl font-bold bg-transparent rounded-lg px-1 -mx-1 hover:bg-line/5 focus:bg-line/5 min-w-0 max-md:min-h-10"
 						/>
 						<p className="text-secondary-font-color text-sm">
 							{p.inputs.length === 0
@@ -205,7 +211,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 
 						<form
 							data-tour="add-chain"
-							className="flex flex-row gap-1.5"
+							className="flex flex-row flex-wrap md:flex-nowrap gap-1.5"
 							onSubmit={(event) => {
 								event.preventDefault();
 								p.addDraft();
@@ -223,7 +229,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 									value={p.draft.ligandFormat}
 									disabled={p.loading}
 									onChange={(e) => p.setDraft({ ...p.draft, ligandFormat: e.target.value as LigandFormat })}
-									className={`${control} w-22 shrink-0 text-sm`}
+									className={`${control} w-auto min-w-24 shrink-0 text-sm`}
 								>
 									<option value="smiles">SMILES</option>
 									<option value="ccd">CCD</option>
@@ -240,13 +246,13 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 										? "ATP, ZN, HEM..."
 										: SEQUENCE_PLACEHOLDERS[p.draft.type]
 								}
-								className={`${control} w-full min-w-0 font-mono text-sm ${p.draftInvalid.length > 0 ? "border-red-400" : ""}`}
+								className={`${control} flex-1 basis-32 min-w-0 font-mono text-sm ${p.draftInvalid.length > 0 ? "border-red-400" : ""}`}
 							/>
 							<button
 								type="submit"
 								disabled={p.loading || p.draft.sequence.trim() === "" || p.draftInvalid.length > 0}
 								aria-label="Add chain"
-								className={`${button} p-1`}
+								className={`${button} p-1 max-md:min-w-10 inline-flex items-center justify-center`}
 							>
 								<PlusIcon />
 							</button>
@@ -257,7 +263,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								disabled={p.loading}
 								aria-label="Search UniProt"
 								title="Search UniProt"
-								className={`${button} p-1`}
+								className={`${button} p-1 max-md:min-w-10 inline-flex items-center justify-center`}
 							>
 								<SearchIcon />
 							</button>
@@ -269,14 +275,14 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						)}
 
 						{p.isSingleSequenceWarning && p.inputs.length > 0 && (
-							<div data-tour="msa" className="flex flex-row items-center justify-between gap-2 text-xs text-amber-300/90 border border-amber-400/30 rounded-lg px-2 py-1">
+							<div data-tour="msa" className="flex flex-row flex-wrap items-center justify-between gap-2 text-xs text-amber-300/90 border border-amber-400/30 rounded-lg px-2 py-1">
 								<span>Single-sequence mode, no MSA.</span>
-								<div className="flex flex-row items-center gap-2 whitespace-nowrap">
+								<div className="flex flex-row flex-wrap items-center gap-2 whitespace-nowrap">
 									{!p.localOnly && isCloudModel(p.model) && (
 										<button
 											type="button"
 											onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "nvidia" }))}
-											className="underline hover:text-amber-200 cursor-pointer"
+											className="underline hover:text-amber-200 cursor-pointer max-md:py-2"
 										>
 											Use NVIDIA MSA
 										</button>
@@ -284,7 +290,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 									<button
 										type="button"
 										onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "server" }))}
-										className="underline hover:text-amber-200 cursor-pointer"
+										className="underline hover:text-amber-200 cursor-pointer max-md:py-2"
 									>
 										Use MMseqs2 MSA
 									</button>
@@ -334,7 +340,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 				<section className="flex-1 flex flex-col min-w-0 order-1 md:order-2">
 					<div
 						data-tour="viewer"
-						className={`relative ${p.structure === null && !p.loading ? "h-[28vh]" : "h-[55vh]"} md:h-auto md:flex-1 md:min-h-0`}
+						className={`relative ${p.structure === null && !p.loading ? "h-[28svh]" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
 					>
 						{p.structure !== null && (
 							<MoleculeViewer
@@ -364,7 +370,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 											onChange={(event) =>
 												p.setViewerStyle({ ...p.viewerStyle, representation: event.target.value as Representation })
 											}
-											className={`${control} bg-background/85 text-sm`}
+											className={`${control} bg-background/85 text-sm max-w-full`}
 										>
 											{Object.entries(REPRESENTATION_LABELS).map(([value, label]) => (
 												<option key={value} value={value}>
@@ -376,7 +382,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 											aria-label="Colour"
 											value={p.viewerStyle.color}
 											onChange={(event) => p.setViewerStyle({ ...p.viewerStyle, color: event.target.value as ColorScheme })}
-											className={`${control} bg-background/85 text-sm`}
+											className={`${control} bg-background/85 text-sm max-w-full`}
 										>
 											{Object.entries(COLOR_LABELS).map(([value, label]) => (
 												<option key={value} value={value}>

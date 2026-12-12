@@ -35,12 +35,12 @@ export function AccountControls({ signedOutSettings = true }: { signedOutSetting
 	return (
 		<>
 			{signedOutSettings && (
-				<button type="button" onClick={() => openSettings()} className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer">
+				<button type="button" onClick={() => openSettings()} className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer inline-flex items-center max-md:min-h-10">
 					Settings
 				</button>
 			)}
 			<SignInButton mode="modal">
-				<button type="button" className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer">
+				<button type="button" className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer inline-flex items-center max-md:min-h-10">
 					Sign in
 				</button>
 			</SignInButton>

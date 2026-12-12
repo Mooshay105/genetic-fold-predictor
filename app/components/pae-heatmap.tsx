@@ -29,7 +29,7 @@ function paeColorRgb(value: number): [number, number, number] {
 
 export function PaeHeatmap({ matrix, paeSize, residues, chains, onSelectPair }: PaeHeatmapProps) {
 	const canvasRef = useRef<HTMLCanvasElement>(null);
-	const [hoverInfo, setHoverInfo] = useState<string>("Hover to inspect expected position error (Å); click to highlight pair in 3D.");
+	const [hoverInfo, setHoverInfo] = useState<string>("Tap or hover to inspect expected position error (Å); tap to highlight pair in 3D.");
 	const dim = matrix.length;
 	const fullSize = paeSize ?? residues.length ?? dim;
 
@@ -95,7 +95,10 @@ export function PaeHeatmap({ matrix, paeSize, residues, chains, onSelectPair }: 
 						setHoverInfo(`Aligned ${labelA} vs Scored ${labelB} → ${val.toFixed(1)} Å`);
 					}}
 					onClick={(e) => {
-						const { resA, resB } = mapEvent(e);
+						const { val, resA, resB, y, x } = mapEvent(e);
+						const labelA = resA ? `${resA.chain}:${resA.resName}${resA.resSeq}` : `#${y + 1}`;
+						const labelB = resB ? `${resB.chain}:${resB.resName}${resB.resSeq}` : `#${x + 1}`;
+						setHoverInfo(`Aligned ${labelA} vs Scored ${labelB} → ${val.toFixed(1)} Å`);
 						if (resA && onSelectPair) {
 							onSelectPair({
 								chain: resA.chain,

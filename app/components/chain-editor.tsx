@@ -66,7 +66,7 @@ function ChainDetails({
 						<option value="ccd">CCD code</option>
 					</select>
 				</label>
-				<label className="flex items-center gap-1 cursor-pointer">
+				<label className="flex items-center gap-1 cursor-pointer max-md:py-1.5">
 					<input
 						type="checkbox"
 						checked={Boolean(input.predictAffinity)}
@@ -98,7 +98,7 @@ function ChainDetails({
 						className={`${control} w-14`}
 					/>
 				</label>
-				<label className="flex items-center gap-1 cursor-pointer">
+				<label className="flex items-center gap-1 cursor-pointer max-md:py-1.5">
 					<input
 						type="checkbox"
 						checked={Boolean(input.cyclic)}
@@ -158,7 +158,7 @@ function ChainDetails({
 					value={modCcd}
 					onChange={(e) => setModCcd(e.target.value)}
 					aria-label={`Chain ${input.id} modification CCD`}
-					className={`${control} !py-0.5`}
+					className={`${control} !py-0.5 max-w-full min-w-0`}
 				>
 					{COMMON_MODIFICATIONS.map((m) => (
 						<option key={m.ccd} value={m.ccd}>
@@ -191,7 +191,7 @@ function ChainDetails({
 							<button
 								type="button"
 								onClick={() => p.removeModification(index, m.position)}
-								className="text-secondary-font-color hover:text-font-color cursor-pointer"
+								className="text-secondary-font-color hover:text-font-color cursor-pointer max-md:px-1.5 max-md:py-1"
 								aria-label={`Remove modification at ${m.position}`}
 							>
 								×
@@ -255,7 +255,7 @@ export function ChainList({ p }: { p: Predictor }) {
 								onClick={() => p.removeChain(index)}
 								disabled={p.loading}
 								aria-label={`Remove chain ${input.id}`}
-								className="rounded-lg p-1 hover:bg-line/10 cursor-pointer disabled:opacity-40"
+								className="rounded-lg p-1 hover:bg-line/10 cursor-pointer disabled:opacity-40 max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center"
 							>
 								<CrossIcon />
 							</button>
@@ -274,7 +274,7 @@ export function ChainList({ p }: { p: Predictor }) {
 								onClick={() => setExpandedChain(isExpanded ? null : index)}
 								disabled={p.loading}
 								aria-expanded={isExpanded}
-								className="underline hover:text-font-color cursor-pointer disabled:opacity-40"
+								className="underline hover:text-font-color cursor-pointer disabled:opacity-40 max-md:py-2"
 							>
 								{isExpanded ? "Hide options" : "Options"}
 							</button>

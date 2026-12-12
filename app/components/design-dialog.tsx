@@ -65,7 +65,7 @@ export function DesignDialog({
 	const inputCls = `${control} text-sm`;
 	const btnCls = `${button} text-sm`;
 	const tabBtn = (active: boolean) =>
-		`border border-line/60 rounded-lg px-2.5 py-1 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
+		`border border-line/60 rounded-lg px-2.5 py-1 max-md:min-h-10 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
 
 	const viewerToPdb = (): string | null => {
 		if (!p.structure) return null;
@@ -170,7 +170,7 @@ export function DesignDialog({
 			onClick={onBackdropClick}
 			className={`${dialogClass} w-[min(48rem,calc(100vw-2rem))]`}
 		>
-			<div className="flex flex-col p-3 gap-3 max-h-[85vh] overflow-y-auto text-sm">
+			<div className="flex flex-col p-3 gap-3 max-h-[85vh] max-md:max-h-[calc(100dvh-1rem)] text-sm">
 				<div className="flex flex-row justify-between items-center gap-2">
 					<h2 className="text-xl font-bold">Protein design (NVIDIA BioNeMo)</h2>
 					<button type="button" onClick={close} className={btnCls}>
@@ -178,6 +178,7 @@ export function DesignDialog({
 					</button>
 				</div>
 
+				<div className="flex flex-col gap-3 min-h-0 flex-1 overflow-y-auto">
 				<div className="flex flex-row flex-wrap gap-1.5 border-b border-line/30 pb-2">
 					{(["rfdiffusion", "proteinmpnn", "rfd4-proteina"] as DesignTab[]).map((id) => (
 						<button
@@ -247,7 +248,7 @@ export function DesignDialog({
 						<div className="flex flex-col gap-1">
 							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
 								<span className="font-semibold">Target / motif PDB (optional)</span>
-								<div className="flex flex-row gap-1.5">
+								<div className="flex flex-row flex-wrap gap-1.5">
 									<button
 										type="button"
 										disabled={!p.structure}
@@ -331,7 +332,7 @@ export function DesignDialog({
 						<div className="flex flex-col gap-1">
 							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
 								<span className="font-semibold">Input backbone PDB</span>
-								<div className="flex flex-row gap-1.5">
+								<div className="flex flex-row flex-wrap gap-1.5">
 									<button
 										type="button"
 										disabled={!p.structure}
@@ -482,7 +483,7 @@ export function DesignDialog({
 						<div className="flex flex-col gap-1">
 							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
 								<span className="font-semibold">Annotated mmCIF input</span>
-								<div className="flex flex-row gap-1.5">
+								<div className="flex flex-row flex-wrap gap-1.5">
 									<button
 										type="button"
 										disabled={p.structure?.format !== "cif"}
@@ -533,7 +534,7 @@ export function DesignDialog({
 									<li key={`${design.designId}-${idx}`} className="flex flex-col gap-1.5 border border-line/40 rounded-lg p-2">
 										<div className="flex flex-row flex-wrap items-center justify-between gap-2 text-xs">
 											<span className="font-semibold">{design.designId}</span>
-											<div className="flex flex-row gap-1.5">
+											<div className="flex flex-row flex-wrap gap-1.5">
 												{design.structure && (
 													<button
 														type="button"
@@ -569,6 +570,7 @@ export function DesignDialog({
 						)}
 					</div>
 				)}
+				</div>
 			</div>
 		</dialog>
 	);

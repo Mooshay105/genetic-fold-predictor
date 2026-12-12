@@ -37,7 +37,7 @@ body {
 }
 
 @media (max-width: 47.99rem) {
-	:is(input, select, textarea):is(.text-xs, .text-sm, [class*="text-[1"]) {
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not(.text-lg, .text-xl, .text-2xl) {
 		font-size: 16px;
 	}
 }

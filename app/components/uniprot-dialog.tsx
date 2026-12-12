@@ -19,13 +19,13 @@ export function UniprotDialog({ p }: { p: Predictor }) {
 			onClick={onBackdropClick}
 			className={`${dialogClass} w-[min(40rem,calc(100vw-2rem))]`}
 		>
-			<div className="flex flex-col max-h-[calc(80vh-4px)] p-3 gap-2">
+			<div className="flex flex-col max-h-[calc(80vh-4px)] max-md:max-h-[calc(100dvh-1rem)] p-3 gap-2">
 				<div className="flex flex-row justify-between items-center">
 					<h2 className="text-xl font-bold">Search UniProt</h2>
 					<button
 						onClick={() => p.setSearchOpen(false)}
 						aria-label="Close"
-						className="rounded p-1 hover:bg-line/10 cursor-pointer"
+						className="rounded p-1 hover:bg-line/10 cursor-pointer max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center"
 					>
 						<CrossIcon />
 					</button>
@@ -39,12 +39,12 @@ export function UniprotDialog({ p }: { p: Predictor }) {
 					aria-label="Search UniProt"
 					className={control}
 				/>
-				<ul className="overflow-y-auto flex flex-col gap-1 pr-1" aria-busy={search.loading}>
+				<ul className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-1 pr-1" aria-busy={search.loading}>
 					{search.results.map((entry) => (
 						<li key={entry.accession} className="flex flex-row items-stretch gap-1">
 							<button
 								onClick={() => p.addUniprotEntry(entry)}
-								className="flex-1 min-w-0 text-left rounded px-2 py-1 hover:bg-line/10 focus-visible:bg-line/10 flex flex-row justify-between gap-4 cursor-pointer"
+								className="flex-1 min-w-0 text-left rounded px-2 py-1 hover:bg-line/10 focus-visible:bg-line/10 flex flex-col sm:flex-row sm:justify-between gap-0.5 sm:gap-4 cursor-pointer"
 							>
 								<span className="min-w-0">
 									<span className="block truncate">{entry.name}</span>
@@ -52,7 +52,7 @@ export function UniprotDialog({ p }: { p: Predictor }) {
 										{entry.organism}
 									</span>
 								</span>
-								<span className="text-secondary-font-color whitespace-nowrap">
+								<span className="text-secondary-font-color whitespace-nowrap text-xs sm:text-base">
 									{entry.sequence.length} aa · {entry.accession}
 								</span>
 							</button>
