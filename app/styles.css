@@ -35,3 +35,9 @@ body {
 		outline-offset: 2px;
 	}
 }
+
+@media (max-width: 47.99rem) {
+	:is(input, select, textarea):is(.text-xs, .text-sm, [class*="text-[1"]) {
+		font-size: 16px;
+	}
+}

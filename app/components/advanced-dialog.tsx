@@ -100,7 +100,7 @@ export function AdvancedDialog({
 								value={pdbId}
 								onChange={(e) => setPdbId(e.target.value)}
 								placeholder="4-character PDB ID (e.g. 1CRN, 6LU7)"
-								className={`${inputCls} flex-1`}
+								className={`${inputCls} flex-1 min-w-0`}
 							/>
 							<button
 								type="button"

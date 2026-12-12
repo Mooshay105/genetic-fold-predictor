@@ -62,7 +62,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 					</button>
 				}
 			>
-				<nav data-tour="menus" aria-label="Workbench menus" className="flex flex-row flex-wrap items-center gap-0.5">
+				<nav data-tour="menus" aria-label="Workbench menus" className="flex flex-row flex-wrap items-center justify-between sm:justify-start gap-0.5">
 					<Menu label="File">
 						<MenuItem onSelect={() => p.setSearchOpen(true)} disabled={p.loading}>
 							Search UniProt...
@@ -332,7 +332,10 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 				</aside>
 
 				<section className="flex-1 flex flex-col min-w-0 order-1 md:order-2">
-					<div data-tour="viewer" className="relative h-[55vh] md:h-auto md:flex-1 md:min-h-0">
+					<div
+						data-tour="viewer"
+						className={`relative ${p.structure === null && !p.loading ? "h-[28vh]" : "h-[55vh]"} md:h-auto md:flex-1 md:min-h-0`}
+					>
 						{p.structure !== null && (
 							<MoleculeViewer
 								structure={p.structure}
@@ -387,7 +390,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						)}
 						{p.structure === null && !p.loading && (
 							<div className="absolute inset-0 flex flex-col items-center justify-center text-secondary-font-color/60 gap-1 text-center px-4">
-								<p className="text-2xl">The predicted structure appears here.</p>
+								<p className="text-xl md:text-2xl">The predicted structure appears here.</p>
 								<p>
 									Add chains <span className="md:hidden">below</span>
 									<span className="hidden md:inline">on the left</span>, then press Predict.

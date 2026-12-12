@@ -105,7 +105,7 @@ function ConsentBanner({ onChoose }: { onChoose: (consent: Consent) => Promise<v
 		<div
 			role="region"
 			aria-label="Cookie consent"
-			className="fixed inset-x-2 bottom-2 sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-md z-40 rounded-2xl border-2 border-line bg-background p-4 flex flex-col gap-3 shadow-lg"
+			className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-md z-40 rounded-2xl border-2 border-line bg-background p-3 sm:p-4 flex flex-col gap-2 sm:gap-3 text-sm sm:text-base shadow-lg"
 		>
 			<p>
 				Can we count your visits? With your OK, PostHog sets a cookie so we can tell how many people use the site and, if you
