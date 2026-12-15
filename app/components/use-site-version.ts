@@ -22,6 +22,7 @@ export function useSiteVersion() {
 	const dismissedRef = useRef("");
 
 	useEffect(() => {
+		if (!PAGE_COMMIT) return;
 		let live = true;
 		loadSiteVersion().then((info) => {
 			if (live && info) setVersion(info.version);
@@ -32,6 +33,7 @@ export function useSiteVersion() {
 	}, []);
 
 	const checkForUpdate = useCallback(async () => {
+		if (!PAGE_COMMIT) return;
 		const info = await loadSiteVersion();
 		if (!info) return;
 		if (info.version) setVersion(info.version);
@@ -41,11 +43,9 @@ export function useSiteVersion() {
 	}, []);
 
 	const dismissUpdate = useCallback(() => {
-		setNewCommit((current) => {
-			if (current) dismissedRef.current = current;
-			return null;
-		});
-	}, []);
+		if (newCommit) dismissedRef.current = newCommit;
+		setNewCommit(null);
+	}, [newCommit]);
 
 	return {
 		label: versionLabel(version, PAGE_COMMIT),

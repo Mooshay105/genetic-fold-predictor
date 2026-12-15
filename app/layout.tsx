@@ -1,7 +1,6 @@
 import { ClerkProvider } from "@clerk/nextjs";
 import type { Metadata, Viewport } from "next";
 import { cookies } from "next/headers";
-import Script from "next/script";
 import { AccountDialogsProvider } from "./components/account-dialogs";
 import { AnalyticsProvider } from "./components/analytics";
 import { FontProvider } from "./components/font";
@@ -68,12 +67,6 @@ export default async function RootLayout({
 						</FontProvider>
 					</AnalyticsProvider>
 				</ClerkProvider>
-				<Script
-					src="https://cdn.jsdelivr.net/npm/3dmol@2.5.5/build/3Dmol-min.js"
-					integrity="sha384-OsczYbldvrHgslr9fFp/i4GiLSeuw9l+QIlv99ITw8soOwXcoGeflFMLg+CU/X1d"
-					crossOrigin="anonymous"
-					strategy="beforeInteractive"
-				/>
 			</body>
 		</html>
 	);

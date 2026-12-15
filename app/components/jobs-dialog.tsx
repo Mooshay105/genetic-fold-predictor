@@ -9,6 +9,8 @@ import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { describeJob, jobResidues } from "@/utils/fold-server-api";
 
 export function JobsDialog({ p }: { p: Predictor }) {
+	const [deleteError, setDeleteError] = useState(false);
+	if (!p.serverOpen && deleteError) setDeleteError(false);
 	const [tab, setTab] = useState<"server" | "history">("server");
 	const [modalRef, onBackdropClick] = useModal(p.serverOpen, () => p.setServerOpen(false));
 	const { server } = p;
@@ -54,7 +56,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 					</button>
 				</div>
 
-				{tab === "server" && (
+				{p.serverOpen && tab === "server" && (
 					<>
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
@@ -166,11 +168,14 @@ export function JobsDialog({ p }: { p: Predictor }) {
 					</>
 				)}
 
-				{tab === "history" && (
+				{deleteError && tab === "history" && (
+					<p role="alert" className="text-red-400">Could not delete this entry from browser history.</p>
+				)}
+				{p.serverOpen && tab === "history" && (
 					<ul className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
 						{p.history.length === 0 && (
 							<li className="text-secondary-font-color px-2 py-6 text-center">
-								No local browser runs yet. Completed cloud predictions are automatically saved here.
+								No local browser runs yet. Completed cloud predictions are saved here when browser storage allows.
 							</li>
 						)}
 						{p.history.map((rec) => (
@@ -202,7 +207,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 										Align
 									</button>
 								)}
-								<button onClick={() => p.removeHistoryRun(rec.id)} className={button}>
+								<button onClick={() => setDeleteError(!p.removeHistoryRun(rec.id))} className={button}>
 									Delete
 								</button>
 							</li>

@@ -2,7 +2,8 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { useAccountDialogs } from "./account-dialogs";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { loadViewer } from "@/utils/viewer-loader";
 import { AdvancedDialog, AdvancedTab } from "./advanced-dialog";
 import { BatchDialog } from "./batch-dialog";
 import { ChainList, TypeSelect } from "./chain-editor";
@@ -42,6 +43,10 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 	const { isSignedIn } = useAuth();
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
 	const [designTab, setDesignTab] = useState<DesignTab>("rfdiffusion");
+	useEffect(() => {
+		const timer = setTimeout(() => loadViewer().catch(() => {}), 2000);
+		return () => clearTimeout(timer);
+	}, []);
 	const openAdvanced = (tab: AdvancedTab) => {
 		setAdvancedTab(tab);
 		p.setAdvancedOpen(true);

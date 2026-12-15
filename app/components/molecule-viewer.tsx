@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Structure } from "@/utils/actions";
 import { PLDDT_BANDS, detectUnitScalePlddt, plddtBandLabel } from "@/utils/confidence";
+import { loadViewer } from "@/utils/viewer-loader";
 import { distance3D } from "@/utils/structure-analysis";
 import { ViewerStyle, toLigandMol3DStyle, toMol3DStyle } from "@/utils/viewer-style";
 
@@ -73,17 +74,6 @@ type MoleculeViewerProps = {
 	/** Called by the Stop button shown while measuring. */
 	onStopMeasure?: () => void;
 };
-
-function waitFor3Dmol(signal: AbortSignal) {
-	return new Promise<NonNullable<Window["$3Dmol"]>>((resolve) => {
-		const check = () => {
-			if (signal.aborted) return;
-			if (window.$3Dmol) resolve(window.$3Dmol);
-			else setTimeout(check, 100);
-		};
-		check();
-	});
-}
 
 function applyStyles(
 	viewer: Mol3DViewer,
@@ -163,15 +153,24 @@ function drawMeasurements(viewer: Mol3DViewer, measurements: DistanceMeasurement
 	}
 }
 
-export function MoleculeViewer({
+export function MoleculeViewer(props: MoleculeViewerProps) {
+	const [attempt, setAttempt] = useState(0);
+	return <Viewer key={attempt} {...props} onRetry={() => setAttempt((n) => n + 1)} />;
+}
+
+const NO_HIDDEN_CHAINS: string[] = [];
+const NO_MEASUREMENTS: DistanceMeasurement[] = [];
+
+function Viewer({
+	onRetry,
 	structure,
 	background,
 	viewerStyle,
-	hiddenChains = [],
+	hiddenChains = NO_HIDDEN_CHAINS,
 	highlight = null,
 	overlay = null,
 	measureMode = false,
-	measurements = [],
+	measurements = NO_MEASUREMENTS,
 	onSelectResidue,
 	onAddMeasurement,
 	onViewer,
@@ -179,7 +178,10 @@ export function MoleculeViewer({
 	toolbar,
 	status,
 	onStopMeasure,
-}: MoleculeViewerProps) {
+}: MoleculeViewerProps & { onRetry: () => void }) {
+	const [failed, setFailure] = useState<"load" | "display" | null>(null);
+	const [shown, setShown] = useState({ structure, overlay });
+	const [ready, setReady] = useState(false);
 	const containerRef = useRef<HTMLDivElement>(null);
 	const viewerRef = useRef<Mol3DViewer>(undefined);
 	const unitScaleRef = useRef(false);
@@ -195,6 +197,13 @@ export function MoleculeViewer({
 	const onViewerRef = useRef(onViewer);
 	const [hovered, setHovered] = useState<HoveredAtom | null>(null);
 	const [pendingLabel, setPendingLabel] = useState<string>("");
+	if (!measureMode && pendingLabel) setPendingLabel("");
+	if (shown.structure !== structure || shown.overlay !== overlay) {
+		setShown({ structure, overlay });
+		if (failed) setFailure(null);
+		if (pendingLabel) setPendingLabel("");
+		if (hovered) setHovered(null);
+	}
 	const [touchInteractive, setTouchInteractive] = useState(false);
 
 	useEffect(() => {
@@ -214,15 +223,18 @@ export function MoleculeViewer({
 
 	useEffect(() => {
 		const container = containerRef.current;
-		if (!container) return;
+		if (!container || failed) return;
 		const controller = new AbortController();
 		let observer: ResizeObserver | undefined;
 		unitScaleRef.current = detectUnitScalePlddt(structure.text, structure.format);
 		pendingAtomRef.current = null;
 
-		waitFor3Dmol(controller.signal).then(($3Dmol) => {
+		let phase: "load" | "display" = "load";
+		loadViewer().then(($3Dmol) => {
+			phase = "display";
 			if (controller.signal.aborted) return;
 			const viewer = $3Dmol.createViewer(container, { backgroundColor: background });
+			viewerRef.current = viewer;
 			viewer.addModel(structure.text, structure.format);
 			if (overlayRef.current) {
 				viewer.addModel(overlayRef.current.text, overlayRef.current.format);
@@ -291,10 +303,12 @@ export function MoleculeViewer({
 			viewer.zoomTo();
 			viewer.spin(styleRef.current.spin ? "y" : false);
 			viewer.render();
-			viewerRef.current = viewer;
 			onViewerRef.current(viewer);
 			observer = new ResizeObserver(() => viewer.resize());
 			observer.observe(container);
+			setReady(true);
+		}).catch(() => {
+			if (!controller.signal.aborted) setFailure(phase);
 		});
 
 		return () => {
@@ -308,7 +322,7 @@ export function MoleculeViewer({
 			container.innerHTML = "";
 			onViewerRef.current(undefined);
 		};
-	}, [structure, background, overlay]);
+	}, [structure, background, overlay, failed]);
 
 	useEffect(() => {
 		const viewer = viewerRef.current;
@@ -332,8 +346,18 @@ export function MoleculeViewer({
 		viewer.zoomTo({ model: 0, chain: highlight.chain, resi: highlight.resi }, 250);
 	}, [highlight]);
 
+	if (failed) return (
+		<div className={className ?? "relative"}>
+			<div role="alert" className="absolute inset-0 flex flex-col items-center justify-center gap-2 p-4 text-center">
+				{failed === "load" ? "Could not download the 3D viewer." : "Could not display this file. Check the file format and WebGL support."}
+				<button type="button" onClick={onRetry} className="underline cursor-pointer">Try again</button>
+			</div>
+		</div>
+	);
+
 	return (
 		<div className={className ?? "relative"}>
+			{!ready && <div role="status" className="absolute inset-0 grid place-items-center text-sm">Loading 3D viewer...</div>}
 			<div
 				ref={containerRef}
 				className={`absolute inset-0 ${touchInteractive || measureMode ? "" : "max-md:pointer-events-none"}`}

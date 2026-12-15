@@ -36,7 +36,8 @@ Visitors are asked first: until they accept (or after they decline), PostHog
 runs in cookieless mode with no stored id; on accept it uses cookies and
 identifies signed-in users by Clerk user id only. Autocapture, session replay,
 surveys and flags stay off. The choice lives in the `analytics_consent` cookie
-and the user's `unsafeMetadata.analytics`, and can be changed in Preferences
+for guests (and after a signed-in decline, so it outlasts sign-out) and in the
+user's `unsafeMetadata.analytics` once signed in, and can be changed in Preferences
 or on `/privacy`, which must describe any new data collection. fold-server
 sends a daily heartbeat (install id, version, channel, emergency updates on/off;
 `server/src/telemetry.ts`) to `/api/heartbeat`, which forwards it to PostHog;

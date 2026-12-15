@@ -50,7 +50,20 @@ function Popup({ title, onClose, children }: { title: string; onClose: () => voi
 		const previous = document.activeElement as HTMLElement | null;
 		panelRef.current?.focus();
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape" && !document.querySelector(".cl-modalBackdrop")) onClose();
+			const panel = panelRef.current;
+			if (!panel || document.querySelector(".cl-modalBackdrop, dialog[open]")) return;
+			if (event.key === "Escape") onClose();
+			if (event.key !== "Tab") return;
+			const controls = Array.from(panel.querySelectorAll<HTMLElement>(
+				'a[href], button, input, select, textarea, [tabindex]',
+			)).filter((element) => element.tabIndex >= 0 && !element.matches(":disabled") && element.getClientRects().length);
+			const first = controls[0];
+			const last = controls.at(-1);
+			const current = document.activeElement;
+			if (!panel.contains(current) || current === panel || current === (event.shiftKey ? first : last)) {
+				event.preventDefault();
+				(event.shiftKey ? last : first)?.focus();
+			}
 		};
 		document.addEventListener("keydown", onKey);
 		const overflow = document.body.style.overflow;
@@ -112,6 +125,8 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 	const clerk = useClerk();
 	const { isSignedIn } = useAuth();
 
+	if (popup && isSignedIn) setPopup(null);
+
 	const pages = useMemo(() => {
 		const page = (label: string, url: string, slot: Slot): ClerkCustomPage => ({
 			label,
@@ -159,8 +174,8 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 				return node ? createPortal(SLOT_CONTENT[slot].body(), node, slot) : null;
 			})}
 			{Array.from(icons.entries()).map(([node, slot], index) => createPortal(SLOT_CONTENT[slot].icon, node, `icon-${index}`))}
-			{popup === "settings" && (
-				<Popup title="Settings" onClose={() => setPopup(null)}>
+			{popup === "settings" && !isSignedIn && (
+				<Popup title="Settings" onClose={close}>
 					<SignedOutSettings />
 				</Popup>
 			)}

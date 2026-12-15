@@ -2,20 +2,21 @@
 
 import { useUser } from "@clerk/nextjs";
 import Link from "next/link";
-import posthog from "posthog-js";
+import type { PostHog } from "posthog-js";
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
 import { button, primaryButton } from "./ui";
-import { Consent, POSTHOG_HOST, consentCookie, parseConsent } from "@/utils/analytics";
+import { Consent, POSTHOG_HOST, consentCookie, parseConsent, resolveConsent } from "@/utils/analytics";
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 
 type AnalyticsContextValue = {
 	enabled: boolean;
+	ready: boolean;
 	consent: Consent | null;
 	setConsent: (consent: Consent) => Promise<void>;
 };
 
-const AnalyticsContext = createContext<AnalyticsContextValue>({ enabled: false, consent: null, setConsent: async () => {} });
+const AnalyticsContext = createContext<AnalyticsContextValue>({ enabled: false, ready: false, consent: null, setConsent: async () => {} });
 
 export function useAnalytics() {
 	return useContext(AnalyticsContext);
@@ -23,66 +24,111 @@ export function useAnalytics() {
 
 export function AnalyticsProvider({ initialConsent, children }: { initialConsent: Consent | null; children: React.ReactNode }) {
 	const { user, isLoaded } = useUser();
-	const [chosen, setChosen] = useState<Consent | null>(null);
+	const [guestConsent, setGuestConsent] = useState(initialConsent);
+	const [chosen, setChosen] = useState<{ owner: string | null; value: Consent } | null>(null);
+	const [account, setAccount] = useState<string | null>(null);
+	if (isLoaded && (user?.id ?? null) !== account) {
+		setAccount(user?.id ?? null);
+		if (chosen) setChosen(null);
+	}
 	const saved = user ? parseConsent((user.unsafeMetadata as Record<string, unknown>).analytics) : null;
-	const consent = chosen ?? saved ?? initialConsent;
+	const consent = resolveConsent(user?.id ?? null, saved, guestConsent, chosen);
+	if (user && consent === "denied" && guestConsent !== "denied") setGuestConsent("denied");
+	const posthogRef = useRef<PostHog | null>(null);
+	const loadRef = useRef<Promise<PostHog | null> | null>(null);
 	const started = useRef(false);
 	const identified = useRef<string | null>(null);
 	const userId = user?.id ?? null;
 
 	useEffect(() => {
 		if (!POSTHOG_KEY || !isLoaded) return;
-		if (!started.current) {
-			started.current = true;
-			posthog.init(POSTHOG_KEY, {
-				api_host: POSTHOG_HOST,
-				cookieless_mode: "on_reject",
-				opt_out_capturing_by_default: consent !== "granted",
-				person_profiles: "identified_only",
-				capture_pageview: "history_change",
-				capture_pageleave: false,
-				autocapture: false,
-				rageclick: false,
-				capture_dead_clicks: false,
-				capture_heatmaps: false,
-				capture_exceptions: false,
-				capture_performance: false,
-				disable_session_recording: true,
-				disable_surveys: true,
-				disable_product_tours: true,
-				disable_conversations: true,
-				disable_web_experiments: true,
-				disable_external_dependency_loading: true,
-				advanced_disable_flags: true,
-			});
+		const key = POSTHOG_KEY;
+		const sync = (posthog: PostHog) => {
+			if (!started.current) {
+				started.current = true;
+				posthog.init(key, {
+					api_host: POSTHOG_HOST,
+					cookieless_mode: "on_reject",
+					opt_out_capturing_by_default: true,
+					person_profiles: "identified_only",
+					capture_pageview: "history_change",
+					capture_pageleave: false,
+					autocapture: false,
+					rageclick: false,
+					capture_dead_clicks: false,
+					capture_heatmaps: false,
+					capture_exceptions: false,
+					capture_performance: false,
+					disable_session_recording: true,
+					disable_surveys: true,
+					disable_product_tours: true,
+					disable_conversations: true,
+					disable_web_experiments: true,
+					disable_external_dependency_loading: true,
+					advanced_disable_flags: true,
+				});
+			}
+			const previous = identified.current ?? posthog.get_property("$user_id");
+			if (consent === "granted") {
+				if (previous && previous !== userId) {
+					posthog.reset();
+					identified.current = null;
+				}
+				posthog.opt_in_capturing({ captureEventName: false });
+				if (userId && identified.current !== userId) {
+					posthog.identify(userId);
+					identified.current = userId;
+				}
+			} else {
+				if (previous || posthog.has_opted_in_capturing()) {
+					posthog.opt_out_capturing();
+					posthog.clear_opt_in_out_capturing();
+					identified.current = null;
+				}
+			}
+		};
+
+		if (posthogRef.current) {
+			sync(posthogRef.current);
+			return;
 		}
-		if (consent === "granted") {
-			if (identified.current && identified.current !== userId) {
-				posthog.reset();
-				identified.current = null;
-			}
-			posthog.opt_in_capturing({ captureEventName: false });
-			if (userId && identified.current !== userId) {
-				posthog.identify(userId);
-				identified.current = userId;
-			}
-		} else {
-			if (identified.current) {
-				posthog.reset();
-				identified.current = null;
-			}
-			if (consent === "denied") posthog.opt_out_capturing();
-		}
+
+		let active = true;
+		const pending =
+			loadRef.current ??
+			(loadRef.current = import("posthog-js").then(
+				(mod) => {
+					posthogRef.current = mod.default;
+					loadRef.current = null;
+					return mod.default;
+				},
+				() => {
+					loadRef.current = null;
+					return null;
+				},
+			));
+		void pending.then((client) => {
+			if (!active || !client) return;
+			sync(client);
+		});
+
+		return () => {
+			active = false;
+		};
 	}, [consent, userId, isLoaded]);
 
 	useEffect(() => {
-		if (consent) document.cookie = consentCookie(consent);
-	}, [consent]);
+		if (isLoaded && consent && (!userId || consent === "denied")) document.cookie = consentCookie(consent);
+	}, [consent, isLoaded, userId]);
 
 	const setConsent = useCallback(
 		async (next: Consent) => {
-			setChosen(next);
-			if (user) await user.updateMetadata({ unsafeMetadata: { analytics: next } });
+			if (!user) {
+				setGuestConsent(next);
+				return;
+			}
+			setChosen({ owner: user.id, value: next });
+			await user.updateMetadata({ unsafeMetadata: { analytics: next } });
 		},
 		[user],
 	);
@@ -90,7 +136,7 @@ export function AnalyticsProvider({ initialConsent, children }: { initialConsent
 	const enabled = Boolean(POSTHOG_KEY);
 
 	return (
-		<AnalyticsContext.Provider value={{ enabled, consent, setConsent }}>
+		<AnalyticsContext.Provider value={{ enabled, ready: isLoaded, consent, setConsent }}>
 			{children}
 			{enabled && isLoaded && consent === null && <ConsentBanner onChoose={setConsent} />}
 		</AnalyticsContext.Provider>
@@ -128,12 +174,12 @@ function ConsentBanner({ onChoose }: { onChoose: (consent: Consent) => Promise<v
 }
 
 export function ConsentChoice() {
-	const { enabled, consent, setConsent } = useAnalytics();
+	const { enabled, ready, consent, setConsent } = useAnalytics();
 	const [message, setMessage] = useState("");
 	if (!enabled) return <p className="text-secondary-font-color">Analytics are not turned on for this copy of the site.</p>;
 	const choose = (next: Consent) => {
 		setMessage("");
-		setConsent(next).catch(() => setMessage("Saved in this browser, but could not save it to your account."));
+		setConsent(next).catch(() => setMessage("Applied for this visit. Could not save it to your account."));
 	};
 	return (
 		<div className="flex flex-col gap-2">
@@ -149,8 +195,9 @@ export function ConsentChoice() {
 						type="button"
 						role="radio"
 						aria-checked={consent === value}
+						disabled={!ready}
 						onClick={() => choose(value)}
-						className={`rounded-xl border-2 px-3 py-1.5 cursor-pointer ${
+						className={`rounded-xl border-2 px-3 py-1.5 cursor-pointer disabled:cursor-wait disabled:opacity-60 ${
 							consent === value ? "border-line bg-line/10" : "border-line/30 hover:border-line/70"
 						}`}
 					>

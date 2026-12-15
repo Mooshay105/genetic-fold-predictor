@@ -23,9 +23,9 @@ export type LocalRunRecord = {
 	};
 };
 
-const HISTORY_KEY = "gfp-run-history-v1";
+export const HISTORY_KEY = "gfp-run-history-v1";
 const MAX_HISTORY_ENTRIES = 12;
-const MAX_STORED_BYTES = 3_500_000;
+const MAX_STORED_CHARS = 3_500_000;
 
 /**
  * Extracts compact summary numbers from a model's confidence metrics.
@@ -40,53 +40,112 @@ export function summarizeConfidence(confidence?: ConfidenceMetrics): LocalRunRec
 	return Object.keys(summary).length > 0 ? summary : undefined;
 }
 
-/** Loads saved prediction history from a Web Storage instance (defaults to `localStorage`). */
-export function loadRunHistory(storage: Pick<Storage, "getItem"> | undefined = globalThis.localStorage): LocalRunRecord[] {
-	if (!storage) return [];
+/**
+ * Returns the browser's local storage when the page may use it.
+ * @returns `localStorage`, or undefined when storage is missing or blocked.
+ */
+function browserStorage() {
 	try {
+		return globalThis.localStorage;
+	} catch {
+		return undefined;
+	}
+}
+
+/**
+ * Checks that a stored value has every field a history entry needs.
+ * @param value One parsed item from storage.
+ * @returns True when the value can be shown as a history entry.
+ */
+function isRecord(value: unknown): value is LocalRunRecord {
+	if (!value || typeof value !== "object") return false;
+	const item = value as LocalRunRecord;
+	return (
+		typeof item.id === "string" &&
+		typeof item.name === "string" &&
+		Number.isSafeInteger(item.chains) &&
+		Number.isSafeInteger(item.residues) &&
+		typeof item.provenance?.model === "string" &&
+		typeof item.provenance.timestamp === "string" &&
+		Array.isArray(item.models) &&
+		item.models.length > 0 &&
+		item.models.every((model) => typeof model?.text === "string" &&
+			Number.isSafeInteger(model.index) && (model.format === "cif" || model.format === "pdb"))
+	);
+}
+
+/**
+ * Checks whether saved history can be read right now and is not damaged.
+ * @param storage Browser storage or a compatible reader.
+ * @returns True when storage exists, a read succeeds and any saved value is a JSON array.
+ */
+export function historyReadable(storage: Pick<Storage, "getItem"> | undefined = browserStorage()): boolean {
+	try {
+		if (!storage) return false;
 		const raw = storage.getItem(HISTORY_KEY);
+		return raw === null || Array.isArray(JSON.parse(raw));
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Reads usable records, discarding invalid optional summary values.
+ * @param storage Browser storage or a compatible reader.
+ * @returns Recent entries, or an empty array when unavailable.
+ */
+export function loadRunHistory(storage: Pick<Storage, "getItem"> | undefined = browserStorage()): LocalRunRecord[] {
+	try {
+		const raw = storage?.getItem(HISTORY_KEY);
 		if (!raw) return [];
 		const parsed: unknown = JSON.parse(raw);
 		if (!Array.isArray(parsed)) return [];
-		return parsed.filter(
-			(item): item is LocalRunRecord =>
-				typeof item === "object" &&
-				item !== null &&
-				typeof (item as LocalRunRecord).id === "string" &&
-				typeof (item as LocalRunRecord).name === "string" &&
-				Array.isArray((item as LocalRunRecord).models) &&
-				(item as LocalRunRecord).models.length > 0,
-		);
+		const records = parsed.filter(isRecord).slice(0, MAX_HISTORY_ENTRIES);
+		for (const record of records) {
+			if (!record.summary) continue;
+			record.summary = Object.fromEntries(Object.entries(record.summary).filter(([, value]) => Number.isFinite(value)));
+		}
+		return records;
 	} catch {
 		return [];
 	}
 }
 
+type HistoryWriter = Pick<Storage, "setItem" | "removeItem">;
+
 /**
- * Persists prediction history, trimming oldest entries if storage budget would be exceeded.
+ * Saves the newest entries that fit without erasing previous history on failure.
+ * @param records Entries in newest-first order.
+ * @param storage Browser storage or a compatible writer.
+ * @returns The entries written, or an empty list on failure or explicit clear.
  */
 export function saveRunHistory(
 	records: LocalRunRecord[],
-	storage: Pick<Storage, "setItem" | "removeItem"> | undefined = globalThis.localStorage,
+	storage: HistoryWriter | undefined = browserStorage(),
 ): LocalRunRecord[] {
-	const trimmed = records.slice(0, MAX_HISTORY_ENTRIES);
-	if (!storage) return trimmed;
-	let current = trimmed;
-	while (current.length > 0) {
-		const encoded = JSON.stringify(current);
-		if (encoded.length <= MAX_STORED_BYTES) {
-			try {
-				storage.setItem(HISTORY_KEY, encoded);
-				return current;
-			} catch {
-				// Storage quota exceeded: drop oldest entry and retry
-			}
-		}
-		current = current.slice(0, -1);
+	if (!storage) return [];
+	if (!records.length) {
+		try {
+			storage.removeItem(HISTORY_KEY);
+		} catch {}
+		return [];
 	}
-	try {
-		storage.removeItem(HISTORY_KEY);
-	} catch {}
+	const parts: string[] = [];
+	let size = 2;
+	for (const record of records.slice(0, MAX_HISTORY_ENTRIES)) {
+		const part = JSON.stringify(record);
+		size += part.length + (parts.length ? 1 : 0);
+		if (size > MAX_STORED_CHARS) break;
+		parts.push(part);
+	}
+	while (parts.length) {
+		try {
+			storage.setItem(HISTORY_KEY, `[${parts.join(",")}]`);
+			return records.slice(0, parts.length);
+		} catch {
+			parts.pop();
+		}
+	}
 	return [];
 }
 
@@ -94,20 +153,31 @@ export function saveRunHistory(
 export function appendRunHistory(
 	current: LocalRunRecord[],
 	record: LocalRunRecord,
-	storage?: Pick<Storage, "setItem" | "removeItem">,
+	storage?: HistoryWriter,
 ): LocalRunRecord[] {
 	const deduped = current.filter((item) => item.id !== record.id);
 	return saveRunHistory([record, ...deduped], storage);
 }
 
-/** Removes one run record by ID and persists the update. */
+/**
+ * Removes only the specified entry, preserving the others even if quota shrinks.
+ * @param current Current browser entries.
+ * @param id Entry to delete.
+ * @param storage Browser storage or a compatible writer.
+ * @returns Remaining entries on success, or the unchanged list on failure.
+ */
 export function deleteRunHistory(
 	current: LocalRunRecord[],
 	id: string,
-	storage?: Pick<Storage, "setItem" | "removeItem">,
+	storage: HistoryWriter | undefined = browserStorage(),
 ): LocalRunRecord[] {
-	return saveRunHistory(
-		current.filter((item) => item.id !== id),
-		storage,
-	);
+	const remaining = current.filter((item) => item.id !== id);
+	if (!storage || remaining.length === current.length) return current;
+	try {
+		if (remaining.length) storage.setItem(HISTORY_KEY, JSON.stringify(remaining));
+		else storage.removeItem(HISTORY_KEY);
+		return remaining;
+	} catch {
+		return current;
+	}
 }

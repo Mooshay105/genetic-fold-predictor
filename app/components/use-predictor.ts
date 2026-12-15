@@ -45,8 +45,10 @@ import {
 } from "@/utils/fold-server-client";
 import {
 	LocalRunRecord,
+	HISTORY_KEY,
 	appendRunHistory,
 	deleteRunHistory,
+	historyReadable,
 	loadRunHistory,
 	summarizeConfidence,
 } from "@/utils/history";
@@ -171,28 +173,32 @@ function downloadBlob(blob: Blob, fileName: string) {
 	setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-let cachedHistoryRaw: string | null | undefined;
-let cachedHistoryValue: LocalRunRecord[] = [];
+let cachedHistory: LocalRunRecord[] | undefined;
 const EMPTY_HISTORY: LocalRunRecord[] = [];
 const historyListeners = new Set<() => void>();
-const subscribeHistory = (cb: () => void) => {
-	historyListeners.add(cb);
-	return () => historyListeners.delete(cb);
-};
-function readHistorySnapshot(): LocalRunRecord[] {
-	try {
-		const raw = localStorage.getItem("gfp-run-history-v1");
-		if (raw !== cachedHistoryRaw) {
-			cachedHistoryRaw = raw;
-			cachedHistoryValue = loadRunHistory();
-		}
-		return cachedHistoryValue;
-	} catch {
-		return EMPTY_HISTORY;
-	}
+
+function onHistoryStorage(event: StorageEvent) {
+	if (event.key === HISTORY_KEY || event.key === null) notifyHistory();
 }
-function notifyHistory() {
-	cachedHistoryRaw = undefined;
+
+function subscribeHistory(cb: () => void) {
+	historyListeners.add(cb);
+	window.addEventListener("storage", onHistoryStorage);
+	return () => {
+		historyListeners.delete(cb);
+		if (!historyListeners.size) {
+			window.removeEventListener("storage", onHistoryStorage);
+			cachedHistory = undefined;
+		}
+	};
+}
+
+function readHistorySnapshot() {
+	return cachedHistory ??= loadRunHistory();
+}
+
+function notifyHistory(records?: LocalRunRecord[]) {
+	cachedHistory = records;
 	for (const cb of historyListeners) cb();
 }
 
@@ -674,9 +680,11 @@ export function usePredictor() {
 					provenance: nextProv,
 					summary: summarizeConfidence(nextModels[0]?.confidence),
 				};
-				appendRunHistory(readHistorySnapshot(), record);
-				notifyHistory();
-				void checkForSiteUpdate();
+				const saved = appendRunHistory(loadRunHistory(), record);
+				if (saved.length) {
+					notifyHistory(saved);
+					void checkForSiteUpdate();
+				} else setNotice("Browser history could not save this result. Download it before leaving the page.");
 			} else {
 				await fallBack(
 					`NVIDIA's API could not predict it: ${result.message} `,
@@ -828,8 +836,16 @@ export function usePredictor() {
 	);
 
 	const removeHistoryRun = useCallback((id: string) => {
-		deleteRunHistory(readHistorySnapshot(), id);
-		notifyHistory();
+		const current = loadRunHistory();
+		if (!current.some((item) => item.id === id)) {
+			if (!historyReadable()) return false;
+			notifyHistory(current);
+			return true;
+		}
+		const remaining = deleteRunHistory(current, id);
+		if (remaining === current) return false;
+		notifyHistory(remaining);
+		return true;
 	}, []);
 
 	const cancelServerJob = useCallback(
