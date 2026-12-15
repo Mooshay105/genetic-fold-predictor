@@ -10,8 +10,10 @@ const FontContext = createContext<FontContextValue>({ font: DEFAULT_FONT, setFon
 
 export function FontProvider({ initialFont, children }: { initialFont: Font; children: React.ReactNode }) {
 	const { user } = useUser();
-	const [chosen, setChosen] = useState<Font | null>(null);
-	const font = chosen ?? (user ? readPreferences(user.unsafeMetadata).font : null) ?? initialFont;
+	const [guestFont, setGuestFont] = useState(initialFont);
+	const [chosen, setChosen] = useState<{ owner: string; value: Font } | null>(null);
+	const saved = user ? readPreferences(user.unsafeMetadata).font : null;
+	const font = chosen && chosen.owner === user?.id ? chosen.value : saved ?? guestFont;
 
 	useEffect(() => {
 		document.documentElement.dataset.font = font;
@@ -20,8 +22,12 @@ export function FontProvider({ initialFont, children }: { initialFont: Font; chi
 
 	const setFont = useCallback(
 		async (next: Font) => {
-			setChosen(next);
-			if (user) await user.updateMetadata({ unsafeMetadata: { font: next } });
+			if (!user) {
+				setGuestFont(next);
+				return;
+			}
+			setChosen({ owner: user.id, value: next });
+			await user.updateMetadata({ unsafeMetadata: { font: next } });
 		},
 		[user],
 	);

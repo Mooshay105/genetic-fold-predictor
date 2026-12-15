@@ -23,10 +23,12 @@ export function useModal(open: boolean, onClose: () => void) {
 	useEffect(() => {
 		const dialog = ref.current;
 		if (!dialog) return;
-		const handleClose = () => onCloseRef.current();
+		const handleClose = () => {
+			if (open && !dialog.open) onCloseRef.current();
+		};
 		dialog.addEventListener("close", handleClose);
 		return () => dialog.removeEventListener("close", handleClose);
-	}, []);
+	}, [open]);
 
 	const onBackdropClick = useCallback(
 		(event: React.MouseEvent<HTMLDialogElement>) => {

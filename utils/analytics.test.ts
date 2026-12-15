@@ -8,6 +8,7 @@ import {
 	forwardHeartbeat,
 	heartbeatEvent,
 	parseConsent,
+	resolveConsent,
 	parseHeartbeat,
 } from "./analytics";
 
@@ -80,4 +81,15 @@ test("forwardHeartbeat posts the event to PostHog and reports whether it was acc
 		throw new Error("offline");
 	}) as unknown as typeof fetch;
 	expect(await forwardHeartbeat(heartbeat, "phc_test", broken)).toBe(false);
+});
+
+test("analytics opt-in stays with the visitor who made the choice", () => {
+	const choice = { owner: "A", value: "granted" } as const;
+	expect(resolveConsent("A", null, null, choice)).toBe("granted");
+	expect(resolveConsent("B", null, "granted", choice)).toBeNull();
+	expect(resolveConsent("B", "denied", "granted", choice)).toBe("denied");
+	expect(resolveConsent("B", null, "denied", null)).toBe("denied");
+	expect(resolveConsent("B", "granted", null, { owner: "B", value: "denied" })).toBe("denied");
+	expect(resolveConsent(null, null, null, choice)).toBeNull();
+	expect(resolveConsent(null, null, "granted", null)).toBe("granted");
 });

@@ -1,8 +1,8 @@
 "use client";
 
-import { useClerk, useUser } from "@clerk/nextjs";
+import { useUser } from "@clerk/nextjs";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
 import { useAccountDialogs } from "./account-dialogs";
 import { ConsentChoice } from "./analytics";
@@ -33,12 +33,17 @@ export function PreferencesPanel() {
 	const experience = user ? readPreferences(user.unsafeMetadata).experience : null;
 	const [saving, setSaving] = useState(false);
 	const router = useRouter();
-	const clerk = useClerk();
+	const pathname = usePathname();
 	const { close } = useAccountDialogs();
 	const startTour = (course: Course) => {
 		close();
-		clerk.closeUserProfile();
-		router.push(`/?tour=${course}`);
+		const url = new URL(window.location.href);
+		if (pathname !== "/workbench" && pathname !== "/") {
+			router.push(`/?tour=${course}`);
+			return;
+		}
+		url.searchParams.set("tour", course);
+		router.push(url.pathname + url.search + url.hash, { scroll: false });
 	};
 	const [message, setMessage] = useState("");
 
@@ -117,7 +122,7 @@ export function PreferencesPanel() {
 
 export function FoldServerPanel() {
 	const server = useFoldServer();
-	const [localOnly, setLocalOnly] = useLocalOnly();
+	const [localOnly, setLocalOnly, temporary] = useLocalOnly();
 	const [link, setLink] = useState("");
 	const { isSignedIn } = useUser();
 	const { close } = useAccountDialogs();
@@ -137,6 +142,7 @@ export function FoldServerPanel() {
 					/>
 					Keep my sequences on my own server
 				</label>
+				{temporary && <p role="alert">This preference could not be saved. It applies only in this tab until you reload.</p>}
 			</Section>
 
 			<Section

@@ -14,6 +14,11 @@ export function Menu({ label, children }: { label: string; children: React.React
 	const rootRef = useRef<HTMLDivElement>(null);
 	const listRef = useRef<HTMLDivElement>(null);
 	const id = useId();
+	const openLast = useRef(false);
+	const close = () => {
+		setOpen(false);
+		rootRef.current?.querySelector("button")?.focus();
+	};
 
 	useLayoutEffect(() => {
 		const list = listRef.current;
@@ -30,26 +35,40 @@ export function Menu({ label, children }: { label: string; children: React.React
 
 	useEffect(() => {
 		if (!open) return;
-		listRef.current?.querySelector<HTMLElement>("[role=menuitem]:not(:disabled), [role=menuitemcheckbox]:not(:disabled)")?.focus();
-		const onPointer = (event: PointerEvent) => {
+		const items = listRef.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)");
+		if (items?.length) items[openLast.current ? items.length - 1 : 0].focus();
+		openLast.current = false;
+		const onOutside = (event: Event) => {
 			if (!rootRef.current?.contains(event.target as Node)) setOpen(false);
 		};
-		document.addEventListener("pointerdown", onPointer);
-		return () => document.removeEventListener("pointerdown", onPointer);
+		document.addEventListener("pointerdown", onOutside);
+		document.addEventListener("focusin", onOutside);
+		return () => {
+			document.removeEventListener("pointerdown", onOutside);
+			document.removeEventListener("focusin", onOutside);
+		};
 	}, [open]);
 
 	const onKeyDown = (event: React.KeyboardEvent) => {
-		if (event.key === "Escape") {
-			setOpen(false);
-			rootRef.current?.querySelector<HTMLElement>("button")?.focus();
+		if (open && (event.key === "Escape" || event.key === "Tab")) {
+			if (event.key === "Escape") {
+				event.preventDefault();
+				event.stopPropagation();
+			}
+			close();
 			return;
 		}
 		if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+		event.preventDefault();
+		if (!open) {
+			openLast.current = event.key === "ArrowUp";
+			setOpen(true);
+			return;
+		}
 		const items = Array.from(
 			listRef.current?.querySelectorAll<HTMLElement>("[role^=menuitem]:not(:disabled)") ?? [],
 		);
 		if (items.length === 0) return;
-		event.preventDefault();
 		const at = items.indexOf(document.activeElement as HTMLElement);
 		const next = event.key === "ArrowDown" ? (at + 1) % items.length : (at - 1 + items.length) % items.length;
 		items[next].focus();
@@ -76,7 +95,7 @@ export function Menu({ label, children }: { label: string; children: React.React
 					aria-label={label}
 					className="absolute left-0 top-full mt-1 z-40 min-w-60 max-w-[calc(100vw-1rem)] max-h-[calc(100dvh-7rem)] overflow-y-auto flex flex-col p-1 rounded-xl border border-line/60 bg-raised shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
 				>
-					<CloseContext.Provider value={() => setOpen(false)}>{children}</CloseContext.Provider>
+					<CloseContext.Provider value={close}>{children}</CloseContext.Provider>
 				</div>
 			)}
 		</div>
@@ -98,7 +117,7 @@ export function MenuItem({
 	return (
 		<button
 			type="button"
-			role="menuitem"
+			role="menuitem" tabIndex={-1}
 			disabled={disabled}
 			onClick={() => {
 				close();
@@ -126,7 +145,7 @@ export function MenuCheckbox({
 	return (
 		<button
 			type="button"
-			role="menuitemcheckbox"
+			role="menuitemcheckbox" tabIndex={-1}
 			aria-checked={checked}
 			disabled={disabled}
 			onClick={() => onChange(!checked)}
@@ -147,13 +166,13 @@ export function MenuLink({ href, external, children }: { href: string; external?
 	const close = useContext(CloseContext);
 	if (external) {
 		return (
-			<a role="menuitem" href={href} target="_blank" rel="noreferrer" onClick={close} className={itemClass}>
+			<a role="menuitem" tabIndex={-1} href={href} target="_blank" rel="noreferrer" onClick={close} className={itemClass}>
 				{children}
 			</a>
 		);
 	}
 	return (
-		<Link role="menuitem" href={href} onClick={close} className={itemClass}>
+		<Link role="menuitem" tabIndex={-1} href={href} onClick={close} className={itemClass}>
 			{children}
 		</Link>
 	);

@@ -218,7 +218,7 @@ export function TourCard({
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (!event.defaultPrevented && event.key === "Escape" && !document.querySelector("[role=menu], dialog[open], .cl-modalBackdrop, [aria-modal=true]")) onClose();
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);

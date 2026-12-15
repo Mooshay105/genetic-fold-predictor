@@ -36,8 +36,7 @@ export default function Privacy() {
 
 			<Section title="Your analytics choice">
 				<p>
-					You can change this at any time here or in Settings, Preferences. It is saved in a cookie in this browser and, if
-					you are signed in, on your account.
+					You can change this at any time here or in Settings, Preferences. Guests save their choice in a browser cookie. Signed-in users save it on their account, and a decline is also kept in the cookie so it still applies after you sign out.
 				</p>
 				<ConsentChoice />
 			</Section>
@@ -68,7 +67,7 @@ export default function Privacy() {
 						sends the page address, your browser and device type, and the country PostHog works out from your IP address.
 					</li>
 					<li>
-						<strong>Before you choose, or if you decline:</strong> nothing is stored in your browser. Page views are sent
+						<strong>Before you choose, or if you decline:</strong> PostHog does not store a tracking ID in your browser. Page views are sent
 						without an id, and PostHog works out a daily anonymous count on its servers.
 					</li>
 				</ul>
@@ -106,7 +105,7 @@ export default function Privacy() {
 
 			<Section title="Other cookies and storage">
 				<p>
-					The site sets a <code>font</code> cookie for your chosen typeface and an <code>analytics_consent</code> cookie for
+					The site sets a <code>font</code> cookie for your chosen typeface and, for guests or after a decline, an <code>analytics_consent</code> cookie for
 					your choice above. Both are needed for the site to work as you asked and are not used for tracking.
 				</p>
 			</Section>
