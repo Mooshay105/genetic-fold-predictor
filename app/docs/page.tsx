@@ -4,7 +4,7 @@ import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
 import { PageShell } from "../components/page-shell";
 
 export const metadata: Metadata = {
-	title: "Docs - Genetic Fold Predictor",
+	title: "Docs - Protein Fold Predictor",
 };
 
 /** One local engine supported by `fold-server`. */
@@ -124,7 +124,7 @@ export default function DocsPage() {
 			<div className="flex flex-col gap-3 pb-8 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Documentation</h1>
 				<p className="text-lg text-secondary-font-color max-w-[42rem]">
-					How to use Genetic Fold Predictor&apos;s cloud models and design tools, and how to install, update, and share your own multi-engine{" "}
+					How to use Protein Fold Predictor&apos;s cloud models and design tools, and how to install, update, and share your own multi-engine{" "}
 					<code className="font-mono">fold-server</code>.
 				</p>
 			</div>

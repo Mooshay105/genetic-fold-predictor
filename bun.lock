@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "genetic-fold-predictor",
+      "name": "protein-fold-predictor",
       "dependencies": {
         "@clerk/nextjs": "^7.10.11",
         "next": "16.3.0",

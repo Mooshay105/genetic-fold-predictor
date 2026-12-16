@@ -1,4 +1,4 @@
-# Genetic Fold Predictor
+# Protein Fold Predictor
 
 This site started as a school project for my 56DIGI class at Ao Tawhiti
 as a simple "Pick The AI Image" site, but I was told that it needed to

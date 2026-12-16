@@ -329,7 +329,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		const path = url.pathname.split("/").filter(Boolean);
 		if (path.length === 0) {
 			return withCors(
-				new Response("fold-server is running. Add its link to your organization in Genetic Fold Predictor's settings.\n", {
+				new Response("fold-server is running. Add its link to your organization in Protein Fold Predictor's settings.\n", {
 					headers: { "Content-Type": "text/plain" },
 				}),
 			);

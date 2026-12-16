@@ -1,5 +1,5 @@
 {
-	"name": "genetic-fold-predictor",
+	"name": "protein-fold-predictor",
 	"version": "1.0.0",
 	"private": true,
 	"scripts": {

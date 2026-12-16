@@ -9,7 +9,7 @@ import { DEFAULT_FONT, FONT_COOKIE, parseFont } from "@/utils/preferences";
 import "./styles.css";
 
 export const metadata: Metadata = {
-	title: "Genetic Fold Predictor",
+	title: "Protein Fold Predictor",
 	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 and more models.",
 };
 

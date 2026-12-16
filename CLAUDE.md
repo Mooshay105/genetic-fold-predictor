@@ -1,4 +1,4 @@
-# Genetic Fold Predictor
+# Protein Fold Predictor
 
 Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
 sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 API (returns mmCIF; OpenFold3 runs only on

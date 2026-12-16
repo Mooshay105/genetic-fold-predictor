@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import { PageShell } from "../components/page-shell";
 
 export const metadata: Metadata = {
-	title: "Credits - Genetic Fold Predictor",
+	title: "Credits - Protein Fold Predictor",
 };
 
 /** One project or service the site depends on. */
@@ -81,7 +81,7 @@ export default function Credits() {
 			<div className="flex flex-col gap-3 pb-8 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Credits</h1>
 				<p className="text-lg text-secondary-font-color max-w-[36rem]">
-					Genetic Fold Predictor is free software under the GPL 3.0. It stands on the work of these projects, labs and
+					Protein Fold Predictor is free software under the GPL 3.0. It stands on the work of these projects, labs and
 					people.
 				</p>
 			</div>

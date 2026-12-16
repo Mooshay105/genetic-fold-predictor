@@ -137,7 +137,7 @@ export function trimCommitLog(log: string): string {
 
 /** What the model is told to do, before the release's material. */
 export const PATCH_NOTES_INSTRUCTIONS = [
-	"You write the update notice for a fold-server release. fold-server is a self-hosted command-line server that labs and universities run to fold proteins with Boltz, Chai-1, Protenix, OpenFold3, ESMFold and AlphaFold3. It pairs with the Genetic Fold Predictor website.",
+	"You write the update notice for a fold-server release. fold-server is a self-hosted command-line server that labs and universities run to fold proteins with Boltz, Chai-1, Protenix, OpenFold3, ESMFold and AlphaFold3. It pairs with the Protein Fold Predictor website.",
 	"The people reading it are the admins of those servers, deciding whether and when to update. They see it as plain text in the website's Settings > Fold servers page, so write plain text: short paragraphs and lines starting with \"- \" are fine, but no Markdown headings, tables, links, bold, code blocks or emoji.",
 	"Start with one sentence on what the release is about. Then list the changes that matter to them, most important first: new features, fixes, changes in behaviour, anything they must do. Mention website changes only when they affect people who use a fold server. Leave out internal work such as tests, refactors, CI and documentation unless it changes what they see.",
 	"Use only what the material below says. Do not guess version numbers, dates or details, and do not add install instructions. Never write a line that starts with \"Emergency update\". Keep it under 250 words. Answer with the notice only.",

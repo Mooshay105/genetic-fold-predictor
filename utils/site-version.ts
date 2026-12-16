@@ -65,7 +65,7 @@ export async function fetchVersionForCommit(commit: string, fetcher: VersionFetc
 	if (!isCommitSha(commit)) return null;
 	try {
 		const response = await fetcher(SITE_RELEASES_API, {
-			headers: { Accept: "application/vnd.github+json", "User-Agent": "genetic-fold-predictor" },
+			headers: { Accept: "application/vnd.github+json", "User-Agent": "protein-fold-predictor" },
 			next: { revalidate: 300 },
 		});
 		if (!response.ok) return null;

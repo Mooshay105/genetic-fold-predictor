@@ -5,7 +5,7 @@ import { App } from "../components/app";
 export const maxDuration = 300;
 
 export const metadata: Metadata = {
-	title: "Workbench - Genetic Fold Predictor",
+	title: "Workbench - Protein Fold Predictor",
 };
 
 export default function WorkbenchPage() {

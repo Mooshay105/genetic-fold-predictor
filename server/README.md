@@ -1,6 +1,6 @@
 # fold-server
 
-A self-hosted folding queue for [Genetic Fold Predictor](https://genetic-fold-predictor.malcolmjh.com)
+A self-hosted folding queue for [Protein Fold Predictor](https://genetic-fold-predictor.malcolmjh.com)
 that runs **Boltz-2**, **Boltz-1**, **Chai-1**, **Protenix**, **OpenFold3**, **ESMFold**, and local **AlphaFold3** on your own machine.
 
 When a prediction is too big for NVIDIA's hosted API (more than 12 chains, a

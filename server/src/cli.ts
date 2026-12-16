@@ -59,7 +59,7 @@ const EMERGENCY_CHECK_MS = 15 * 60 * 1000;
 
 const HELP = `fold-server ${VERSION}
 Runs local structure prediction engines (Boltz-2, Boltz-1, Chai-1, Protenix,
-OpenFold3, ESMFold, AlphaFold3) for Genetic Fold Predictor. Supports multi-GPU
+OpenFold3, ESMFold, AlphaFold3) for Protein Fold Predictor. Supports multi-GPU
 workers, local MSA servers, ligands/affinity, constraints, templates, multi-user
 tokens, and reproducible ZIP bundles.
 
@@ -216,7 +216,7 @@ function apiBase(publicUrl: string | undefined): string {
 function printLink(
 	token: string,
 	publicUrl: string | undefined,
-	label = "Add this link to your organization in Genetic Fold Predictor (Settings, Fold servers), or paste it into My server:",
+	label = "Add this link to your organization in Protein Fold Predictor (Settings, Fold servers), or paste it into My server:",
 	name?: string,
 ) {
 	console.log(`\n${label}\n\n  ${serverLink(apiBase(publicUrl), token, name)}\n`);
@@ -558,7 +558,7 @@ async function start() {
 	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	if (values["ui-port"] !== undefined || values["ui-host"] !== undefined || values["no-ui"]) {
-		log.info("The status page has moved to Settings > Fold servers on Genetic Fold Predictor, so --ui-port, --ui-host and --no-ui do nothing now.");
+		log.info("The status page has moved to Settings > Fold servers on Protein Fold Predictor, so --ui-port, --ui-host and --no-ui do nothing now.");
 	}
 
 	let stopping = false;
