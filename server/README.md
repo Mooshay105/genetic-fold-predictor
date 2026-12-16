@@ -1,6 +1,6 @@
 # fold-server
 
-A self-hosted folding queue for [Protein Fold Predictor](https://genetic-fold-predictor.malcolmjh.com)
+A self-hosted folding queue for [Protein Fold Predictor](https://protein-fold-predictor.malcolmjh.com)
 that runs **Boltz-2**, **Boltz-1**, **Chai-1**, **Protenix**, **OpenFold3**, **ESMFold**, and local **AlphaFold3** on your own machine.
 
 When a prediction is too big for NVIDIA's hosted API (more than 12 chains, a
@@ -190,7 +190,7 @@ install id kept in `config.json`, the fold-server version, the update channel
 and whether emergency updates are on. It sends nothing else: no hostname,
 jobs, sequences, users or tokens. Start the server with `--no-telemetry` to
 stop it (remembered; `--telemetry` turns it back on), or set
-`FOLD_SERVER_TELEMETRY=0`. See https://genetic-fold-predictor.malcolmjh.com/privacy.
+`FOLD_SERVER_TELEMETRY=0`. See https://protein-fold-predictor.malcolmjh.com/privacy.
 
 ### Sharing it with an organization
 

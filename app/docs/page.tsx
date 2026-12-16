@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
+import { pageMetadata } from "@/utils/site-url";
 import { PageShell } from "../components/page-shell";
 
-export const metadata: Metadata = {
-	title: "Docs - Protein Fold Predictor",
-};
+export const metadata: Metadata = pageMetadata("/docs", "Docs");
 
 /** One local engine supported by `fold-server`. */
 type EngineDoc = {

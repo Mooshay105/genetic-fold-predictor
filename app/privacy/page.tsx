@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/utils/site-url";
 import { ConsentChoice } from "../components/analytics";
 import { PageShell } from "../components/page-shell";
 
-export const metadata: Metadata = {
-	title: "Privacy - Protein Fold Predictor",
-};
+export const metadata: Metadata = pageMetadata("/privacy", "Privacy");
 
 /** Date the policy below last changed. */
 const UPDATED = "2 December 2026";

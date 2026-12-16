@@ -1,9 +1,8 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/utils/site-url";
 import { PageShell } from "../components/page-shell";
 
-export const metadata: Metadata = {
-	title: "Credits - Protein Fold Predictor",
-};
+export const metadata: Metadata = pageMetadata("/credits", "Credits");
 
 /** One project or service the site depends on. */
 type Credit = {

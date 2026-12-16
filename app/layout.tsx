@@ -6,11 +6,13 @@ import { AnalyticsProvider } from "./components/analytics";
 import { FontProvider } from "./components/font";
 import { CONSENT_COOKIE, parseConsent } from "@/utils/analytics";
 import { DEFAULT_FONT, FONT_COOKIE, parseFont } from "@/utils/preferences";
+import { SITE_DESCRIPTION, pageMetadata, siteUrl } from "@/utils/site-url";
 import "./styles.css";
 
 export const metadata: Metadata = {
-	title: "Protein Fold Predictor",
-	description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 and more models.",
+	metadataBase: siteUrl(),
+	description: SITE_DESCRIPTION,
+	...pageMetadata("/"),
 };
 
 export const viewport: Viewport = {
