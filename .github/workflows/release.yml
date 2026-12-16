@@ -23,6 +23,8 @@ jobs:
       pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6
         with:
           bun-version: 1.4.2
@@ -46,6 +48,18 @@ jobs:
           fi
           export BRANCH BRANCH_SHA COMMIT_MESSAGE
           bun server/src/release.ts "$RUNNER_TEMP/tags.jsonl" "$RUNNER_TEMP/notes.md" "$RUNNER_TEMP/pulls.json" | tee -a "$GITHUB_ENV"
+          cat "$RUNNER_TEMP/notes.md"
+      - name: Write the patch notes with AI
+        if: github.event_name == 'push' && env.PUBLISH == 'true'
+        shell: bash
+        env:
+          BRANCH: ${{ github.ref_name }}
+          PATCH_NOTES_PROVIDER: ${{ vars.PATCH_NOTES_PROVIDER }}
+          PATCH_NOTES_MODEL: ${{ vars.PATCH_NOTES_MODEL }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        run: |
+          bun server/src/patch-notes.ts "$RUNNER_TEMP/tags.jsonl" "$RUNNER_TEMP/pulls.json" "$RUNNER_TEMP/notes.md" || echo "::warning::The AI patch notes step failed, so the notes use the pull request description."
           cat "$RUNNER_TEMP/notes.md"
       - name: Build binaries
         run: |

@@ -38,12 +38,15 @@ export type PullRequest = {
 	body: string;
 	/** Label names. */
 	labels: string[];
+	/** The commit the pull request's branch pointed at, when GitHub gives it. */
+	headSha?: string;
 };
 
 /** A pull request as GitHub's API (or the `pull_request` event) gives it. */
 type PullRequestJson = {
 	body?: string | null;
 	base?: { ref?: string };
+	head?: { sha?: string };
 	labels?: { name?: string }[];
 };
 
@@ -138,17 +141,19 @@ export function planRelease(packageVersion: string, tags: TagRef[], commit: stri
  * branch being released, or else the first.
  * @param text The JSON array, or an empty string when there is none.
  * @param branch The branch being released.
- * @returns The pull request's description and labels, or null when the commit has none.
+ * @returns The pull request's description, labels and head commit, or null when the commit has none.
  */
 export function pullRequestFor(text: string, branch: string): PullRequest | null {
 	const list: unknown = text.trim() ? JSON.parse(text) : [];
 	const pulls = (Array.isArray(list) ? list : []).filter((pull): pull is PullRequestJson => typeof pull === "object" && pull !== null);
 	const pull = pulls.find((candidate) => candidate.base?.ref === branch) ?? pulls[0];
 	if (!pull) return null;
-	return {
+	const found: PullRequest = {
 		body: typeof pull.body === "string" ? pull.body : "",
 		labels: (pull.labels ?? []).map((label) => label.name ?? "").filter(Boolean),
 	};
+	if (typeof pull.head?.sha === "string" && pull.head.sha) found.headSha = pull.head.sha;
+	return found;
 }
 
 /** Pull request labels that mark a merge as an emergency update, by level. */
