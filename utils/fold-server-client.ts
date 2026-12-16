@@ -63,9 +63,17 @@ export async function serverRequest<T>(
 
 /**
  * Fetches a fold server's version, worker info, MSA privacy posture, and queue size, which also checks the token.
+ * Single-engine releases only reported `engine`. Worker counts arrived with the cancel and retry endpoints.
+ * @param connection The server and token.
+ * @returns Server information with the available engines and job controls for this release.
  */
-export function getServerInfo(connection: ServerConnection): Promise<ServerInfo> {
-	return serverRequest<ServerInfo>(connection, "/api/info");
+export async function getServerInfo(connection: ServerConnection) {
+	const info = await serverRequest<ServerInfo>(connection, "/api/info");
+	return {
+		...info,
+		engines: info.engines ?? [info.engine],
+		supportsCancelAndRetry: info.workers !== undefined,
+	};
 }
 
 /**

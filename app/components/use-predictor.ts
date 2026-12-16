@@ -56,10 +56,9 @@ import {
 	LocalEngine,
 	MODEL_CATALOG,
 	MODEL_LABELS,
-	engineInstallHint,
-	engineMissing,
 	isCloudModel,
 	isLocalEngine,
+	serverEngineError,
 	validateChainsForModel,
 } from "@/utils/models";
 import { fetchPdbEntry, fetchPdbStructure } from "@/utils/pdb";
@@ -518,8 +517,9 @@ export function usePredictor() {
 				setError(`${reason}${compatibility}`);
 				return false;
 			}
-			if (engineMissing(targetEngine, server.info?.engines)) {
-				setError(`${reason}${MODEL_LABELS[targetEngine]} is not installed on your fold server. ${engineInstallHint(targetEngine)} Or pick another model.`);
+			const engineError = serverEngineError(targetEngine, server.info?.engines);
+			if (engineError) {
+				setError(reason + engineError);
 				return false;
 			}
 			try {
@@ -552,8 +552,9 @@ export function usePredictor() {
 				return false;
 			}
 			const targetEngine: LocalEngine = isLocalEngine(model) ? model : "boltz2";
-			if (engineMissing(targetEngine, server.info?.engines)) {
-				setError(`${MODEL_LABELS[targetEngine]} is not installed on your fold server. ${engineInstallHint(targetEngine)} Or pick another model.`);
+			const engineError = serverEngineError(targetEngine, server.info?.engines);
+			if (engineError) {
+				setError(engineError);
 				return false;
 			}
 			setServerBusy(true);
@@ -740,7 +741,7 @@ export function usePredictor() {
 				),
 			);
 			setName(job.name);
-			if (job.model) setModel(job.model);
+			setModel(job.model ?? "boltz2");
 			if (job.options) setOptions((prev) => ({ ...prev, ...job.options }));
 			setConstraints(job.constraints ?? []);
 			setTemplates(job.templates ?? []);
@@ -756,6 +757,11 @@ export function usePredictor() {
 
 	const saveJob = useCallback(async () => {
 		if (!connection || !editingJob) return;
+		const engineError = serverEngineError(model, server.info?.engines);
+		if (engineError) {
+			setError(engineError);
+			return;
+		}
 		const chains = readyChains();
 		if (!chains) return;
 		setServerBusy(true);
@@ -776,7 +782,7 @@ export function usePredictor() {
 		} finally {
 			setServerBusy(false);
 		}
-	}, [connection, editingJob, readyChains, name, model, options, constraints, templates, refreshServer]);
+	}, [connection, editingJob, readyChains, name, model, options, constraints, templates, refreshServer, server.info?.engines]);
 
 	const openJob = useCallback(
 		async (job: Job) => {

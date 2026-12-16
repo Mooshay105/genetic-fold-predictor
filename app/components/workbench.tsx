@@ -14,7 +14,7 @@ import { JobsDialog } from "./jobs-dialog";
 import { Menu, MenuCheckbox, MenuItem, MenuLink, MenuSeparator } from "./menu";
 import { MoleculeViewer } from "./molecule-viewer";
 import { SiteHeader } from "./site-header";
-import { button, control, primaryButton } from "./ui";
+import { button, control, primaryButton, viewerControlSize } from "./ui";
 import { UniprotDialog } from "./uniprot-dialog";
 import { UpdateDialog } from "./update-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
@@ -62,13 +62,18 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 			<SiteHeader
 				home={isSignedIn ? "/" : "/workbench"}
 				actions={
-					<button type="button" data-tour="jobs" onClick={() => p.setServerOpen(true)} className={button}>
+					<button
+						type="button"
+						data-tour="jobs"
+						onClick={() => p.setServerOpen(true)}
+						className={`${button} relative`}
+						aria-label={activeJobs > 0 ? `Jobs, ${activeJobs} queued or running` : undefined}
+					>
 						Jobs
 						{activeJobs > 0 && (
-							<>
-								<span className="sm:hidden"> ({activeJobs})</span>
-								<span className="hidden sm:inline"> ({activeJobs} running)</span>
-							</>
+							<span className="absolute -top-2 -right-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-line px-1 text-xs font-bold tabular-nums text-background">
+								{activeJobs > 99 ? "99+" : activeJobs}
+							</span>
 						)}
 					</button>
 				}
@@ -375,7 +380,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 											onChange={(event) =>
 												p.setViewerStyle({ ...p.viewerStyle, representation: event.target.value as Representation })
 											}
-											className={`${control} bg-background/85 text-sm max-w-full`}
+											className={`${control} ${viewerControlSize} bg-background/85 max-w-full`}
 										>
 											{Object.entries(REPRESENTATION_LABELS).map(([value, label]) => (
 												<option key={value} value={value}>
@@ -387,7 +392,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 											aria-label="Colour"
 											value={p.viewerStyle.color}
 											onChange={(event) => p.setViewerStyle({ ...p.viewerStyle, color: event.target.value as ColorScheme })}
-											className={`${control} bg-background/85 text-sm max-w-full`}
+											className={`${control} ${viewerControlSize} bg-background/85 max-w-full`}
 										>
 											{Object.entries(COLOR_LABELS).map(([value, label]) => (
 												<option key={value} value={value}>

@@ -11,6 +11,7 @@ import {
 	isCloudModel,
 	isLocalEngine,
 	isPredictionModel,
+	serverEngineError,
 	validateChainsForModel,
 } from "./models";
 
@@ -77,6 +78,14 @@ describe("models catalog", () => {
 		expect(engineInstallHint("alphafold3")).toContain("fold-server engines alphafold3");
 		expect(engineInstallHint("alphafold3")).toContain("--alphafold3");
 		expect(engineInstallHint("alphafold3")).toContain("by hand");
+	});
+
+	test("server submissions require confirmation for engines other than the legacy default", () => {
+		expect(serverEngineError("chai1", undefined)).toContain("Could not confirm");
+		expect(serverEngineError("boltz2", undefined)).toBeNull();
+		expect(serverEngineError("chai1", ["boltz2"])).toContain("not installed");
+		expect(serverEngineError("boltz2", [])).toContain("not installed");
+		expect(serverEngineError("chai1", ["chai1"])).toBeNull();
 	});
 
 	test("engineMissing only reports an engine missing when the server listed its engines", () => {
