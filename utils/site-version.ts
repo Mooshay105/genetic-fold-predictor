@@ -34,10 +34,10 @@ export function isCommitSha(value: unknown): value is string {
 }
 
 /**
- * Finds the version released from a commit. A full release wins over a nightly one.
+ * Finds the version released from a commit. A full release wins over a beta.
  * @param releases The GitHub release list.
  * @param commit Full commit SHA.
- * @returns The version, such as `0.3.5` or `0.3.5-n2`, or null when no release was built from that commit.
+ * @returns The version, such as `0.3.5` or `0.3.5-beta.2`, or null when no release was built from that commit.
  */
 export function versionForCommit(releases: unknown, commit: string): string | null {
 	if (!Array.isArray(releases) || !isCommitSha(commit)) return null;

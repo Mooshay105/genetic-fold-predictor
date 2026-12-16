@@ -22,8 +22,8 @@ export type HeartbeatPayload = {
 	installId: string;
 	/** fold-server version. */
 	version: string;
-	/** Update channel the server follows. */
-	channel: "stable" | "nightly";
+	/** Update channel the server follows; servers before the rename send `nightly` for `beta`. */
+	channel: "stable" | "beta" | "nightly";
 	/** Whether the server installs emergency releases by itself (false with `--no-emergency-updates`). */
 	emergencyUpdates: boolean;
 };
@@ -94,7 +94,7 @@ export function parseHeartbeat(body: unknown): HeartbeatPayload | null {
 	const { installId, version, channel, emergencyUpdates } = record;
 	if (typeof installId !== "string" || !UUID.test(installId)) return null;
 	if (typeof version !== "string" || !VERSION.test(version)) return null;
-	if (channel !== "stable" && channel !== "nightly") return null;
+	if (channel !== "stable" && channel !== "beta" && channel !== "nightly") return null;
 	if (typeof emergencyUpdates !== "boolean") return null;
 	return { installId, version, channel, emergencyUpdates };
 }

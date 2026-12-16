@@ -32,8 +32,10 @@ test("consentCookie stores the answer for a year on the whole site", () => {
 	expect(consentCookie("denied")).toStartWith(`${CONSENT_COOKIE}=denied;`);
 });
 
-test("parseHeartbeat accepts a well-formed heartbeat, including nightly versions", () => {
+test("parseHeartbeat accepts a well-formed heartbeat, including betas and old nightly servers", () => {
 	expect(parseHeartbeat(heartbeat)).toEqual(heartbeat);
+	const beta = { ...heartbeat, version: "1.0.1-beta.10", channel: "beta", emergencyUpdates: true };
+	expect(parseHeartbeat(beta)).toEqual(beta as HeartbeatPayload);
 	const nightly = { ...heartbeat, version: "0.3.4-n2", channel: "nightly", emergencyUpdates: true };
 	expect(parseHeartbeat(nightly)).toEqual(nightly as HeartbeatPayload);
 });
@@ -50,7 +52,7 @@ test("parseHeartbeat rejects anything malformed or with extra fields", () => {
 	expect(parseHeartbeat({ ...heartbeat, installId: heartbeat.installId.toUpperCase() })).toBeNull();
 	expect(parseHeartbeat({ ...heartbeat, version: "latest" })).toBeNull();
 	expect(parseHeartbeat({ ...heartbeat, version: 3 })).toBeNull();
-	expect(parseHeartbeat({ ...heartbeat, channel: "beta" })).toBeNull();
+	expect(parseHeartbeat({ ...heartbeat, channel: "weekly" })).toBeNull();
 	expect(parseHeartbeat({ ...heartbeat, emergencyUpdates: "false" })).toBeNull();
 });
 

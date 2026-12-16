@@ -104,22 +104,27 @@ job's error shows the engine's own output.
 ## Releases and channels
 
 Changes go into a branch and, after review, a pull request into `main`. Every
-merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
-`<next version>-n<k>`: for example `1.0.0-n1`, `1.0.0-n2` and so on. When `main`
+merge to `main` publishes a **beta**, a GitHub prerelease numbered
+`<next version>-beta.<k>`: for example `1.0.0-beta.1`, `1.0.0-beta.2` and so on. When `main`
 is ready, a pull request from `main` into `prod` publishes the **full** release
-`1.0.0`, and nightlies go on with `1.0.1-n1`. A new major or minor version
+`1.0.0`, and betas go on with `1.0.1-beta.1`. Betas were once called nightly
+builds and numbered `<next version>-n<k>`; the count carries on from those, so
+`1.0.1-n5` is followed by `1.0.1-beta.6`. A new major or minor version
 starts at patch 0. Each release's notes start with
 the description of the pull request it came from, which the site's Settings >
 Fold servers page shows organization admins as the update notice, so write the
 `main` to `prod` description for the people updating.
 
 A server follows one channel. `stable` (the default) gets only full releases;
-`nightly` also gets nightly builds, whichever is newer:
+`beta` also gets betas, whichever is newer:
 
 ```sh
-fold-server update --channel nightly   # switch to nightly builds and install the newest
+fold-server update --channel beta      # switch to betas and install the newest
 fold-server update --channel stable    # go back; installs the newest full release
 ```
+
+A fold-server older than the first beta does not know the name `beta` yet; use
+`--channel nightly` there, which newer versions read as `beta`.
 
 The channel is saved in `config.json`, so a running server keeps following
 it; `start --channel <name>` also sets it. Settings > Fold servers shows the channel.
@@ -158,7 +163,7 @@ still says when an update is out.
 To ship an emergency release, merge the fix with an `emergency-1` or
 `emergency-2` label on its pull request, or with an `Emergency: 1` or
 `Emergency: 2` line in the squash commit message. Into `main`, that makes an
-emergency nightly; to reach stable servers, give the `main` to `prod` pull
+emergency beta; to reach stable servers, give the `main` to `prod` pull
 request the label too. The release workflow then starts the release notes
 with `Emergency update: level <n>.`, which is what servers look for.
 
@@ -246,7 +251,7 @@ devices. Allow it in the site's permissions.
 | `--no-emergency-updates` | off                            | Do not install emergency releases by themselves                                           |
 | `--no-telemetry`         | off                            | Stop the anonymous daily heartbeat; remembered, `--telemetry` turns it back on (see Heartbeat) |
 | `--no-engines`           | off                            | Do not ask about installing engines during `update`                                       |
-| `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                             |
+| `--channel`              | channel of the running version | `stable` or `beta` (`nightly` still works); remembered (see Releases and channels)        |
 | `--public-url`           |                                | https URL a tunnel gives the server, used in the link and remembered                      |
 | `--origin`               |                                | Extra site origin allowed by CORS (repeatable)                                            |
 | `--data-dir`             | `~/.local/share/fold-server`   | Where jobs, results, tokens, and managed engine venvs are kept                            |
@@ -330,9 +335,9 @@ runners, so they never start real folding models.
 To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
 `bun run build` writes `dist/fold-server` for this machine. Releases come from
 `.github/workflows/release.yml`, which builds every platform with the version
-`<major>.<minor>.<n>` on `prod` and `<major>.<minor>.<n>-n<k>` on `main`:
+`<major>.<minor>.<n>` on `prod` and `<major>.<minor>.<n>-beta.<k>` on `main`:
 major and minor from `package.json`, `n` one more than the last full release,
-and `k` one more than the last nightly for that `n` (see `src/release.ts`), so
+and `k` one more than the last beta for that `n` (see `src/release.ts`), so
 versions never skip. After a full release, the workflow points `prod` back at
 the `main` commit it was promoted from (only when their files are identical),
 because squash merges would otherwise make the next promotion conflict. x64

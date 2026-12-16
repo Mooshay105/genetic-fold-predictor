@@ -97,7 +97,7 @@ const COMMAND_DOCS: readonly CommandDoc[] = [
 	{ command: "fold-server export <id> [out.zip]", summary: "Export a completed job as a reproducible ZIP bundle" },
 	{ command: "fold-server cancel <id> / retry <id>", summary: "Cancel a running/queued job or requeue a failed one" },
 	{ command: "fold-server user add|list|revoke <name>", summary: "Create, inspect, or revoke per-user bearer links" },
-	{ command: "fold-server update [--channel stable|nightly]", summary: "Update fold-server, then ask about any missing engines" },
+	{ command: "fold-server update [--channel stable|beta]", summary: "Update fold-server, then ask about any missing engines" },
 	{ command: "fold-server token --rotate", summary: "Generate a new admin access token and invalidate old links" },
 ];
 
@@ -112,7 +112,7 @@ const OPTION_DOCS: readonly OptionDoc[] = [
 	{ flag: "--no-engines", defaultValue: "off", meaning: "Do not ask about installing Python engines during install.sh or fold-server update" },
 	{ flag: "--python <path>", defaultValue: "auto", meaning: "Python for engine venvs (default: the newest python3.X each engine supports, then python3, then one uv downloads)" },
 	{ flag: "--no-telemetry / --telemetry", defaultValue: "on", meaning: "Stop (or restart) the anonymous daily heartbeat: install id, version, channel, emergency updates on/off; remembered" },
-	{ flag: "--channel <stable|nightly>", defaultValue: "current", meaning: "Switch update channel between prod full releases and main nightly builds" },
+	{ flag: "--channel <stable|beta>", defaultValue: "current", meaning: "Switch update channel between prod full releases and main betas (nightly still works as the old name for beta)" },
 	{ flag: "--data-dir <dir>", defaultValue: "~/.local/share/fold-server", meaning: "Directory storing jobs, results, tokens, and managed engine venvs" },
 ];
 
@@ -275,7 +275,7 @@ export default function DocsPage() {
 						Organization admins can click <strong>Update and restart</strong> in <em>Settings &gt; Fold servers</em>. It verifies the SHA-256 checksum, replaces the binary, waits for a running job to finish, and restarts cleanly. It never installs engines. Or run{" "}
 						<code className="font-mono">fold-server update</code> on the machine: it replaces the binary (you restart the server yourself), then on a terminal asks whether to install any missing engines. Pass <code className="font-mono">--no-engines</code> to skip that question.
 					</p>
-					<pre className={codeCls}>{`fold-server update                     # latest release on current channel\nfold-server update --channel nightly   # switch to main nightly prereleases\nfold-server update --channel stable    # switch back to prod full releases`}</pre>
+					<pre className={codeCls}>{`fold-server update                     # latest release on current channel\nfold-server update --channel beta      # switch to main beta prereleases\nfold-server update --channel nightly   # the same, on servers older than the first beta\nfold-server update --channel stable    # switch back to prod full releases`}</pre>
 				</div>
 			</section>
 
