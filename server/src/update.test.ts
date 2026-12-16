@@ -381,3 +381,9 @@ test("an installed server that still asks the old repository follows GitHub's re
 test("install.sh downloads from the same repository as fold-server update", () => {
 	expect(readFileSync(new URL("../install.sh", import.meta.url), "utf8")).toContain(`REPO="${RELEASE_REPO}"`);
 });
+
+test("servers on 1.0 see 2.0.0 as an update on both channels", () => {
+	expect(compareVersions("2.0.0", "1.0.0")).toBeGreaterThan(0);
+	expect(compareVersions("2.0.0-beta.1", "1.0.1-beta.5")).toBeGreaterThan(0);
+	expect(compareVersions("2.0.0", "2.0.0-beta.1")).toBeGreaterThan(0);
+});
