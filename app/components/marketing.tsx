@@ -91,7 +91,7 @@ export function Marketing() {
 			<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] border-b-2 border-line">
 				<Link href="/" className="flex flex-row items-center gap-2 font-bold text-lg">
 					<Logo />
-					Genetic Fold Predictor
+					Protein Fold Predictor
 				</Link>
 				<div className="ml-auto flex flex-row flex-wrap items-center gap-2">
 					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
@@ -192,7 +192,7 @@ export function Marketing() {
 					Privacy
 				</Link>
 				<a
-					href="https://github.com/Mooshay105/genetic-fold-predictor"
+					href="https://github.com/Mooshay105/protein-fold-predictor"
 					target="_blank"
 					rel="noreferrer"
 					className="underline hover:text-font-color"

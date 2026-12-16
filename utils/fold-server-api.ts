@@ -595,7 +595,7 @@ export function readName(value: unknown): string | null {
 }
 
 /** Where the fold server's setup guide lives. */
-export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/genetic-fold-predictor/tree/main/server#readme";
+export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/protein-fold-predictor/tree/main/server#readme";
 
 /**
  * Describes a job's status for display, such as "Queued, #2 in line" or "Predicting (40%)".

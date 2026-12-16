@@ -160,7 +160,7 @@ export function buildResultBundle(params: {
 
 	const top = params.models[0]?.confidence;
 	const readmeLines = [
-		`Genetic Fold Predictor — Reproducibility Bundle`,
+		`Protein Fold Predictor — Reproducibility Bundle`,
 		`Target: ${params.name}`,
 		`Models: ${params.models.length}`,
 		...(params.provenance

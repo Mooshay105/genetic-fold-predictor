@@ -12,7 +12,7 @@ export function UpdateDialog({ site }: { site: SiteVersionState }) {
 			<div className="flex flex-col gap-3 p-4 overflow-y-auto max-h-[calc(100dvh-1rem)]">
 				<h2 className="text-xl font-bold">Update available</h2>
 				<p>
-					A new version of Genetic Fold Predictor is out. Refresh the page to use it. Your result was saved in Jobs under Cloud runs in this browser. Download any other unsaved work before refreshing.
+					A new version of Protein Fold Predictor is out. Refresh the page to use it. Your result was saved in Jobs under Cloud runs in this browser. Download any other unsaved work before refreshing.
 				</p>
 				<div className="flex flex-row flex-wrap justify-end gap-2">
 					<button type="button" onClick={site.dismissUpdate} className={button}>

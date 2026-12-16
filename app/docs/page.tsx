@@ -1,11 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { SERVER_GUIDE_URL } from "@/utils/fold-server-api";
+import { pageMetadata } from "@/utils/site-url";
 import { PageShell } from "../components/page-shell";
 
-export const metadata: Metadata = {
-	title: "Docs - Genetic Fold Predictor",
-};
+export const metadata: Metadata = pageMetadata("/docs", "Docs");
 
 /** One local engine supported by `fold-server`. */
 type EngineDoc = {
@@ -124,7 +123,7 @@ export default function DocsPage() {
 			<div className="flex flex-col gap-3 pb-8 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Documentation</h1>
 				<p className="text-lg text-secondary-font-color max-w-[42rem]">
-					How to use Genetic Fold Predictor&apos;s cloud models and design tools, and how to install, update, and share your own multi-engine{" "}
+					How to use Protein Fold Predictor&apos;s cloud models and design tools, and how to install, update, and share your own multi-engine{" "}
 					<code className="font-mono">fold-server</code>.
 				</p>
 			</div>
@@ -170,7 +169,7 @@ export default function DocsPage() {
 						Run this one command on the computer with your GPU (or CPU). It is all a new server needs. It verifies the release checksum, installs{" "}
 						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and asks three things:
 					</p>
-					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
+					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
 					<ol className="list-decimal pl-5 flex flex-col gap-1.5 text-secondary-font-color">
 						<li>
 							<strong className="text-font-color">A name for the server.</strong> The link it prints carries the name, so the site fills it in when you add the server.
@@ -193,11 +192,11 @@ export default function DocsPage() {
 					<p className="text-sm text-secondary-font-color">
 						Create the systemd user service without being asked, with your own server options:
 					</p>
-					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \\\n  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service`}</pre>
+					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh \\\n  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service`}</pre>
 					<p className="text-sm text-secondary-font-color">
 						Pass <code className="font-mono">--no-engines</code> to skip the question and manage Python environments yourself:
 					</p>
-					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines`}</pre>
+					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines`}</pre>
 				</div>
 			</section>
 

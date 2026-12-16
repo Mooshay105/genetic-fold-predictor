@@ -1,6 +1,6 @@
 # fold-server
 
-A self-hosted folding queue for [Genetic Fold Predictor](https://genetic-fold-predictor.malcolmjh.com)
+A self-hosted folding queue for [Protein Fold Predictor](https://protein-fold-predictor.malcolmjh.com)
 that runs **Boltz-2**, **Boltz-1**, **Chai-1**, **Protenix**, **OpenFold3**, **ESMFold**, and local **AlphaFold3** on your own machine.
 
 When a prediction is too big for NVIDIA's hosted API (more than 12 chains, a
@@ -13,7 +13,7 @@ predicted. Editing a running job restarts it with the new chains.
 ## Install
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh
 ```
 
 That one command is all a new server needs. It downloads the latest full release for
@@ -44,13 +44,13 @@ only the models you do not have yet.
 Pass `--no-engines` to skip the question and manage your own environments:
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
 ```
 
 To create the systemd user service without being asked, for example with your own server options in `FOLD_SERVER_ARGS`, pass `--service`:
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh \
   | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service
 ```
 
@@ -190,7 +190,7 @@ install id kept in `config.json`, the fold-server version, the update channel
 and whether emergency updates are on. It sends nothing else: no hostname,
 jobs, sequences, users or tokens. Start the server with `--no-telemetry` to
 stop it (remembered; `--telemetry` turns it back on), or set
-`FOLD_SERVER_TELEMETRY=0`. See https://genetic-fold-predictor.malcolmjh.com/privacy.
+`FOLD_SERVER_TELEMETRY=0`. See https://protein-fold-predictor.malcolmjh.com/privacy.
 
 ### Sharing it with an organization
 

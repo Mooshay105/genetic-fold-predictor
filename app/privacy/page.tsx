@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
+import { pageMetadata } from "@/utils/site-url";
 import { ConsentChoice } from "../components/analytics";
 import { PageShell } from "../components/page-shell";
 
-export const metadata: Metadata = {
-	title: "Privacy - Genetic Fold Predictor",
-};
+export const metadata: Metadata = pageMetadata("/privacy", "Privacy");
 
 /** Date the policy below last changed. */
 const UPDATED = "2 December 2026";
@@ -13,7 +12,7 @@ const UPDATED = "2 December 2026";
 const CONTACT_EMAIL = "malcolm@malcolmjh.com";
 
 /** The repository's issue tracker, the other way to get in touch. */
-const ISSUES_URL = "https://github.com/Mooshay105/genetic-fold-predictor/issues";
+const ISSUES_URL = "https://github.com/Mooshay105/protein-fold-predictor/issues";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
 	return (
@@ -30,7 +29,7 @@ export default function Privacy() {
 			<div className="flex flex-col gap-3 pb-6 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Privacy</h1>
 				<p className="text-lg text-secondary-font-color max-w-[40rem]">
-					What Genetic Fold Predictor collects, why, and how to turn it off. Last updated {UPDATED}.
+					What Protein Fold Predictor collects, why, and how to turn it off. Last updated {UPDATED}.
 				</p>
 			</div>
 
@@ -43,7 +42,7 @@ export default function Privacy() {
 
 			<Section title="Who runs the site">
 				<p>
-					Malcolm Hauser runs Genetic Fold Predictor and is responsible for the data described here. Email{" "}
+					Malcolm Hauser runs Protein Fold Predictor and is responsible for the data described here. Email{" "}
 					<a href={`mailto:${CONTACT_EMAIL}`} className="underline">
 						{CONTACT_EMAIL}
 					</a>{" "}

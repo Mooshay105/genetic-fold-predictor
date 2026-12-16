@@ -1,4 +1,4 @@
-# Genetic Fold Predictor
+# Protein Fold Predictor
 
 Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
 sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 API (returns mmCIF; OpenFold3 runs only on
@@ -176,11 +176,23 @@ request fails and the page shows its "Oops!" error message, which is expected.
 ### What merging does
 
 Merging to `main` triggers a Vercel **production** deploy to
-https://genetic-fold-predictor.malcolmjh.com through the Vercel GitHub
+https://protein-fold-predictor.malcolmjh.com through the Vercel GitHub
 integration (there is no deploy workflow or `vercel.json` in the repo), and
 publishes a beta fold-server prerelease (see above). Merging `main` into
 `prod` publishes a full fold-server release to every stable server; agents
 open those promotion PRs only when asked.
+
+The site's base URL (for `metadataBase`, canonical links, Open Graph and
+`app/sitemap.ts`) comes from `NEXT_PUBLIC_SITE_URL`, then Vercel's
+`VERCEL_PROJECT_PRODUCTION_URL`, then `http://localhost:3000`
+(`utils/site-url.ts`); do not hardcode the domain in the site. Setting
+`SITE_REDIRECT_FROM_HOSTS` (comma-separated hostnames, read at build time by
+`next.config.ts`, and only used while `NEXT_PUBLIC_SITE_URL` is set) redirects
+those hosts to the site: 301 for pages, 308 for `/api/*` so heartbeats from
+fold-servers that still use the old hostname keep working. fold-server cannot
+read the site's environment, so `server/src/http.ts` (allowed origins) and
+`server/src/telemetry.ts` (heartbeat URL) name the hostname directly; change
+them when the domain changes.
 
 The owner (Mooshay105) has approved this for full send: agents may merge their
 own PRs to `main` once the merge gate passes (proof covers the diff, `ci` is

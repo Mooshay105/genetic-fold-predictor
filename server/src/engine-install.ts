@@ -210,7 +210,7 @@ export async function promptForEngines(
 }
 
 /** Site page with the full AlphaFold3 setup steps. */
-export const ALPHAFOLD3_DOCS_URL = "https://genetic-fold-predictor.malcolmjh.com/docs";
+export const ALPHAFOLD3_DOCS_URL = "https://protein-fold-predictor.malcolmjh.com/docs";
 
 /**
  * Explains how to add AlphaFold3 by hand, which fold-server cannot do because its weights come only

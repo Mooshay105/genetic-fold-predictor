@@ -1,14 +1,15 @@
 "use client";
 
 import { useCallback, useSyncExternalStore } from "react";
+import { LOCAL_ONLY_KEY, migrateRenamedStorage } from "@/utils/storage-keys";
 
-const LOCAL_ONLY_KEY = "gfp-local-only-mode";
 const listeners = new Set<() => void>();
 
 let temporary: boolean | undefined;
 
 function read(): boolean | "temporary-on" | "temporary-off" {
 	if (temporary !== undefined) return temporary ? "temporary-on" : "temporary-off";
+	migrateRenamedStorage();
 	try {
 		return localStorage.getItem(LOCAL_ONLY_KEY) === "1";
 	} catch {

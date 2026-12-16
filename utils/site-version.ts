@@ -1,5 +1,5 @@
 /** GitHub API list of recent releases, newest first; every push to `main` gets a release tagged with its commit. */
-export const SITE_RELEASES_API = "https://api.github.com/repos/Mooshay105/genetic-fold-predictor/releases?per_page=100";
+export const SITE_RELEASES_API = "https://api.github.com/repos/Mooshay105/protein-fold-predictor/releases?per_page=100";
 
 /** Prefix of every release tag; the rest of the tag is the version. */
 const TAG_PREFIX = "fold-server-v";
@@ -65,7 +65,7 @@ export async function fetchVersionForCommit(commit: string, fetcher: VersionFetc
 	if (!isCommitSha(commit)) return null;
 	try {
 		const response = await fetcher(SITE_RELEASES_API, {
-			headers: { Accept: "application/vnd.github+json", "User-Agent": "genetic-fold-predictor" },
+			headers: { Accept: "application/vnd.github+json", "User-Agent": "protein-fold-predictor" },
 			next: { revalidate: 300 },
 		});
 		if (!response.ok) return null;

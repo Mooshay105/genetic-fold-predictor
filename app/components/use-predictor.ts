@@ -62,6 +62,7 @@ import {
 	validateChainsForModel,
 } from "@/utils/models";
 import { fetchPdbEntry, fetchPdbStructure } from "@/utils/pdb";
+import { migrateRenamedStorage } from "@/utils/storage-keys";
 import { alignStructures } from "@/utils/structure-analysis";
 import {
 	ConfidenceMetrics,
@@ -193,7 +194,9 @@ function subscribeHistory(cb: () => void) {
 }
 
 function readHistorySnapshot() {
-	return cachedHistory ??= loadRunHistory();
+	if (cachedHistory) return cachedHistory;
+	migrateRenamedStorage();
+	return cachedHistory = loadRunHistory();
 }
 
 function notifyHistory(records?: LocalRunRecord[]) {

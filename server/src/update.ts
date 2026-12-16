@@ -3,7 +3,7 @@ import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 /** GitHub repository that publishes fold-server releases. */
-export const RELEASE_REPO = "Mooshay105/genetic-fold-predictor";
+export const RELEASE_REPO = "Mooshay105/protein-fold-predictor";
 
 /** Where the list of recent releases comes from, newest first; `FOLD_SERVER_RELEASES_API` overrides it for testing. */
 export const RELEASES_API = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`;

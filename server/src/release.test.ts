@@ -76,6 +76,13 @@ test("starts a new major or minor at patch 0", () => {
 	expect(planRelease("0.2.0", [], "a", "prod", "a").version).toBe("0.2.0");
 });
 
+test("moves from the 1.0 betas to 2.0.0", () => {
+	const tags = [tag("1.0.0", "a"), tag("1.0.1-n3", "b"), tag("1.0.1-beta.5", "c")];
+	expect(planRelease("2.0.0", tags, "d", "main", "d").version).toBe("2.0.0-beta.1");
+	expect(planRelease("2.0.0", [...tags, tag("2.0.0-beta.1", "d")], "e", "prod", "e").version).toBe("2.0.0");
+	expect(planRelease("2.0.0", [...tags, tag("2.0.0", "e")], "f", "main", "f").version).toBe("2.0.1-beta.1");
+});
+
 test("keeps the version of a commit that is already released on its channel, so re-runs publish nothing", () => {
 	const tags = [tag("0.2.4", "bbb"), tag("0.2.5", "ccc"), tag("0.2.6-beta.1", "ddd")];
 	expect(planRelease("0.2.0", tags, "bbb", "prod", "ccc")).toMatchObject({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false });

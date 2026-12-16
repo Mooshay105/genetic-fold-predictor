@@ -6,6 +6,11 @@ const SECRET = "server-admin-token-0123456789";
 const NOW = Date.UTC(2026, 11, 1);
 const claims: TicketClaims = { sub: "user_1", name: "Ada Lovelace", org: "org_1", role: "user", exp: NOW / 1000 + 60 };
 
+test("keeps the gfp1. prefix that installed fold-servers check for", () => {
+	expect(TICKET_PREFIX).toBe("gfp1.");
+	expect(signTicket(SECRET, claims).startsWith("gfp1.")).toBe(true);
+});
+
 test("signs tickets that verify with the same secret", () => {
 	const ticket = signTicket(SECRET, claims);
 	expect(ticket.startsWith(TICKET_PREFIX)).toBe(true);
