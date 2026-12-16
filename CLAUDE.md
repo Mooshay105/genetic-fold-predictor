@@ -109,8 +109,18 @@ workflow points `prod` at the `main` commit it was promoted from when their
 trees match, so squash merges do not make later promotions conflict (so do
 not start the release workflow by hand on `prod`: its tip then has no full-release tag
 and would be published again under the next number). On pull
-requests it only builds (a dry run). The release notes start with the
-description of the pull request the commit came from; fold-server shows that
+requests it only builds (a dry run). The release notes start with an
+update notice that `server/src/patch-notes.ts` writes with AI from the
+description of the pull request the commit came from and the commit messages
+since the last release on the channel (betas: since the previous beta; full
+releases: the `main` commits since the betas of the previous version). It
+uses OpenAI by default (`OPENAI_API_KEY` secret); the repository variables
+`PATCH_NOTES_PROVIDER` (`openai` or `anthropic`, with `ANTHROPIC_API_KEY`)
+and `PATCH_NOTES_MODEL` switch provider and model. It runs only when a release
+is published, never on pull requests, and when it fails for any reason the
+notes fall back to the pull request description, so a release never waits on
+it. Emergency levels come only from labels and the commit message, and the AI
+text is cleaned so it cannot fake the emergency line; fold-server shows that
 text as the update notice on the site's Settings > Fold servers page, so write PR descriptions (above
 all `main` to `prod` ones) for the people updating. `server/install.sh`
 downloads the latest full release; `fold-server update` follows the server's
