@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { viewerControlSize } from "./ui";
 import { Structure } from "@/utils/actions";
 import { PLDDT_BANDS, detectUnitScalePlddt, plddtBandLabel } from "@/utils/confidence";
 import { loadViewer } from "@/utils/viewer-loader";
@@ -365,7 +366,7 @@ function Viewer({
 			<div className="pointer-events-none absolute top-2 inset-x-2 z-10 flex flex-row flex-wrap items-start gap-2">
 				{toolbar && <div className="pointer-events-auto flex flex-row flex-wrap gap-1.5">{toolbar}</div>}
 				{measureMode && (
-					<div className="pointer-events-auto flex flex-row items-center justify-between gap-2 max-sm:w-full rounded-lg bg-amber-400 pl-2.5 pr-1 py-1 text-sm text-black font-semibold">
+					<div className={`${viewerControlSize} pointer-events-auto flex items-center justify-between gap-2 max-sm:w-full rounded-lg bg-amber-400 pl-2.5 pr-1 py-1 text-black font-semibold`}>
 						<span>{pendingLabel ? `From ${pendingLabel}: click a second atom` : "Measuring: click the first atom"}</span>
 						{onStopMeasure && (
 							<button

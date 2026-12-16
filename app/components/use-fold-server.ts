@@ -2,7 +2,7 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Job, ServerConnection, ServerInfo, parseServerLink } from "@/utils/fold-server-api";
+import { Job, ServerConnection, parseServerLink } from "@/utils/fold-server-api";
 import { getServerInfo, listJobs } from "@/utils/fold-server-client";
 import { TicketConnection, getServerTicket, listOrgServers } from "@/utils/org-server-actions";
 import { OrgServer } from "@/utils/org-servers";
@@ -69,7 +69,7 @@ export function useFoldServer() {
 	const orgKey = isLoaded && isSignedIn && orgId ? orgId : null;
 	const [org, setOrg] = useState<{ key: string; servers: OrgServer[]; isAdmin: boolean } | null>(null);
 	const [ticket, setTicket] = useState<(TicketConnection & { serverId: string; orgKey: string }) | null>(null);
-	const [info, setInfo] = useState<ServerInfo | null>(null);
+	const [info, setInfo] = useState<Awaited<ReturnType<typeof getServerInfo>> | null>(null);
 	const [jobs, setJobs] = useState<Job[]>([]);
 	const [status, setStatus] = useState("");
 	const [checking, setChecking] = useState(false);

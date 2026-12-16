@@ -200,14 +200,29 @@ export function engineInstallHint(engine: LocalEngine): string {
 }
 
 /**
- * Tells whether a fold-server is known to lack an engine. Servers that do not report their engines
- * (older versions) are given the benefit of the doubt.
+ * Tells whether a fold-server is known to lack an engine.
  * @param engine The engine a job would use.
  * @param available The engines the server reported, if it reported any.
  * @returns True when the server reported its engines and `engine` is not one of them.
  */
 export function engineMissing(engine: LocalEngine, available: readonly LocalEngine[] | undefined): boolean {
 	return available !== undefined && !available.includes(engine);
+}
+
+/**
+ * Prevents a legacy server from silently running Boltz-2 for a different model.
+ * @param engine The engine selected for the job.
+ * @param available The server's engines, or undefined while server information is unavailable.
+ * @returns An explanation when the job cannot be sent, otherwise null.
+ */
+export function serverEngineError(engine: LocalEngine, available: readonly LocalEngine[] | undefined): string | null {
+	if (!available && engine !== "boltz2") {
+		return `Could not confirm that your fold server supports ${MODEL_LABELS[engine]}. Refresh Jobs and try again.`;
+	}
+	if (engineMissing(engine, available)) {
+		return `${MODEL_LABELS[engine]} is not installed on your fold server. ${engineInstallHint(engine)} Or pick another model.`;
+	}
+	return null;
 }
 
 /**

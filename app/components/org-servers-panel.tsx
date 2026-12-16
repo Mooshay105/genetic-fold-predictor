@@ -279,7 +279,12 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 				let warning = "";
 				try {
 					const info = await getServerInfo(parsed.connection);
-					if (info.role && info.role !== "admin") {
+					if (!info.role) {
+						setMessage("This version of fold-server predates organization access. Connect directly in Fold servers or upgrade to share it.");
+						setBusy(false);
+						return;
+					}
+					if (info.role !== "admin") {
 						setMessage("That link has a per-user token. Use the admin link that fold-server start or fold-server link prints.");
 						setBusy(false);
 						return;

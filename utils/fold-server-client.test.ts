@@ -52,6 +52,28 @@ test("sends the token, and a JSON content type only when there is a body", async
 	expect(calls[1].body).toBe('{"name":"x"}');
 });
 
+test("a single-engine server without job controls still exposes its queue", async () => {
+	const info = { name: "fold-server", version: "0.2.2", engine: "boltz2", queued: 2, running: 1 };
+	stubFetch(() => Response.json(info));
+	expect(await getServerInfo(connection)).toEqual({
+		...info,
+		engines: ["boltz2"],
+		supportsCancelAndRetry: false,
+	});
+});
+
+test("worker counts indicate job controls even before engine lists were added", async () => {
+	stubFetch(() => Response.json({ engine: "boltz2", workers: 1 }));
+	expect(await getServerInfo(connection)).toMatchObject({ engines: ["boltz2"], supportsCancelAndRetry: true });
+});
+
+test("explicit engine lists take precedence even when no engines are installed", async () => {
+	for (const engines of [[], ["boltz2", "chai1"]]) {
+		stubFetch(() => Response.json({ engine: "boltz2", engines, workers: 1, role: "admin" }));
+		expect(await getServerInfo(connection)).toMatchObject({ engines, supportsCancelAndRetry: true, role: "admin" });
+	}
+});
+
 test("each helper calls the right path and method", async () => {
 	const calls = stubFetch((call) => {
 		if (call.method === "DELETE") return new Response(null, { status: 204 });

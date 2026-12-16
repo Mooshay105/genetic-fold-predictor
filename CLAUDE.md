@@ -24,6 +24,14 @@ it; only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 
+Keep the site compatible with every released fold-server version, including
+nightlies. The site deploys on each push to `main`, while universities and labs
+may keep an older server for years. Preserve direct connections and existing
+job workflows. Detect support from API responses, handle missing fields in
+`utils/fold-server-client.ts`, and offer newer controls only when supported.
+Never silently substitute a model or weaken privacy or authentication. Test
+API changes against both old and current response shapes.
+
 The Help menu shows the site's version: `/api/version` matches the deployed
 commit (`VERCEL_GIT_COMMIT_SHA`, inlined into the client as `BUILD_COMMIT` by
 `next.config.ts`) to the fold-server release built from it
