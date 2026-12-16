@@ -29,10 +29,10 @@ afterEach(() => {
 	rmSync(dir, { recursive: true, force: true });
 });
 
-test("builds full releases from prod and nightlies from everything else", () => {
+test("builds full releases from prod and betas from everything else", () => {
 	expect(channelForBranch("prod")).toBe("stable");
-	expect(channelForBranch("main")).toBe("nightly");
-	expect(channelForBranch("feat/x")).toBe("nightly");
+	expect(channelForBranch("main")).toBe("beta");
+	expect(channelForBranch("feat/x")).toBe("beta");
 });
 
 test("continues full releases from the highest one, ignoring gaps", () => {
@@ -46,12 +46,19 @@ test("continues full releases from the highest one, ignoring gaps", () => {
 	});
 });
 
-test("numbers nightlies after the next full version, starting again after each full release", () => {
-	const tags = [tag("0.2.13", "a"), tag("0.2.14-n1", "b"), tag("0.2.14-n2", "c"), tag("0.2.13-n9", "d")];
-	expect(planRelease("0.2.0", tags, "e", "main", "e")).toMatchObject({ version: "0.2.14-n3", channel: "nightly", publish: true });
-	expect(planRelease("0.2.0", [...tags, tag("0.2.14", "f")], "g", "main", "g").version).toBe("0.2.15-n1");
-	expect(planRelease("0.2.0", [tag("0.2.13", "a")], "b", "main", "b").version).toBe("0.2.14-n1");
-	expect(planRelease("0.2.0", [tag("0.2.13", "z"), tag("0.2.14-n10", "a"), tag("0.2.14-n9", "b")], "c", "main", "c").version).toBe("0.2.14-n11");
+test("numbers betas after the next full version, starting again after each full release", () => {
+	const tags = [tag("0.2.13", "a"), tag("0.2.14-beta.1", "b"), tag("0.2.14-beta.2", "c"), tag("0.2.13-beta.9", "d")];
+	expect(planRelease("0.2.0", tags, "e", "main", "e")).toMatchObject({ version: "0.2.14-beta.3", channel: "beta", publish: true });
+	expect(planRelease("0.2.0", [...tags, tag("0.2.14", "f")], "g", "main", "g").version).toBe("0.2.15-beta.1");
+	expect(planRelease("0.2.0", [tag("0.2.13", "a")], "b", "main", "b").version).toBe("0.2.14-beta.1");
+	expect(planRelease("0.2.0", [tag("0.2.13", "z"), tag("0.2.14-beta.10", "a"), tag("0.2.14-beta.9", "b")], "c", "main", "c").version).toBe("0.2.14-beta.11");
+});
+
+test("continues the count from betas tagged in the older -nK form", () => {
+	expect(planRelease("1.0.0", [tag("1.0.0", "a"), tag("1.0.1-n1", "b"), tag("1.0.1-n5", "c")], "d", "main", "d").version).toBe("1.0.1-beta.6");
+	expect(planRelease("1.0.0", [tag("1.0.0", "a"), tag("1.0.1-n5", "c"), tag("1.0.1-beta.6", "d")], "e", "main", "e").version).toBe("1.0.1-beta.7");
+	expect(planRelease("1.0.0", [tag("1.0.1-n5", "c")], "c", "main", "c")).toMatchObject({ version: "1.0.1-n5", existingTag: "fold-server-v1.0.1-n5", publish: false });
+	expect(planRelease("1.0.0", [tag("1.0.0", "a"), tag("1.0.1-n5", "c")], "f", "prod", "f").version).toBe("1.0.1");
 });
 
 test("compares patches as numbers, not text", () => {
@@ -61,24 +68,24 @@ test("compares patches as numbers, not text", () => {
 
 test("starts a new major or minor at patch 0", () => {
 	expect(planRelease("1.0.0", [tag("0.3.4", "a"), tag("0.3.5-n5", "b")], "c", "prod", "c").version).toBe("1.0.0");
-	expect(planRelease("1.0.0", [tag("0.3.4", "a"), tag("0.3.5-n5", "b")], "c", "main", "c").version).toBe("1.0.0-n1");
-	expect(planRelease("1.0.0", [tag("1.0.0-n1", "a"), tag("1.0.0-n2", "b")], "c", "main", "c").version).toBe("1.0.0-n3");
-	expect(planRelease("1.0.0", [tag("1.0.0-n2", "b")], "c", "prod", "c").version).toBe("1.0.0");
-	expect(planRelease("1.0.0", [tag("1.0.0", "a")], "b", "main", "b").version).toBe("1.0.1-n1");
+	expect(planRelease("1.0.0", [tag("0.3.4", "a"), tag("0.3.5-n5", "b")], "c", "main", "c").version).toBe("1.0.0-beta.1");
+	expect(planRelease("1.0.0", [tag("1.0.0-beta.1", "a"), tag("1.0.0-beta.2", "b")], "c", "main", "c").version).toBe("1.0.0-beta.3");
+	expect(planRelease("1.0.0", [tag("1.0.0-beta.2", "b")], "c", "prod", "c").version).toBe("1.0.0");
+	expect(planRelease("1.0.0", [tag("1.0.0", "a")], "b", "main", "b").version).toBe("1.0.1-beta.1");
 	expect(planRelease("1.0.0", [tag("1.0.0", "a")], "b", "prod", "b").version).toBe("1.0.1");
 	expect(planRelease("0.2.0", [], "a", "prod", "a").version).toBe("0.2.0");
 });
 
 test("keeps the version of a commit that is already released on its channel, so re-runs publish nothing", () => {
-	const tags = [tag("0.2.4", "bbb"), tag("0.2.5", "ccc"), tag("0.2.6-n1", "ddd")];
+	const tags = [tag("0.2.4", "bbb"), tag("0.2.5", "ccc"), tag("0.2.6-beta.1", "ddd")];
 	expect(planRelease("0.2.0", tags, "bbb", "prod", "ccc")).toMatchObject({ version: "0.2.4", existingTag: "fold-server-v0.2.4", publish: false });
-	expect(planRelease("0.2.0", tags, "ddd", "main", "ddd")).toMatchObject({ version: "0.2.6-n1", existingTag: "fold-server-v0.2.6-n1", publish: false });
+	expect(planRelease("0.2.0", tags, "ddd", "main", "ddd")).toMatchObject({ version: "0.2.6-beta.1", existingTag: "fold-server-v0.2.6-beta.1", publish: false });
 });
 
-test("a commit with a nightly can still get a full release, and the other way round", () => {
-	const tags = [tag("0.2.13", "a"), tag("0.2.14-n1", "b")];
+test("a commit with a beta can still get a full release, and the other way round", () => {
+	const tags = [tag("0.2.13", "a"), tag("0.2.14-beta.1", "b")];
 	expect(planRelease("0.2.0", tags, "b", "prod", "b")).toMatchObject({ version: "0.2.14", existingTag: null, publish: true });
-	expect(planRelease("0.2.0", tags, "a", "main", "a")).toMatchObject({ version: "0.2.14-n2", existingTag: null, publish: true });
+	expect(planRelease("0.2.0", tags, "a", "main", "a")).toMatchObject({ version: "0.2.14-beta.2", existingTag: null, publish: true });
 });
 
 test("never publishes a commit that is no longer the tip of its branch", () => {
@@ -93,7 +100,7 @@ test("never publishes a commit that is no longer the tip of its branch", () => {
 
 test("never publishes from a branch other than main or prod", () => {
 	const plan = planRelease("0.2.0", [], "a", "feat/x", "a");
-	expect(plan).toMatchObject({ version: "0.2.0-n1", publish: false });
+	expect(plan).toMatchObject({ version: "0.2.0-beta.1", publish: false });
 	expect(plan.skipReason).toContain("feat/x is not main or prod");
 });
 
@@ -123,8 +130,8 @@ test("writes GITHUB_ENV lines", () => {
 	expect(planToEnv({ version: "0.2.5", channel: "stable", existingTag: null, publish: true, skipReason: "" })).toBe(
 		"VERSION=0.2.5\nCHANNEL=stable\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n",
 	);
-	expect(planToEnv({ version: "0.2.4-n1", channel: "nightly", existingTag: "fold-server-v0.2.4-n1", publish: false, skipReason: "x" }, 1)).toBe(
-		"VERSION=0.2.4-n1\nCHANNEL=nightly\nEXISTING_TAG=fold-server-v0.2.4-n1\nPUBLISH=false\nEMERGENCY=1\n",
+	expect(planToEnv({ version: "0.2.4-beta.1", channel: "beta", existingTag: "fold-server-v0.2.4-beta.1", publish: false, skipReason: "x" }, 1)).toBe(
+		"VERSION=0.2.4-beta.1\nCHANNEL=beta\nEXISTING_TAG=fold-server-v0.2.4-beta.1\nPUBLISH=false\nEMERGENCY=1\n",
 	);
 });
 
@@ -168,9 +175,10 @@ test("writes release notes with the update notice the Settings page reads back",
 	const urgent = releaseNotes("abc", "o/r", 1, "Closes a hole.");
 	expect(emergencyFromNotes(urgent)).toBe(1);
 	expect(updateNotice(urgent)).toBe("Closes a hole.");
-	const nightly = releaseNotes("abc", "o/r", 0, "Try this.", "nightly");
-	expect(nightly).toContain("fold-server update --channel nightly");
-	expect(nightly).not.toContain("releases/latest");
+	const beta = releaseNotes("abc", "o/r", 0, "Try this.", "beta");
+	expect(beta).toContain("fold-server update --channel beta");
+	expect(beta).toContain("--channel nightly");
+	expect(beta).not.toContain("releases/latest");
 	expect(updateNotice(releaseNotes("abc", "o/r", 0))).toBe(NO_NOTICE);
 });
 
@@ -190,7 +198,7 @@ test("runs as a script the way the release workflow calls it", () => {
 		});
 	const fresh = run("ccc", "main", "ccc");
 	expect(fresh.status).toBe(0);
-	expect(fresh.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+-n\d+\nCHANNEL=nightly\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n$/);
+	expect(fresh.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+-beta\.\d+\nCHANNEL=beta\nEXISTING_TAG=\nPUBLISH=true\nEMERGENCY=0\n$/);
 	expect(fresh.stderr).toBe("");
 	const full = run("ccc", "prod", "ccc");
 	expect(full.stdout).toMatch(/^VERSION=\d+\.\d+\.\d+\nCHANNEL=stable\n/);

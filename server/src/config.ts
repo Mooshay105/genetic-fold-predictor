@@ -3,7 +3,7 @@ import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from "n
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { verifyTicket } from "../../utils/server-ticket";
-import type { Channel } from "./update";
+import { type Channel, parseChannel } from "./update";
 
 /** Settings saved in `config.json` in the data directory. */
 export type SavedConfig = {
@@ -99,12 +99,18 @@ export function loadConfig(dir: string, rotate = false): SavedConfig {
 	try {
 		saved = JSON.parse(readFileSync(file, "utf8")) ?? {};
 	} catch {}
-	if (!rotate && typeof saved.token === "string" && saved.token.length >= 16) return saved as SavedConfig;
+	const channel = parseChannel(saved.channel);
+	if (!rotate && typeof saved.token === "string" && saved.token.length >= 16) {
+		const kept = { ...saved } as SavedConfig;
+		if (channel) kept.channel = channel;
+		else delete kept.channel;
+		return kept;
+	}
 	const config: SavedConfig = {
 		token: newToken(),
 		...(saved.users && typeof saved.users === "object" && !Array.isArray(saved.users) ? { users: saved.users } : {}),
 		...(typeof saved.publicUrl === "string" ? { publicUrl: saved.publicUrl } : {}),
-		...(saved.channel === "stable" || saved.channel === "nightly" ? { channel: saved.channel } : {}),
+		...(channel ? { channel } : {}),
 		...(typeof saved.name === "string" ? { name: saved.name } : {}),
 		...(typeof saved.installId === "string" ? { installId: saved.installId } : {}),
 		...(saved.telemetry === false ? { telemetry: false } : {}),

@@ -25,7 +25,7 @@ Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 
 Keep the site compatible with every released fold-server version, including
-nightlies. The site deploys on each push to `main`, while universities and labs
+betas. The site deploys on each push to `main`, while universities and labs
 may keep an older server for years. Preserve direct connections and existing
 job workflows. Detect support from API responses, handle missing fields in
 `utils/fold-server-client.ts`, and offer newer controls only when supported.
@@ -92,15 +92,17 @@ tests cover it. Build it with `bun run build` inside `server/`; its tests
 must never start a real Boltz process.
 
 Branches: every change goes into its own branch and a pull request into
-`main`. `main` is the nightly branch and `prod` the release branch; a pull
+`main`. `main` is the beta branch and `prod` the release branch; a pull
 request from `main` into `prod` ships a full release. `.github/workflows/release.yml`
 builds fold-server for Linux and macOS and publishes a GitHub release with
-`install.sh` and `SHA256SUMS`: on every push to `main` a nightly prerelease
-tagged `fold-server-v<major>.<minor>.<n>-n<k>` (such as `0.2.14-n2`), and on
+`install.sh` and `SHA256SUMS`: on every push to `main` a beta prerelease
+tagged `fold-server-v<major>.<minor>.<n>-beta.<k>` (such as `0.2.14-beta.2`), and on
 every push to `prod` a full release `fold-server-v<major>.<minor>.<n>`, where
 `n` is one more than the last full release for that `major.minor` (0 for the first, such as `1.0.0`) and `k` one
-more than the last nightly for that `n` (`server/src/release.ts`), so numbers
-never skip. A commit that already has a release on its channel is not published
+more than the last beta for that `n` (`server/src/release.ts`), so numbers
+never skip. Betas used to be called nightlies and tagged `-n<k>`; those tags
+still count towards `k`, and fold-server still accepts the `nightly` channel name
+(from `--channel`, `config.json` and old heartbeats) as `beta`. A commit that already has a release on its channel is not published
 again, and only the current tip of `main` or `prod` is ever published (a re-run
 of an old commit builds but does not release). After a full release the
 workflow points `prod` at the `main` commit it was promoted from when their
@@ -112,9 +114,9 @@ description of the pull request the commit came from; fold-server shows that
 text as the update notice on the site's Settings > Fold servers page, so write PR descriptions (above
 all `main` to `prod` ones) for the people updating. `server/install.sh`
 downloads the latest full release; `fold-server update` follows the server's
-channel (`stable` by default, `nightly` with `--channel nightly`), so merging
+channel (`stable` by default, `beta` with `--channel beta`), so merging
 to `prod` ships a new fold-server to everyone who updates, and merging to
-`main` ships to nightly servers. A PR labelled `emergency-1` or
+`main` ships to beta servers. A PR labelled `emergency-1` or
 `emergency-2` (or an `Emergency: 1`/`Emergency: 2` line in the squash commit)
 makes an emergency release that running servers on its channel install by themselves within
 15 minutes: level 1 stops running jobs and restarts at once (security holes),
@@ -166,7 +168,7 @@ request fails and the page shows its "Oops!" error message, which is expected.
 Merging to `main` triggers a Vercel **production** deploy to
 https://genetic-fold-predictor.malcolmjh.com through the Vercel GitHub
 integration (there is no deploy workflow or `vercel.json` in the repo), and
-publishes a nightly fold-server prerelease (see above). Merging `main` into
+publishes a beta fold-server prerelease (see above). Merging `main` into
 `prod` publishes a full fold-server release to every stable server; agents
 open those promotion PRs only when asked.
 

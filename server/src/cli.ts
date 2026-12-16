@@ -33,7 +33,6 @@ import { warmUpEngines, warmupTargets } from "./warmup";
 import { UpdateStatus, toStatusJob } from "./status";
 import {
 	CHANNELS,
-	Channel,
 	Emergency,
 	Release,
 	UpdateCheck,
@@ -43,6 +42,7 @@ import {
 	isCompiledBinary,
 	mostUrgent,
 	newestRelease,
+	parseChannel,
 	pendingUpdate,
 	toUpdateCheck,
 } from "./update";
@@ -75,7 +75,7 @@ Usage:
   fold-server user add <name>       Create a per-user access token and print their link
   fold-server user list             List configured lab users
   fold-server user revoke <name>    Revoke a user's access token
-  fold-server update [--channel stable|nightly] [--no-engines]
+  fold-server update [--channel stable|beta] [--no-engines]
                                     Install the latest release on your channel; on a terminal it then asks which
                                     missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
@@ -97,7 +97,7 @@ Options:
                       Do not install emergency releases automatically
   --no-telemetry      Stop the anonymous daily heartbeat (install id, version, channel, emergency updates
                       on/off); remembered. --telemetry turns it back on. FOLD_SERVER_TELEMETRY=0 also stops it
-  --channel <name>    Update channel: stable or nightly; remembered
+  --channel <name>    Update channel: stable or beta; remembered
   --public-url <url>  The https:// URL a tunnel gives the API, used in the printed link (remembered; "" forgets it)
   --origin <url>      Extra site origin allowed to call the server (repeatable)
   --data-dir <dir>    Where jobs and the token live (default ~/.local/share/fold-server)
@@ -201,8 +201,7 @@ const dir = dataDir(values["data-dir"]);
 const port = readPort(values.port, "--port");
 const emergencyUpdates = !values["no-emergency-updates"];
 const publicUrlFlag = values["public-url"]?.replace(/\/+$/, "");
-const channelFlag = values.channel as Channel | undefined;
-if (channelFlag !== undefined && !CHANNELS.includes(channelFlag)) fail(`--channel must be ${CHANNELS.join(" or ")}`);
+const channelFlag = values.channel === undefined ? undefined : (parseChannel(values.channel) ?? fail(`--channel must be ${CHANNELS.join(" or ")}`));
 const pairingFlag = values["msa-pairing-strategy"];
 if (pairingFlag !== undefined && pairingFlag !== "greedy" && pairingFlag !== "complete") {
 	fail("--msa-pairing-strategy must be greedy or complete");
