@@ -170,7 +170,7 @@ export default function DocsPage() {
 						Run this one command on the computer with your GPU (or CPU). It is all a new server needs. It verifies the release checksum, installs{" "}
 						<code className="font-mono">fold-server</code> to <code className="font-mono">~/.local/bin</code>, and asks three things:
 					</p>
-					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
+					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh`}</pre>
 					<ol className="list-decimal pl-5 flex flex-col gap-1.5 text-secondary-font-color">
 						<li>
 							<strong className="text-font-color">A name for the server.</strong> The link it prints carries the name, so the site fills it in when you add the server.
@@ -193,11 +193,11 @@ export default function DocsPage() {
 					<p className="text-sm text-secondary-font-color">
 						Create the systemd user service without being asked, with your own server options:
 					</p>
-					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \\\n  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service`}</pre>
+					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh \\\n  | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service`}</pre>
 					<p className="text-sm text-secondary-font-color">
 						Pass <code className="font-mono">--no-engines</code> to skip the question and manage Python environments yourself:
 					</p>
-					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines`}</pre>
+					<pre className={codeCls}>{`curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines`}</pre>
 				</div>
 			</section>
 

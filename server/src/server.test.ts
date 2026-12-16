@@ -5,12 +5,12 @@ import { join } from "node:path";
 import { Job, JobChain } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
-import { MAX_BODY_BYTES, createHandler } from "./http";
+import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 
 const TOKEN = "test-token-0123456789";
-const ORIGIN = "https://genetic-fold-predictor.malcolmjh.com";
+const ORIGIN = "https://protein-fold-predictor.malcolmjh.com";
 const protein: JobChain = { id: "A", type: "protein", sequence: "MGREEPLNHV" };
 const dna: JobChain = { id: "B", type: "dna", sequence: "ACGT" };
 
@@ -438,4 +438,12 @@ test("reports available engines and validates per-job local model", async () => 
 	expect(patched.status).toBe(400);
 	expect(patched.body.error).toContain("not installed on this server");
 	expect(structure.body.provenance.model).toBe("esmfold");
+});
+
+test("lets the site call the API from its new and old hostnames", () => {
+	expect(DEFAULT_ORIGINS).toEqual([
+		"https://protein-fold-predictor.malcolmjh.com",
+		"https://genetic-fold-predictor.malcolmjh.com",
+		"http://localhost:3000",
+	]);
 });

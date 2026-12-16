@@ -3,7 +3,7 @@ import type { HeartbeatPayload } from "../../utils/analytics";
 import type { SavedConfig } from "./config";
 
 /** Where the heartbeat goes: the site, which passes it on to its analytics. */
-export const HEARTBEAT_URL = "https://genetic-fold-predictor.malcolmjh.com/api/heartbeat";
+export const HEARTBEAT_URL = "https://protein-fold-predictor.malcolmjh.com/api/heartbeat";
 
 /** How often a running server sends the heartbeat after the one at startup: once a day. */
 export const HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;

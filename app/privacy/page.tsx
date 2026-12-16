@@ -13,7 +13,7 @@ const UPDATED = "2 December 2026";
 const CONTACT_EMAIL = "malcolm@malcolmjh.com";
 
 /** The repository's issue tracker, the other way to get in touch. */
-const ISSUES_URL = "https://github.com/Mooshay105/genetic-fold-predictor/issues";
+const ISSUES_URL = "https://github.com/Mooshay105/protein-fold-predictor/issues";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
 	return (

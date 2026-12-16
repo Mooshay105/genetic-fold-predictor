@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { AddressInfo } from "node:net";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	Fetch,
 	NOTICE_END,
+	RELEASES_API,
+	RELEASE_REPO,
 	Release,
 	assetName,
 	channelOf,
@@ -331,4 +335,49 @@ test("passes timeout AbortSignals to release-list and download fetches", async (
 	);
 	expect(downloadSignals).toHaveLength(2);
 	expect(downloadSignals.every((signal) => signal instanceof AbortSignal)).toBe(true);
+});
+
+test("looks for releases in the renamed repository", () => {
+	expect(RELEASE_REPO).toBe("Mooshay105/protein-fold-predictor");
+	expect(RELEASES_API).toBe("https://api.github.com/repos/Mooshay105/protein-fold-predictor/releases?per_page=100");
+});
+
+test("an installed server that still asks the old repository follows GitHub's redirect to the update", async () => {
+	const name = assetName("linux", "x64") ?? "";
+	const server = createServer((request, response) => {
+		const url = request.url ?? "";
+		if (url.startsWith("/repos/Mooshay105/genetic-fold-predictor/")) {
+			response.writeHead(301, { Location: url.replace("genetic-fold-predictor", "protein-fold-predictor") });
+			response.end();
+			return;
+		}
+		if (url.startsWith("/repos/Mooshay105/protein-fold-predictor/releases")) {
+			response.writeHead(200, { "Content-Type": "application/json" });
+			response.end(JSON.stringify([
+				{
+					tag_name: "fold-server-v2.0.0",
+					html_url: "https://github.com/Mooshay105/protein-fold-predictor/releases/tag/fold-server-v2.0.0",
+					body: "",
+					assets: [{ name, browser_download_url: `https://github.com/Mooshay105/protein-fold-predictor/releases/download/fold-server-v2.0.0/${name}` }],
+				},
+			]));
+			return;
+		}
+		response.writeHead(404);
+		response.end();
+	});
+	await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+	try {
+		const { port } = server.address() as AddressInfo;
+		const oldApi = `http://127.0.0.1:${port}/repos/Mooshay105/genetic-fold-predictor/releases?per_page=100`;
+		const pending = await pendingUpdate("1.0.0", "stable", fetch, oldApi);
+		expect(pending.release?.version).toBe("2.0.0");
+		expect(pending.release?.assets[name]).toBe(`https://github.com/Mooshay105/protein-fold-predictor/releases/download/fold-server-v2.0.0/${name}`);
+	} finally {
+		await new Promise((resolve) => server.close(resolve));
+	}
+});
+
+test("install.sh downloads from the same repository as fold-server update", () => {
+	expect(readFileSync(new URL("../install.sh", import.meta.url), "utf8")).toContain(`REPO="${RELEASE_REPO}"`);
 });

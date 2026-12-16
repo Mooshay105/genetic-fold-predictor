@@ -13,7 +13,7 @@ predicted. Editing a running job restarts it with the new chains.
 ## Install
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh
 ```
 
 That one command is all a new server needs. It downloads the latest full release for
@@ -44,13 +44,13 @@ only the models you do not have yet.
 Pass `--no-engines` to skip the question and manage your own environments:
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
 ```
 
 To create the systemd user service without being asked, for example with your own server options in `FOLD_SERVER_ARGS`, pass `--service`:
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh \
   | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service
 ```
 

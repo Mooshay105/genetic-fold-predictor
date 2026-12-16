@@ -17,8 +17,12 @@ import { JobQueue } from "./queue";
 import { AdminOptions } from "./status";
 import { JobPatch, JobStore } from "./store";
 
-/** Origins allowed to call the API from a browser unless `--origin` adds more. */
+/**
+ * Origins allowed to call the API from a browser unless `--origin` adds more.
+ * The site's old hostname stays until it only redirects to the new one.
+ */
 export const DEFAULT_ORIGINS = [
+	"https://protein-fold-predictor.malcolmjh.com",
 	"https://genetic-fold-predictor.malcolmjh.com",
 	"http://localhost:3000",
 ];

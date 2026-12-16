@@ -7,6 +7,10 @@ const config: SavedConfig = { token: "t".repeat(32) };
 const installId = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const payload: HeartbeatPayload = { installId, version: "0.3.4", channel: "stable", emergencyUpdates: true };
 
+test("sends heartbeats to the renamed site", () => {
+	expect(HEARTBEAT_URL).toBe("https://protein-fold-predictor.malcolmjh.com/api/heartbeat");
+});
+
 test("applyTelemetryFlags remembers --no-telemetry and clears it with --telemetry", () => {
 	expect(applyTelemetryFlags(config, false, false)).toBeNull();
 	const off = applyTelemetryFlags(config, true, false);

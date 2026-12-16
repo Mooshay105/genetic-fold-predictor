@@ -1,4 +1,7 @@
+import { HISTORY_KEY } from "./storage-keys";
 import { ConfidenceMetrics, RunProvenance, StructureModel } from "./types";
+
+export { HISTORY_KEY };
 
 /** One saved local prediction entry kept in browser history so cloud runs survive refresh. */
 export type LocalRunRecord = {
@@ -23,7 +26,6 @@ export type LocalRunRecord = {
 	};
 };
 
-export const HISTORY_KEY = "gfp-run-history-v1";
 const MAX_HISTORY_ENTRIES = 12;
 const MAX_STORED_CHARS = 3_500_000;
 

@@ -192,7 +192,7 @@ export function Marketing() {
 					Privacy
 				</Link>
 				<a
-					href="https://github.com/Mooshay105/genetic-fold-predictor"
+					href="https://github.com/Mooshay105/protein-fold-predictor"
 					target="_blank"
 					rel="noreferrer"
 					className="underline hover:text-font-color"
