@@ -186,6 +186,7 @@ test("guests cannot use actions or API routes", async () => {
 });
 
 test("kill switch blocks work but Turso outages only block metered operations", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
 	const old = process.env.WORK_KILL_SWITCH;
 	try {
 		process.env.WORK_KILL_SWITCH = "on";
@@ -253,6 +254,7 @@ test("only explicitly non-commercial organizations receive AlphaFold 3 permits",
 });
 
 test("hosted allowances use only the current organization and fail closed", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
 	const { currentHostedPlan, reserveEnterpriseSlot } = await import("./hosted-plan");
 	const permit = { orgId: "org_1", permitId: "one" };
 	const reserve = mock(async () => true);
