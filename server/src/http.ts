@@ -132,6 +132,13 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		consumed.set(permit.id, exp * 1000);
 	}
 
+	function checkScreenedJob(job: Job) {
+		const current = store.get(job.id);
+		if (!current || current.status !== job.status || current.updatedAt !== job.updatedAt || current.chains !== job.chains || current.model !== job.model) {
+			throw new HttpError(409, "This job changed during screening. Refresh and try again.");
+		}
+	}
+
 	async function screen(chains: Job["chains"], identity: TokenIdentity & { ok: true }, jobId?: string): Promise<NonNullable<Job["screening"]>> {
 		const decision = await screenJob(
 			{ kind: "fold", sequences: screeningSequences(chains), ...(identity.owner ? { requester: identity.owner } : {}) },
@@ -321,6 +328,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const requeue = job.status !== "queued" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
 			if (patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening)) {
 				patch.screening = await screen(nextChains, identity, job.id);
+				checkScreenedJob(job);
 			}
 			admit(identity, job, nextModel, !requeue);
 			patch.af3Approval = nextModel === "alphafold3" ? job.ownerScope : undefined;
@@ -329,6 +337,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				try {
 					while (queue.isRunning(id)) await queue.stop(id);
 					const current = findJob(id);
+					if ((!patch.chains && current.chains !== job.chains) || current.model !== job.model) throw new HttpError(409, "Job inputs changed. Refresh and try again.");
 					if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
 					store.update(id, {
 						...patch,
@@ -375,6 +384,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (queue.isRunning(id)) throw new HttpError(409, "the previous attempt is stopping");
 			checkMsa(job.model ?? "boltz2", job.options);
 			const screening = await screen(job.chains, identity, job.id);
+			checkScreenedJob(job);
 			admit(identity, job, job.model ?? "boltz2");
 			store.update(id, {
 				screening,
