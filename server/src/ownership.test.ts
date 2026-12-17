@@ -26,7 +26,7 @@ async function setup() {
 	const store = new JobStore(dir);
 	const queue = new JobQueue(store, async () => { throw new Error("unexpected execution"); });
 	await queue.finishCurrent();
-	const handle = createHandler({
+	const handle = createHandler({ screening: { allowUnscreened: true },
 		store, queue, token: admin, users: { user_1: local, other: otherLocal }, origins: [], version: "test",
 	});
 	const call = (token: string, method: string, path: string, body?: unknown) => handle(new Request("http://localhost/api/" + path, {

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NO_SCREENING_PROVIDER, SCREENING_FAILED, ScreeningPolicy, ScreeningProvider, ScreeningRequest } from "../../utils/biosecurity";
 import { Job, JobChain } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
@@ -37,7 +38,7 @@ function setup(msaMode?: "none" | "local", limits = {}) {
 		undefined,
 		{ defaultMsaServer: msaMode === "local" },
 	);
-	const handle = createHandler({ store, queue, msaMode, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { allowUnscreened: true }, store, queue, msaMode, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -115,7 +116,7 @@ test("rejects requests without the right token", async () => {
 
 test("answers CORS preflights for allowed origins only", async () => {
 	const { store, queue } = setup();
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { allowUnscreened: true }, store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const allowed = await handle(new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: ORIGIN } }));
 	expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
 	const other = await handle(new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: "https://evil.example" } }));
@@ -240,7 +241,7 @@ test("rejects PATCH with 409 or 404 when the job completes or disappears during 
 			if (id === goneJob.id) store.delete(id);
 		},
 	} as unknown as JobQueue;
-	const handle = createHandler({ store, queue: fakeQueue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { allowUnscreened: true }, store, queue: fakeQueue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 
 	const doneResponse = await handle(
 		new Request(`http://localhost:8765/api/jobs/${doneJob.id}`, {
@@ -277,7 +278,7 @@ test("concurrent PATCH requests on a running job stop the intermediate run and k
 			});
 		}),
 	);
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { allowUnscreened: true }, store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -327,7 +328,7 @@ test("concurrent PATCH and DELETE on a running job stop any restarted run before
 			});
 		}),
 	);
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { allowUnscreened: true }, store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -395,7 +396,7 @@ test("reports available engines and validates per-job local model", async () => 
 			models: [{ index: 0, text: "ATOM      1  CA  MET A   1       1.000   2.000   3.000  1.00 90.00           C  \nEND\n", format: "pdb" }],
 		};
 	});
-	const handle = createHandler({
+	const handle = createHandler({ screening: { allowUnscreened: true },
 		store,
 		queue,
 		token: TOKEN,
@@ -541,4 +542,122 @@ test("the kill switch pauses existing work and blocks admission while keeping st
 		else process.env.WORK_KILL_SWITCH = previous;
 		await queue.close();
 	}
+});
+
+function screenedHandler(screening?: ScreeningPolicy) {
+	const store = new JobStore(dir);
+	const queue = new JobQueue(store, (_id, _chains, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))));
+	const handle = createHandler({ ...(screening ? { screening } : {}), store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const call = async (method: string, path: string, body?: unknown) => {
+		const response = await handle(
+			new Request(`http://localhost:8765${path}`, {
+				method,
+				headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			}),
+		);
+		return { status: response.status, body: await response.json() };
+	};
+	return { store, queue, call };
+}
+
+test("refuses every job without a screening provider unless unscreened jobs are allowed", async () => {
+	const blocked = screenedHandler();
+	const refused = await blocked.call("POST", "/api/jobs", { name: "x", chains: [protein] });
+	expect(refused).toEqual({ status: 403, body: { error: NO_SCREENING_PROVIDER } });
+	expect(blocked.store.list()).toEqual([]);
+	expect((await blocked.call("GET", "/api/info")).body.screening).toBe("required");
+	await blocked.queue.close();
+
+	const open = screenedHandler({ allowUnscreened: true });
+	const created = await open.call("POST", "/api/jobs", { name: "x", chains: [protein] });
+	expect(created.status).toBe(201);
+	expect(created.body.screening).toMatchObject({ provider: "unscreened" });
+	expect((await open.call("GET", "/api/info")).body.screening).toBe("unscreened");
+	await open.queue.close();
+});
+
+test("an explicit screening outage returns 503 without exposing provider details or queueing work", async () => {
+	const { store, queue, call } = screenedHandler({
+		provider: {
+			name: "example",
+			screen: async () => ({ allowed: false, unavailable: true, reason: "private diagnostic" }),
+		},
+	});
+	const response = await call("POST", "/api/jobs", { name: "x", chains: [protein] });
+	expect(response).toEqual({ status: 503, body: { error: SCREENING_FAILED } });
+	expect(store.list()).toEqual([]);
+	await queue.close();
+});
+
+test("sends sequences to the provider, records its reference, and screens retries again", async () => {
+	const seen: ScreeningRequest[] = [];
+	let allow = true;
+	const provider: ScreeningProvider = {
+		name: "example",
+		screen: async (request) => {
+			seen.push(request);
+			return allow ? { allowed: true, provider: "example", reference: `ref-${seen.length}` } : { allowed: false, reason: "Sequence of concern." };
+		},
+	};
+	const { store, queue, call } = screenedHandler({ provider });
+	const created = await call("POST", "/api/jobs", { name: "x", chains: [protein, dna] });
+	expect(created.status).toBe(201);
+	expect(created.body.screening).toMatchObject({ provider: "example", reference: "ref-1" });
+	expect(seen[0]).toEqual({
+		kind: "fold",
+		sequences: [
+			{ id: "A", type: "protein", sequence: "MGREEPLNHV" },
+			{ id: "B", type: "dna", sequence: "ACGT" },
+		],
+	});
+	expect((await call("GET", "/api/info")).body.screening).toBe("provider");
+
+	await call("POST", `/api/jobs/${created.body.id}/cancel`);
+	allow = false;
+	const retried = await call("POST", `/api/jobs/${created.body.id}/retry`);
+	expect(retried).toEqual({ status: 403, body: { error: "Sequence of concern." } });
+	expect(store.get(created.body.id)?.status).toBe("cancelled");
+	const refused = await call("POST", "/api/jobs", { name: "y", chains: [protein] });
+	expect(refused.status).toBe(403);
+	expect(store.list()).toHaveLength(1);
+	await queue.close();
+});
+
+test("screens edited chains, requeued jobs and queued jobs without a record, and leaves a refused job unchanged", async () => {
+	let allow = true;
+	let calls = 0;
+	const provider: ScreeningProvider = {
+		name: "example",
+		screen: async () => {
+			calls += 1;
+			return allow ? { allowed: true, provider: "example", reference: `ref-${calls}` } : { allowed: false, reason: "Sequence of concern." };
+		},
+	};
+	const { store, queue, call } = screenedHandler({ provider });
+	const running = (await call("POST", "/api/jobs", { name: "first", chains: [dna] })).body.id;
+	const id = (await call("POST", "/api/jobs", { name: "x", chains: [dna] })).body.id;
+	expect(store.get(id)?.status).toBe("queued");
+
+	expect((await call("PATCH", `/api/jobs/${id}`, { name: "renamed" })).body.screening).toMatchObject({ reference: "ref-2" });
+	expect(calls).toBe(2);
+
+	allow = false;
+	expect(await call("PATCH", `/api/jobs/${id}`, { chains: [protein] })).toEqual({ status: 403, body: { error: "Sequence of concern." } });
+	expect(store.get(id)).toMatchObject({ status: "queued", name: "renamed", chains: [dna], screening: { reference: "ref-2" } });
+
+	allow = true;
+	store.update(id, { screening: undefined });
+	expect((await call("PATCH", `/api/jobs/${id}`, { name: "legacy" })).body.screening).toMatchObject({ reference: "ref-4" });
+
+	allow = false;
+	await call("POST", `/api/jobs/${running}/cancel`);
+	expect(await call("PATCH", `/api/jobs/${running}`, {})).toEqual({ status: 403, body: { error: "Sequence of concern." } });
+	expect(store.get(running)?.status).toBe("cancelled");
+	allow = true;
+	const requeued = await call("PATCH", `/api/jobs/${running}`, {});
+	expect(requeued.status).toBe(200);
+	expect(requeued.body.screening).toMatchObject({ reference: "ref-6" });
+
+	await queue.close();
 });

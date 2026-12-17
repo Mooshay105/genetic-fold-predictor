@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
 import { BoltzRunResult, Runner } from "./boltz";
-import { JobQueue } from "./queue";
+import { JobQueue, UNSCREENED_JOB } from "./queue";
 import { JobStore } from "./store";
 
 const chains: JobChain[] = [{ id: "A", type: "protein", sequence: "MGREE" }];
@@ -325,4 +325,21 @@ test("records server version, engine package and weight pins in provenance, and 
 	for (const key of ["serverVersion", "enginePackage", "modelRevision", "weightsSha256"]) expect(bare).not.toHaveProperty(key);
 	const numeric = await run(5, {});
 	expect(numeric).not.toHaveProperty("serverVersion");
+});
+
+test("fails queued jobs without a screening record when screening is required", async () => {
+	const store = new JobStore(mkdtempSync(join(dir, "store-")));
+	const seen: string[] = [];
+	const queue = new JobQueue(store, async (id) => {
+		seen.push(id);
+		return "data_a";
+	}, () => {}, { requireScreening: true });
+	const legacy = store.create("legacy", chains);
+	const screened = store.create("new", chains, { screening: { provider: "unscreened", at: new Date().toISOString() } });
+	queue.wake();
+	await queue.idle();
+	await queue.idle();
+	expect(store.get(legacy.id)).toMatchObject({ status: "failed", error: UNSCREENED_JOB });
+	expect(store.get(screened.id)?.status).toBe("done");
+	expect(seen).toEqual([screened.id]);
 });

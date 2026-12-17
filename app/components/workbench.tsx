@@ -332,6 +332,16 @@ export function Workbench({
 							</button>
 						</div>
 						{p.model === "alphafold3" && <p className="text-xs text-amber-300">{AF3_WARNING}</p>}
+						{p.server.info?.screening === "unscreened" && (
+							<p className="text-xs text-amber-300">
+								Biosecurity screening is off on this fold-server: its operator set FOLD_SERVER_ALLOW_UNSCREENED, so jobs are not checked before they run. This is meant for personal and offline servers only.
+							</p>
+						)}
+						{p.server.info?.screening === "required" && (
+							<p className="text-xs text-amber-300">
+								This fold-server has no biosecurity screening provider, so it refuses every job. Ask its operator to configure one.
+							</p>
+						)}
 					</div>
 				</aside>
 

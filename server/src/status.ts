@@ -4,6 +4,7 @@ import type { JobProgress } from "../../utils/types";
 import type { EngineAvailability } from "./engines";
 import type { LogLine } from "./log";
 import type { SystemStats } from "./system";
+import type { AuditSummary } from "./audit";
 import type { Channel, Emergency, UpdateCheck } from "./update";
 
 /** One job as the admin status shows it, without its sequences. */
@@ -87,6 +88,8 @@ export type ServerStatus = {
 	emergencyUpdates: boolean;
 	/** The update in progress or last tried, or null when none has been started. */
 	update: UpdateStatus | null;
+	/** The screening refusal log, absent on servers older than the log. */
+	audit?: AuditSummary;
 };
 
 /** Where an update has got to. */

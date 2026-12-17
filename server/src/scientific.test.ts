@@ -131,7 +131,7 @@ test("HTTP API supports multi-user owner tagging, cancel, retry, and ZIP archive
 		{ workers: ["0"] },
 	);
 
-	const handle = createHandler({
+	const handle = createHandler({ screening: { allowUnscreened: true },
 		store,
 		queue,
 		token: TOKEN,

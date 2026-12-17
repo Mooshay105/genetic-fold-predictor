@@ -227,7 +227,7 @@ test("purgeExpired reports files it could not remove after the records are saved
 		throw new Error("permission denied");
 	};
 
-	expect(() => store.purgeExpired(now)).toThrow("Could not remove the files of 1 expired jobs.");
+	expect(() => store.purgeExpired(now)).toThrow("Could not remove the files of 1 expired job.");
 	expect(store.get(job.id)).toBeUndefined();
 	expect(new JobStore(dir).get(job.id)).toBeUndefined();
 });

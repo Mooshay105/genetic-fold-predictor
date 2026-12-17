@@ -4,7 +4,7 @@ import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
 import { ServerInfo, parseServerLink } from "@/utils/fold-server-api";
-import { checkServerUpdate, getServerInfo, getServerStatus, startServerUpdate } from "@/utils/fold-server-client";
+import { checkServerUpdate, getServerInfo, getServerStatus, setServerAudit, startServerUpdate } from "@/utils/fold-server-client";
 import { LOCAL_ENGINES, MODEL_LABELS } from "@/utils/models";
 import { OrgServerList, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } from "@/utils/org-server-actions";
 import { MAX_SERVER_NAME_LENGTH, OrgServer } from "@/utils/org-servers";
@@ -113,6 +113,14 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 		setBusy(false);
 	};
 
+	const toggleAudit = async (enabled: boolean) => {
+		if (!enabled && !window.confirm(`Stop recording refused jobs on ${server.name}? Existing entries stay until they expire.`)) return;
+		setBusy(true);
+		const result = await withConnection((connection) => setServerAudit(connection, enabled));
+		if (result && status) setStatus({ ...status, audit: result });
+		setBusy(false);
+	};
+
 	const updating = status?.update && ["installing", "waiting", "restarting"].includes(status.update.phase);
 
 	return (
@@ -212,6 +220,44 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 							</tbody>
 						</table>
 					</div>
+
+					{status.audit && (
+						<details>
+							<summary className="cursor-pointer">
+								Screening refusals ({status.audit.enabled ? `${status.audit.entries.length} recent` : "not recorded"})
+							</summary>
+							<div className="flex flex-col gap-2 pt-2">
+								<label className="flex flex-row items-center gap-2">
+									<input type="checkbox" checked={status.audit.enabled} disabled={busy} onChange={(event) => toggleAudit(event.target.checked)} />
+									Record refused jobs (time, who asked, provider and outcome; never sequences). Entries are kept for {status.audit.retentionDays} days.
+								</label>
+								{status.audit.entries.length > 0 && (
+									<div className={`${s.table} overflow-x-auto`}>
+										<table className="w-full text-sm">
+											<thead>
+												<tr className="text-left">
+													<th className="px-2 py-1">When</th>
+													<th className="px-2 py-1">Who</th>
+													<th className="px-2 py-1">Outcome</th>
+													<th className="px-2 py-1">Provider</th>
+												</tr>
+											</thead>
+											<tbody>
+												{status.audit.entries.map((entry, index) => (
+													<tr key={`${entry.at}-${index}`}>
+														<td className="px-2 py-1 whitespace-nowrap">{new Date(entry.at).toLocaleString()}</td>
+														<td className="px-2 py-1 [overflow-wrap:anywhere]">{entry.requester ?? "-"}</td>
+														<td className="px-2 py-1">{entry.outcome === "unavailable" ? "Provider unavailable" : "Refused"}</td>
+														<td className="px-2 py-1">{entry.provider ?? "none configured"}</td>
+													</tr>
+												))}
+											</tbody>
+										</table>
+									</div>
+								)}
+							</div>
+						</details>
+					)}
 
 					<details>
 						<summary className="cursor-pointer">Log ({status.log.length} lines)</summary>

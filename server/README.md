@@ -230,6 +230,29 @@ names, sequences, structures or engine output. `fold-server engines warmup` fold
 public test protein and prints the engine's output and errors as they come, on purpose, to
 help debug installs and show weight downloads.
 
+### Job screening
+
+fold-server checks every new or retried job with a screening hook before it is queued
+(`utils/biosecurity.ts`). No screening provider is built in yet, so by default every job
+is refused with a message saying so. Set `FOLD_SERVER_ALLOW_UNSCREENED=1` to accept jobs
+without screening. The authenticated `/api/info` response reports the mode as
+`screening`: `required`, `unscreened` or `provider`. Editing a job's chains, requeueing it,
+or editing a queued job that has no screening record screens it again. A job that was queued
+before screening was added, and has no record, fails with a message asking you to retry it.
+
+A refusal answers 403. When the provider fails or gives no usable answer, the job is refused
+with 503 so the person can try again later. Screening may only be turned off on personal and
+offline servers, and the workbench shows a notice while it is off. On servers hosted for
+customers set `FOLD_SERVER_HOSTED=1`: fold-server then refuses to start with
+`FOLD_SERVER_ALLOW_UNSCREENED` set.
+
+fold-server keeps a log of refused jobs in `audit.jsonl` in the data directory. Each entry
+holds only the time, the job kind, the outcome (`refused` or `unavailable`), the provider, who
+asked (a Clerk user ID, a per-user token name, or `cli`), the owner scope and, for edits and
+retries, the job ID. It never holds sequences, job names or the provider's message. Entries
+expire after 30 days by default, or after the configured `--retention-days` period. Admins see the log in
+Settings > Fold servers and can turn it off there; the choice is saved in `config.json`.
+
 ### Disk encryption
 
 fold-server does not encrypt its data itself. Sequences, results and tokens sit in plain
