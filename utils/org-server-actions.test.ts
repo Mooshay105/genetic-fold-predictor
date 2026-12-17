@@ -217,3 +217,55 @@ test("only explicitly non-commercial organizations receive AlphaFold 3 permits",
 	metadata.commercial = true;
 	expect((await authorizeJob("s1", instance, "alphafold3")).ok).toBe(false);
 });
+
+test("hosted allowances use only the current organization and fail closed", async () => {
+	const { currentHostedPlan, reservePlanSlot } = await import("./hosted-plan");
+	const permit = { orgId: "org_1", permitId: "one" };
+	const reserve = mock(async () => true);
+	session = { userId: null };
+	expect((await currentHostedPlan()).plan).toBe("signed-out");
+	session = { userId: "member" };
+	expect((await currentHostedPlan()).plan).toBe("select-org");
+	session.orgId = permit.orgId;
+	Object.assign(session, { has: ({ plan }: { plan: string }) => plan === "user:pro" });
+	expect(await reservePlanSlot(permit, reserve)).toMatchObject({ ok: false, message: expect.stringContaining("Choose a plan") });
+	expect((await authorizeJob("s1", crypto.randomUUID())).ok).toBe(true);
+	Object.assign(session, { has: ({ plan }: { plan: string }) => plan === "org:pro" });
+	expect(await reservePlanSlot({ ...permit, orgId: "another" }, reserve)).toMatchObject({ ok: false });
+	expect(reserve).not.toHaveBeenCalled();
+	expect(await reservePlanSlot(permit, reserve)).toEqual({ ok: true });
+	expect(reserve).toHaveBeenCalledWith(permit, 20);
+	metadata.hostedPlan = "enterprise";
+	for (const value of [undefined, "5", 0, -1, 1.5, Infinity]) {
+		metadata.hostedWeeklyLimit = value;
+		expect((await currentHostedPlan()).plan).toBe("unavailable");
+	}
+	metadata.hostedWeeklyLimit = 72;
+	expect(await currentHostedPlan()).toEqual({ plan: "enterprise", orgId: "org_1", limit: 72 });
+	expect(await reservePlanSlot(permit, reserve)).toEqual({ ok: true });
+	expect(reserve).toHaveBeenCalledWith(permit, 72);
+	expect(await reservePlanSlot(permit, async () => false)).toMatchObject({ ok: false });
+	expect(await reservePlanSlot(permit, async () => { throw new Error("private"); })).toEqual({
+		ok: false, message: "We can’t check usage right now. Please try again later or contact support.",
+	});
+	failing = true;
+	expect((await currentHostedPlan()).plan).toBe("unavailable");
+});
+
+test("settings preview exposes only the active plan and never returns private metadata", async () => {
+	const original = process.env.HOSTED_PLAN_PREVIEW;
+	try {
+		delete process.env.HOSTED_PLAN_PREVIEW;
+		metadata.hostedPlan = "enterprise";
+		metadata.hostedWeeklyLimit = 42;
+		const ordinary = await listOrgServers();
+		expect(ordinary.ok && ordinary.value.hostedPlan).toBeUndefined();
+		process.env.HOSTED_PLAN_PREVIEW = "1";
+		const preview = await listOrgServers();
+		expect(preview.ok && preview.value.hostedPlan).toEqual({ plan: "enterprise", orgId: "org_1", limit: 42 });
+		expect(JSON.stringify(preview)).not.toContain(TOKEN);
+	} finally {
+		if (original === undefined) delete process.env.HOSTED_PLAN_PREVIEW;
+		else process.env.HOSTED_PLAN_PREVIEW = original;
+	}
+});

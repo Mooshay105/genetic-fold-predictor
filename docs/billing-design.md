@@ -19,7 +19,22 @@ changes model eligibility or screening requirements.
 Resolve hosted server identity and the active organization on the server. Read
 Enterprise limits only from administrator-controlled Clerk organization metadata.
 Keep plan allowances separate from API rate limits and local queue caps.
-Clerk Billing is the intended provider. Its exact entitlement API is UNVERIFIED.
+[Clerk organization billing](https://clerk.com/docs/nextjs/guides/billing/for-b2b)
+supports server-side plan checks. The installed SDK accepts an explicit organization
+scope. Use `session.has({ plan: "org:pro" })` to exclude personal subscriptions.
+The live plan slug and production configuration are UNVERIFIED.
+[Clerk currently supports USD only](https://clerk.com/docs/guides/billing/overview).
+
+For negotiated contracts, the proposed private organization fields are
+`hostedPlan` (exactly `enterprise`) and `hostedWeeklyLimit` (positive integer).
+Only the service operator should manage these. A malformed Enterprise limit
+denies access. Membership, payment and model eligibility remain separate.
+
+Set `HOSTED_PLAN_PREVIEW=1` for an informational panel in organization server
+settings. The preview cannot grant access. A future trusted hosted endpoint must
+resolve the destination on the server, call `reservePlanSlot` with a fresh permit
+and the #54 ledger, and verify screening independently before work starts.
+No existing self-hosted ticket calls this helper.
 
 Reserve usage atomically before issuing a one-use permit. Use a unique reservation
 ID and trusted job events to reconcile submissions, expired permits and server
@@ -43,3 +58,11 @@ Cover no-plan guidance, the twentieth and twenty-first jobs, simultaneous reques
 for the final slot, the exact seven-day boundary, server fault reconciliation,
 duplicate events, organization switching, missing Enterprise limits, and customer-run
 servers. Verify a storage outage cannot issue a hosted permit.
+
+## 5. Cost check before committing to the price
+
+The proposed Pro allowance averages about 87 predictions per month at full use
+(20 × 365 ÷ 7 ÷ 12). At $20 monthly that leaves roughly $0.23 gross per prediction
+before tax, payment fees, idle capacity, storage, screening, support and refunds.
+Check measured runtime and the full provider invoice before deciding whether the
+allowance is sustainable. Actual costs and margins are UNVERIFIED.
