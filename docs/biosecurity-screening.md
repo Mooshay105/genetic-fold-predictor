@@ -184,24 +184,17 @@ If the job changes during a check, discard the stale decision. Dispatch requires
 valid record matching the active provider. An old opt-out cannot authorize work on
 a server that now requires screening.
 
-### Site-side design actions (`FEATURE_DESIGN`)
+### Site-side design actions
 
-- `utils/biosecurity.ts`: `siteScreeningPolicy(env)` builds the `ScreeningPolicy` for
-  the Next.js site (currently only `BIOSECURITY_ALLOW_UNSCREENED`).
-- `utils/design-actions.ts`: `screenDesign(userId)` calls
-  `screenJob({ kind: "design", sequences: [], requester: userId }, siteScreeningPolicy())`
-  after input validation in `runRfdiffusion`, `runProteinMpnn` and `runRfd4Proteina`.
+Design remains hidden. With the feature flag enabled, valid requests still return
+503 because the site lacks verified input coverage and a provider. The personal
+server opt-out does not apply to design. The guard requires a server-derived set
+of unique non-empty chain records matching the expected count, and records only
+refusal metadata. Policy refusals return 403 and incomplete reviews return 503.
 
-Two constraints apply here:
-
-1. The site runs on Vercel serverless functions with no persistent multi-gigabyte
-   local databases, so site-side screening needs a hosted API (commercial API or a
-   managed `synthclient` service) rather than a local CLI database.
-2. `screenDesign` currently passes `sequences: []` because RFdiffusion, ProteinMPNN
-   and RFD4-Proteina accept PDB/mmCIF coordinates and contigs rather than plain
-   sequence strings. Before a design provider is enabled, the site must decide whether
-   to extract chain sequences from `inputPdb` / `inputCif` before running design,
-   screen generated output sequences before returning them, or both.
+Before enabling design, connect a vetted source of complete coverage for each input
+and output, enforce the output guard before returning any data, and review the log
+destination and retention. No design engine or output path is connected yet.
 
 ## 3. Privacy
 

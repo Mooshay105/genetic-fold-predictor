@@ -1,5 +1,4 @@
 import { mock, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { NO_SCREENING_PROVIDER } from "./biosecurity";
 import { mmcifToPdb, parseMpnnFasta } from "./bio-formats";
 const unexpectedClerkCall = async () => {
 	throw new Error("Unexpected Clerk account lookup in design test");
@@ -88,16 +87,16 @@ describe("design actions", () => {
 
 	test("refuse valid input while no biosecurity screening provider is configured", async () => {
 		delete process.env.BIOSECURITY_ALLOW_UNSCREENED;
-		const blocked = { ok: false, status: 403, message: NO_SCREENING_PROVIDER };
+		const blocked = { ok: false, status: 503 };
 		expect(await runRfdiffusion({ contigs: "80-120" })).toMatchObject(blocked);
 		expect(await runProteinMpnn({ inputPdb: "ATOM 1 CA ALA A 1\nEND\n" })).toMatchObject(blocked);
 		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_in\n_atom_site.id\n" })).toMatchObject(blocked);
 		expect(fetchCalls).toBe(0);
 	});
 
-	test("say no provider is configured for valid input when the flag is on, without any network call", async () => {
+	test("reject unscreened design even when the old opt-out is set", async () => {
 		process.env.BIOSECURITY_ALLOW_UNSCREENED = "1";
-		const none = { ok: false, status: 501 };
+		const none = { ok: false, status: 503 };
 		expect(await runRfdiffusion({ contigs: "80-120", hotspotRes: ["A50"], diffusionSteps: 40 })).toMatchObject(none);
 		expect(await runProteinMpnn({ inputPdb: "ATOM 1 CA ALA A 1\nEND\n", numSeqPerTarget: 2, samplingTemp: 0.2 })).toMatchObject(none);
 		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_in\n_atom_site.id\n", numReplicates: 2 })).toMatchObject(none);

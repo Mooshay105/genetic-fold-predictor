@@ -166,13 +166,3 @@ export async function screenJob(request: ScreeningRequest, policy: ScreeningPoli
 export function refusalStatus(decision: { unavailable?: true }): 403 | 503 {
 	return decision.unavailable ? 503 : 403;
 }
-
-/**
- * Builds the site's screening policy for design jobs. No provider is wired up yet, so design jobs
- * are refused unless `BIOSECURITY_ALLOW_UNSCREENED` turns screening off.
- * @param env The environment, `process.env` by default.
- * @returns The policy to pass to `screenJob`.
- */
-export function siteScreeningPolicy(env: Record<string, string | undefined> = process.env): ScreeningPolicy {
-	return { allowUnscreened: parseAllowUnscreened(env.BIOSECURITY_ALLOW_UNSCREENED) };
-}

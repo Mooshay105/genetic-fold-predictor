@@ -12,7 +12,6 @@ import {
 	screenJob,
 	screeningMode,
 	screeningSequences,
-	siteScreeningPolicy,
 } from "./biosecurity";
 
 const request: ScreeningRequest = { kind: "fold", sequences: [{ id: "A", type: "protein", sequence: "MKTAYIAK" }], requester: "user_1" };
@@ -91,12 +90,6 @@ test("screeningMode describes the policy", () => {
 	expect(screeningMode({})).toBe("required");
 	expect(screeningMode({ allowUnscreened: true })).toBe("unscreened");
 	expect(screeningMode({ provider: provider(async () => ({ allowed: true, provider: "x" })) })).toBe("provider");
-});
-
-test("siteScreeningPolicy fails closed unless BIOSECURITY_ALLOW_UNSCREENED is set", () => {
-	expect(siteScreeningPolicy({})).toEqual({ allowUnscreened: false });
-	expect(siteScreeningPolicy({ BIOSECURITY_ALLOW_UNSCREENED: "1" })).toEqual({ allowUnscreened: true });
-	expect(siteScreeningPolicy({ BIOSECURITY_ALLOW_UNSCREENED: "0" })).toEqual({ allowUnscreened: false });
 });
 
 test("an unresponsive provider is cancelled and cannot clear work after the deadline", async () => {
