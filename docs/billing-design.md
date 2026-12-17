@@ -1,7 +1,7 @@
 # Hosted plans
 
-The local sandbox supports test checkout and a fixed demonstration charge.
-There is no live payment collection or hosted compute. The site connects to
+Stripe checkout, the customer portal and a test usage sample work in test mode.
+Live payments stay off until `STRIPE_LIVE_PAYMENTS=1` is set. There is no hosted compute yet. The site connects to
 customer-run fold-servers.
 
 ## 1. Product decisions
@@ -31,58 +31,36 @@ for information only. Convert USD through the euro using one dated snapshot.
 Allow visitors to change the display currency. When the rate or region is unknown,
 show the explicit USD amount. Never send visitor or job data to the ECB.
 
-Clerk handles identity and organization membership. The local sandbox uses
-[Stripe Billing](https://docs.stripe.com/billing/subscriptions/quantities)
-for the fixed fee and metered usage. A sandbox subscription never grants access
-to hosted compute. A future live integration must verify subscriptions against
-the active organization on the server. A Clerk plan claim cannot grant Pro.
-The optional settings preview (`HOSTED_PLAN_PREVIEW=1`) grants no access.
+Clerk handles identity and organization membership. [Stripe Billing](https://docs.stripe.com/billing/subscriptions/quantities)
+handles the fixed fee and metered usage. A subscription never grants access to
+hosted compute yet. The server reads the subscription straight from Stripe on
+each billing check, for the active organization only. A Clerk plan claim cannot
+grant Pro. The optional settings preview (`HOSTED_PLAN_PREVIEW=1`) grants no access.
 Users without a plan should see “Choose a plan” for hosted jobs and retain access
 to their own servers and results.
 
-### Local Stripe sandbox
+### Stripe setup
 
-1. Use a development Clerk instance and a test organization you administer.
-   Run `bun run dev:stripe` in an interactive Bash-compatible environment.
-   The launcher prompts with input hidden and passes the Stripe test key to the
-   local development process. Keep the key out of chat, source files and command
-   arguments. Stop the process with Ctrl+C when finished.
-2. Open [the workbench](http://localhost:3000/app) and select the test organization.
-   In Settings under Fold servers, choose **Test Pro billing in the Stripe sandbox**.
-   The page is also available at [local billing](http://localhost:3000/app/billing).
-3. Check the organization name and choose **Open test checkout**. Use only
-   [Stripe test details](https://docs.stripe.com/testing). This creates a dedicated
-   test customer, separate from the earlier manual Dashboard exercise. Stripe
-   receives the organization ID. Clerk stores only the resulting customer ID
-   in the organization's private `pfpStripeSandboxCustomerId` field for this link.
-4. After returning, refresh billing status if needed. The server reads the
-   subscription directly from Stripe. Both monthly USD prices must match and the
-   subscription must be active. URL parameters cannot activate a subscription.
-5. Choose **Simulate USD 1.50 usage**. This sends 150 final cents to the
-   `pfp_prediction_cents` meter. Repeated requests use the same identifier and
-   idempotency key for that subscription and UTC day. Check the upcoming invoice
-   after processing. With only one sample, expect USD 11.50 before tax.
+[Stripe setup](stripe-setup.md) lists the Dashboard steps and environment
+variables. The same code runs in test and live mode; the key's prefix picks the
+mode. Test keys work locally and on preview deployments and are refused in
+production. Live keys work only in production with `STRIPE_LIVE_PAYMENTS=1`.
+Each mode keeps its own customer link in the organization's private metadata
+(`pfpStripeSandboxCustomerId` for test, `pfpStripeCustomerId` for live).
 
-The server uses Stripe REST API version `2026-11-18.endive` and the two Vecklab
-Development price IDs in `utils/stripe-sandbox.ts`. It needs test access to read
-and create customers and Checkout Sessions, read subscriptions and create billing
-meter events. A restricted sandbox key is preferable. The key stays server-side.
-No publishable Stripe key, browser payment library or webhook endpoint is needed
-for this local exercise.
-
-The local launcher enables `STRIPE_SANDBOX_ENABLED` and provides
-`STRIPE_SANDBOX_SECRET_KEY` and `STRIPE_SANDBOX_ORIGIN` for this process only.
-The sandbox refuses live Stripe credentials, production builds and Vercel.
-Only organization admins can act. Enterprise contracts bypass this exercise.
+Only organization admins can act. Enterprise contracts bypass self-serve billing.
 A failed or ambiguous subscription lookup blocks checkout and usage reporting.
-Check the sandbox Dashboard before retrying. The customer binding is specific
-to one Stripe sandbox. Changing accounts requires a new test organization or
-a reviewed reset of the private mapping.
+Admins manage cards, invoices and cancellation in Stripe's customer portal.
+Failed payments show as inactive (`past_due` or `unpaid`); Stripe's own retry
+and email settings handle dunning. No webhook is needed because every check asks
+Stripe directly.
 
-The sample is entirely synthetic. There is no production subscription sync,
-automatic metering, customer portal, payment recovery or refund automation.
-Cancel test subscriptions in the sandbox Dashboard. Keep all hosted access
-disabled until the safeguards below are complete.
+The **Simulate USD 1.50 usage** button exists only in test mode. There is no
+automatic metering of hosted jobs, because there are no hosted servers yet.
+`recordUsage` in `utils/stripe-billing.ts` is ready for it: send the billed
+cents, markup included, with the job permit as the identifier so a retry is
+never billed twice. Keep all hosted access disabled until the safeguards below
+are complete.
 
 ## 3. Assumptions and open decisions
 

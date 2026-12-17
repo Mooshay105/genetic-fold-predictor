@@ -443,8 +443,10 @@ export function OrgServersPanel() {
 				<p className={s.muted}>Loading...</p>
 			) : (
 				<>
-					{current.sandboxBilling && (
-						<a href="/app/billing" className="self-start underline">Test Pro billing in the Stripe sandbox</a>
+					{current.billing && (
+						<a href="/app/billing" className="self-start underline">
+							{current.billing === "test" ? "Billing (Stripe test mode)" : "Billing"}
+						</a>
 					)}
 					{current.hostedPlan && (
 						<section className={s.box}>

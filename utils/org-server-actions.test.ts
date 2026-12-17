@@ -313,18 +313,19 @@ test("settings preview exposes only the active plan and never returns private me
 	}
 });
 
-const { startSandboxCheckout, sandboxStatus, sendSandboxSample } = await import("./sandbox-actions");
-const { sandboxEnabled } = await import("./stripe-sandbox");
+const { billingStatus, openBillingPortal, sendUsageSample, startCheckout } = await import("./billing-actions");
+const { billingConfig } = await import("./stripe-billing");
 
-describe("local Stripe sandbox", () => {
+describe("Stripe billing", () => {
 	const org = "org_1";
 	const customer = { id: "cus_test1", livemode: false, metadata: { pfp_clerk_org: org } };
 	const checkout = {
 		id: "cs_test_checkout1", customer: customer.id, client_reference_id: org, livemode: false,
 		mode: "subscription", status: "open", url: "https://checkout.stripe.com/c/pay/cs_test_checkout1#test",
 	};
-	const pro = "price_1UnccPLjqpwoUGt3m8DRZP2J";
-	const usage = "price_1UnchWLjqpwoUGt3M9b543UY";
+	const portal = { customer: customer.id, livemode: false, url: "https://billing.stripe.com/p/session/test_1" };
+	const pro = "price_pro1";
+	const usage = "price_usage1";
 	const item = (id: string, unit_amount: number, usage_type: string) => ({
 		price: { id, unit_amount, livemode: false, currency: "usd", recurring: { interval: "month", interval_count: 1, usage_type } },
 	});
@@ -336,13 +337,14 @@ describe("local Stripe sandbox", () => {
 	};
 	const empty = { has_more: false, data: [] };
 	const subscriptions = { has_more: false, data: [sub] };
-	const config = {
-		STRIPE_SANDBOX_ENABLED: "1",
-		STRIPE_SANDBOX_SECRET_KEY: "rk_test_fixture",
-		NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_fixture",
-		STRIPE_SANDBOX_ORIGIN: "http://localhost:3000",
-		NODE_ENV: "test",
-		VERCEL: "",
+	const config: Record<string, string> = {
+		STRIPE_SECRET_KEY: "rk_test_fixture",
+		STRIPE_PRO_PRICE_ID: pro,
+		STRIPE_USAGE_PRICE_ID: usage,
+		STRIPE_RETURN_ORIGIN: "http://localhost:3000",
+		STRIPE_USAGE_METER: "",
+		STRIPE_LIVE_PAYMENTS: "",
+		VERCEL_ENV: "",
 	};
 	const previous = new Map(Object.keys(config).map((key) => [key, process.env[key]]));
 	const realFetch = globalThis.fetch;
@@ -374,25 +376,40 @@ describe("local Stripe sandbox", () => {
 		}
 	});
 
-	test("disabled by default, in production, on Vercel and for live credentials", async () => {
-		expect(sandboxEnabled({})).toBe(false);
-		expect(sandboxEnabled(config)).toBe(true);
+	test("reads test and live settings and refuses unsafe combinations", () => {
+		expect(billingConfig({})).toBeNull();
+		expect(billingConfig(config)).toMatchObject({ mode: "test", pro, usage, meter: "pfp_prediction_cents" });
+		expect(billingConfig({ ...config, STRIPE_RETURN_ORIGIN: "", NEXT_PUBLIC_SITE_URL: "https://beta.example.org" })?.origin.href)
+			.toBe("https://beta.example.org/");
+		expect(billingConfig({ ...config, VERCEL_ENV: "preview", STRIPE_USAGE_METER: "custom_meter" })?.meter).toBe("custom_meter");
+		const live = { ...config, STRIPE_SECRET_KEY: "sk_live_fixture", STRIPE_RETURN_ORIGIN: "https://example.org" };
+		expect(billingConfig({ ...live, VERCEL_ENV: "production", STRIPE_LIVE_PAYMENTS: "1" })?.mode).toBe("live");
 		for (const patch of [
-			{ NODE_ENV: "production" }, { VERCEL: "1" }, { STRIPE_SANDBOX_ENABLED: "0" },
-			{ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_fixture" }, { STRIPE_SANDBOX_SECRET_KEY: "sk_live_fixture" },
-			{ STRIPE_SANDBOX_SECRET_KEY: "" },
-		]) {
+			{ STRIPE_SECRET_KEY: "" }, { STRIPE_SECRET_KEY: "pk_test_fixture" }, { STRIPE_SECRET_KEY: "sk_test_bad key" },
+			{ STRIPE_PRO_PRICE_ID: "" }, { STRIPE_USAGE_PRICE_ID: "prod_1" }, { STRIPE_USAGE_PRICE_ID: pro },
+			{ STRIPE_USAGE_METER: "Bad Meter" }, { VERCEL_ENV: "production" },
+			{ STRIPE_RETURN_ORIGIN: "http://example.org" }, { STRIPE_RETURN_ORIGIN: "https://user:pw@example.org" },
+			{ STRIPE_RETURN_ORIGIN: "not a url" },
+		]) expect(billingConfig({ ...config, ...patch })).toBeNull();
+		for (const patch of [{}, { VERCEL_ENV: "production" }, { STRIPE_LIVE_PAYMENTS: "1" }, { VERCEL_ENV: "preview", STRIPE_LIVE_PAYMENTS: "1" }]) {
+			expect(billingConfig({ ...live, ...patch })).toBeNull();
+		}
+	});
+
+	test("every action stays off without a valid configuration", async () => {
+		for (const patch of [{ STRIPE_SECRET_KEY: "" }, { VERCEL_ENV: "production" }, { STRIPE_SECRET_KEY: "sk_live_fixture" }]) {
 			Object.assign(process.env, config, patch);
-			expect((await startSandboxCheckout(org)).ok).toBe(false);
-			expect((await sandboxStatus(org)).ok).toBe(false);
-			expect((await sendSandboxSample(org)).ok).toBe(false);
+			expect((await startCheckout(org)).ok).toBe(false);
+			expect((await billingStatus(org)).ok).toBe(false);
+			expect((await openBillingPortal(org)).ok).toBe(false);
+			expect((await sendUsageSample(org)).ok).toBe(false);
 		}
 		expect(calls).toHaveLength(0);
 		expect(writes).toHaveLength(0);
 	});
 
 	test("checks organization, role, sign-in and Enterprise status on every action", async () => {
-		expect(await listOrgServers()).toMatchObject({ ok: true, value: { sandboxBilling: true } });
+		expect(await listOrgServers()).toMatchObject({ ok: true, value: { billing: "test" } });
 		for (const candidate of [
 			{ userId: null }, { userId: "user", orgId: org, orgRole: "org:member" },
 			{ userId: "user", orgId: "another", orgRole: "org:admin" },
@@ -400,25 +417,28 @@ describe("local Stripe sandbox", () => {
 		]) {
 			session = candidate;
 			if (candidate.orgId === org && candidate.orgRole === "org:admin") metadata.hostedPlan = "enterprise";
-			expect((await startSandboxCheckout(org)).ok).toBe(false);
-			expect((await sandboxStatus(org)).ok).toBe(false);
-			expect((await sendSandboxSample(org)).ok).toBe(false);
+			expect((await startCheckout(org)).ok).toBe(false);
+			expect((await billingStatus(org)).ok).toBe(false);
+			expect((await openBillingPortal(org)).ok).toBe(false);
+			expect((await sendUsageSample(org)).ok).toBe(false);
 		}
 		expect(calls).toHaveLength(0);
 		expect(writes).toHaveLength(0);
 	});
 
-	test("reads never create customers and checkout binds both prices to a separate test customer", async () => {
-		expect(await sandboxStatus(org)).toEqual({ ok: true, name: "Lab", active: false });
-		expect((await sendSandboxSample(org)).ok).toBe(false);
+	test("reads never create customers and checkout binds both prices to the organization's customer", async () => {
+		expect(await billingStatus(org)).toEqual({ ok: true, name: "Lab", mode: "test", customer: false, status: null, active: false });
+		expect((await sendUsageSample(org)).ok).toBe(false);
+		expect((await openBillingPortal(org)).ok).toBe(false);
 		expect(calls).toHaveLength(0);
 		replies.push(customer, empty, empty, checkout);
-		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url: checkout.url });
+		expect(await startCheckout(org)).toEqual({ ok: true, url: checkout.url });
 		expect(writes).toEqual([{ orgId: org, privateMetadata: { pfpStripeSandboxCustomerId: customer.id } }]);
 		expect(calls.map((call) => [call.method, call.url.slice("https://api.stripe.com/v1".length)])).toEqual([
 			["POST", "/customers"], ["GET", "/checkout/sessions?customer=cus_test1&limit=1"],
 			["GET", "/subscriptions?customer=cus_test1&limit=2"], ["POST", "/checkout/sessions"],
 		]);
+		expect(calls[0].headers.get("Authorization")).toBe("Bearer rk_test_fixture");
 		expect(Object.fromEntries(calls[0].form)).toEqual({ "metadata[pfp_clerk_org]": org });
 		expect(Object.fromEntries(calls[3].form)).toEqual({
 			customer: customer.id, client_reference_id: org, mode: "subscription",
@@ -431,7 +451,7 @@ describe("local Stripe sandbox", () => {
 		expect(calls[3].headers.get("Idempotency-Key")).toBeTruthy();
 		expect(JSON.stringify(await listOrgServers())).not.toContain(customer.id);
 		replies.push(customer, { data: [checkout] }, empty);
-		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url: checkout.url });
+		expect(await startCheckout(org)).toEqual({ ok: true, url: checkout.url });
 		expect(calls.filter((call) => call.method === "POST")).toHaveLength(2);
 	});
 
@@ -439,8 +459,8 @@ describe("local Stripe sandbox", () => {
 		const url = "https://checkout.stripe.com/pay/opaque?test=1#fragment";
 		const session = { ...checkout, url };
 		replies.push(customer, empty, empty, session, customer, { data: [session] }, empty);
-		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url });
-		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url });
+		expect(await startCheckout(org)).toEqual({ ok: true, url });
+		expect(await startCheckout(org)).toEqual({ ok: true, url });
 		expect(calls.filter((call) => call.method === "POST")).toHaveLength(2);
 	});
 
@@ -452,46 +472,59 @@ describe("local Stripe sandbox", () => {
 			"blob:https://checkout.stripe.com/pay", "https://other.stripe.com/pay",
 		]) {
 			replies.push(customer, { data: [{ ...checkout, url }] }, empty);
-			expect(await startSandboxCheckout(org)).toEqual({
-				ok: false, message: "Checkout must use https://checkout.stripe.com. The redirect was blocked.",
+			expect(await startCheckout(org)).toEqual({
+				ok: false, message: "Stripe must use https://checkout.stripe.com. The redirect was blocked.",
 			});
 		}
 		expect(calls.every((call) => call.method === "GET")).toBe(true);
 	});
 
-	test("rejects cross-organization and live data, unsafe URLs and network failures", async () => {
+	test("rejects cross-organization and wrong-mode data and network failures", async () => {
 		metadata.pfpStripeSandboxCustomerId = customer.id;
 		for (const reply of [
 			{ ...customer, metadata: { pfp_clerk_org: "another" } }, { ...customer, livemode: true },
 			{ ...customer, id: "cus_other" },
 		]) {
 			replies.push(reply);
-			expect(await sandboxStatus(org)).toEqual({ ok: false, message: "Could not verify sandbox billing while verifying the Stripe customer. Check the test account and try again." });
+			expect(await billingStatus(org)).toEqual({ ok: false, message: "Could not verify billing while verifying the Stripe customer. Check the Stripe account and try again." });
 		}
 		for (const patch of [
 			{ url: "https://checkout.stripe.com.example.org/c/pay/cs_test_checkout1" }, { livemode: true },
 			{ customer: "cus_another" }, { client_reference_id: "another" }, { id: "cs_live_wrong" },
 		]) {
 			replies.push(customer, empty, empty, { ...checkout, ...patch });
-			expect((await startSandboxCheckout(org)).ok).toBe(false);
+			expect((await startCheckout(org)).ok).toBe(false);
 		}
-		process.env.STRIPE_SANDBOX_ORIGIN = "https://example.org";
+	});
+
+	test("live mode keeps a separate customer and refuses test objects and the usage sample", async () => {
+		Object.assign(process.env, {
+			STRIPE_SECRET_KEY: "rk_live_fixture", VERCEL_ENV: "production", STRIPE_LIVE_PAYMENTS: "1", STRIPE_RETURN_ORIGIN: "https://example.org",
+		});
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		expect(await billingStatus(org)).toEqual({ ok: true, name: "Lab", mode: "live", customer: false, status: null, active: false });
+		expect((await sendUsageSample(org)).ok).toBe(false);
 		replies.push(customer);
-		expect((await startSandboxCheckout(org)).ok).toBe(false);
-		expect((await sandboxStatus(org)).ok).toBe(false);
+		expect((await startCheckout(org)).ok).toBe(false);
+		const liveCustomer = { ...customer, id: "cus_live1", livemode: true };
+		const liveCheckout = { ...checkout, id: "cs_live_1", customer: liveCustomer.id, livemode: true };
+		replies.push(liveCustomer, empty, empty, liveCheckout);
+		expect(await startCheckout(org)).toEqual({ ok: true, url: liveCheckout.url });
+		expect(writes.at(-1)).toEqual({ orgId: org, privateMetadata: { pfpStripeCustomerId: liveCustomer.id } });
+		expect(calls.at(-1)?.form.get("success_url")).toBe("https://example.org/app/billing");
 	});
 
 	test("identifies key, permission and connection failures without leaking Stripe details", async () => {
 		replies.push(new Response("private diagnostic", { status: 401 }));
-		expect(await startSandboxCheckout(org)).toEqual({
-			ok: false, message: "Stripe returned 401 while creating the customer. Check that the sandbox key is valid.",
+		expect(await startCheckout(org)).toEqual({
+			ok: false, message: "Stripe returned 401 while creating the customer. Check that the Stripe key is valid.",
 		});
 		expect(writes).toHaveLength(0);
 		replies.push(customer, Response.json({ error: { message: "private diagnostic", param: "private field" } }, { status: 403 }));
-		expect(await startSandboxCheckout(org)).toEqual({
+		expect(await startCheckout(org)).toEqual({
 			ok: false, message: "Stripe returned 403 while checking existing checkouts. Check the restricted key’s permissions in Stripe.",
 		});
-		expect(await sandboxStatus(org)).toEqual({
+		expect(await billingStatus(org)).toEqual({
 			ok: false, message: "Could not reach Stripe while checking the customer. Try again shortly.",
 		});
 		expect(writes).toHaveLength(1);
@@ -503,7 +536,7 @@ describe("local Stripe sandbox", () => {
 			["private field", "See the failed request in Stripe Workbench."],
 		]) {
 			replies.push(customer, empty, empty, Response.json({ error: { param, message: "private diagnostic" } }, { status: 400 }));
-			expect(await startSandboxCheckout(org)).toEqual({
+			expect(await startCheckout(org)).toEqual({
 				ok: false, message: "Stripe returned 400 while creating Checkout. " + hint,
 			});
 		}
@@ -511,33 +544,50 @@ describe("local Stripe sandbox", () => {
 		expect(writes).toHaveLength(1);
 	});
 
-	test("never trusts a redirect, ambiguous subscriptions or an incorrect price pair", async () => {
+	test("shows failed payments as inactive and never trusts ambiguous subscriptions or wrong prices", async () => {
 		metadata.pfpStripeSandboxCustomerId = customer.id;
+		replies.push(customer, { has_more: false, data: [{ ...sub, status: "past_due" }] });
+		expect(await billingStatus(org)).toEqual({ ok: true, name: "Lab", mode: "test", customer: true, status: "past_due", active: false });
+		replies.push(customer, { has_more: false, data: [{ ...sub, status: "past_due" }] });
+		expect((await sendUsageSample(org)).ok).toBe(false);
 		for (const patch of [
-			{ status: "past_due" }, { livemode: true }, { metadata: {} }, { customer: "cus_other" },
+			{ livemode: true }, { metadata: {} }, { customer: "cus_other" },
 			{ items: { has_more: false, data: [licensed] } },
 			{ items: { has_more: false, data: [licensed, item(usage, 2, "metered")] } },
 			{ items: { has_more: false, data: [licensed, item("price_other", 1, "metered")] } },
 		]) {
 			replies.push(customer, { has_more: false, data: [{ ...sub, ...patch }] });
-			expect((await sendSandboxSample(org)).ok).toBe(false);
+			expect((await sendUsageSample(org)).ok).toBe(false);
 		}
 		replies.push(customer, { has_more: false, data: [sub, sub] });
-		expect((await sandboxStatus(org)).ok).toBe(false);
+		expect((await billingStatus(org)).ok).toBe(false);
 		replies.push(customer, empty, subscriptions);
-		expect((await startSandboxCheckout(org)).ok).toBe(false);
+		expect(await startCheckout(org)).toEqual({
+			ok: false, message: "This organization already has a subscription. Use Manage billing to change it.",
+		});
 		expect(calls.every((call) => call.method === "GET")).toBe(true);
 	});
 
-	test("active sandbox subscriptions accept only the fixed sample with a stable daily identifier", async () => {
+	test("opens the customer portal only on billing.stripe.com for the same customer", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		replies.push(customer, portal);
+		expect(await openBillingPortal(org)).toEqual({ ok: true, url: portal.url });
+		expect(Object.fromEntries(calls[1].form)).toEqual({ customer: customer.id, return_url: "http://localhost:3000/app/billing" });
+		for (const patch of [{ url: "https://checkout.stripe.com/p/1" }, { customer: "cus_other" }, { livemode: true }]) {
+			replies.push(customer, { ...portal, ...patch });
+			expect((await openBillingPortal(org)).ok).toBe(false);
+		}
+	});
+
+	test("active test subscriptions accept only the fixed sample with a stable daily identifier", async () => {
 		metadata.pfpStripeSandboxCustomerId = customer.id;
 		replies.push(customer, subscriptions);
-		expect(await sandboxStatus(org)).toEqual({ ok: true, name: "Lab", active: true });
+		expect(await billingStatus(org)).toEqual({ ok: true, name: "Lab", mode: "test", customer: true, status: "active", active: true });
 		const identifier = "pfp-sample-sub_test1-" + new Date().toISOString().slice(0, 10);
 		const event = { identifier, event_name: "pfp_prediction_cents", livemode: false, payload: { stripe_customer_id: customer.id, value: "150" } };
-		for (const reply of [event, event, { ...event, livemode: true }]) {
+		for (const reply of [event, event, { ...event, livemode: true }, { ...event, payload: { ...event.payload, value: "1" } }]) {
 			replies.push(customer, subscriptions, reply);
-			expect((await sendSandboxSample(org)).ok).toBe(!reply.livemode);
+			expect((await sendUsageSample(org)).ok).toBe(reply === event);
 			const last = calls.at(-1)!;
 			expect(last.url).toBe("https://api.stripe.com/v1/billing/meter_events");
 			expect(last.headers.get("Idempotency-Key")).toBe(identifier);
