@@ -7,7 +7,7 @@ const SOURCE_URL = "https://github.com/Mooshay105/protein-fold-predictor";
 export function SiteFooter() {
 	return (
 		<footer className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 flex flex-row flex-wrap gap-x-6 gap-y-2 text-secondary-font-color text-sm">
-			{PUBLIC_PAGES.filter((page) => page.title).map((page) => (
+			{PUBLIC_PAGES.filter((page) => page.title && (!page.draft || page.path === "/privacy")).map((page) => (
 				<Link key={page.path} href={page.path} className="underline hover:text-font-color">
 					{page.title}
 				</Link>
