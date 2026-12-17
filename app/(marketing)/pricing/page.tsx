@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import Link from "next/link";
+import { ProPrice } from "./pro-price";
 import { PageShell } from "@/app/components/page-shell";
 import { DraftNotice, PageIntro, ProseSection } from "@/app/components/prose";
 import { publicPageMetadata } from "@/utils/site-url";
@@ -17,12 +18,13 @@ export default function PricingPage() {
 			<div className="grid gap-4 py-6 sm:grid-cols-2">
 				<section className="flex flex-col gap-3 rounded-xl border border-line/40 p-5">
 					<h2 className="text-2xl font-bold">Pro</h2>
-					<p className="text-xl font-bold">$20 per month</p>
+					<ProPrice />
 					<ul className="list-disc space-y-1 pl-5">
-						<li>20 predictions in any rolling seven days</li>
+						<li>Prediction cost plus a 50% markup</li>
+						<li>No weekly prediction limit</li>
+						<li>Set a monthly spending cap</li>
 						<li>Email support</li>
 					</ul>
-					<p className="text-sm text-secondary-font-color">We’re still deciding the currency and whether the price applies per organization or per user.</p>
 				</section>
 				<section className="flex flex-col gap-3 rounded-xl border border-line/40 p-5">
 					<h2 className="text-2xl font-bold">Enterprise</h2>
@@ -34,16 +36,17 @@ export default function PricingPage() {
 				</section>
 			</div>
 
-			<ProseSection title="How the rolling allowance works">
+			<ProseSection title="How Pro usage charges work">
 				<p>
-					Each prediction uses one slot for seven days. If you use five predictions at noon on Monday,
-					those five slots become available seven days later. There’s no weekly reset.
+					We’ll show you an estimate before you submit a prediction. Your organization pays the monthly base fee
+					plus the cost of each hosted prediction with a 50% markup. We won’t charge for predictions that fail
+					because of a problem on our servers.
 				</p>
 			</ProseSection>
 
 			<ProseSection title="Using your own server">
 				<p>
-					Today you can connect a fold-server that you or your organization run. See the{" "}
+					You can connect your own fold-server without a subscription or prediction charges from us. See the{" "}
 					<Link href="/docs" className="underline">fold-server documentation</Link> for setup and data handling.
 				</p>
 			</ProseSection>
