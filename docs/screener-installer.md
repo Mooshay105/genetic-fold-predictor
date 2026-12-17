@@ -17,7 +17,7 @@ size, destination, progress and recovery guidance. Keep the previous verified in
 until the replacement has passed every check. Make interrupted upgrades recoverable.
 
 Skipping installation with `--no-screener-install` must leave screening policy unchanged.
-Hosted servers always require a working provider. If a verified provider is unavailable,
+Every server requires a working provider. If a verified provider is unavailable,
 reject jobs and report the outage without logging input or diagnostic payloads.
 
 ## Offline tests required before merge

@@ -8,7 +8,7 @@ import { workDisabled } from "../../utils/features";
 import { type Job, jobResidues, serverLink } from "../../utils/fold-server-api";
 import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { readServerName } from "../../utils/org-servers";
-import { UNSCREENED, ScreeningPolicy, screenJob, screeningMode, screeningSequences, serverScreeningPolicy } from "../../utils/biosecurity";
+import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
@@ -135,10 +135,8 @@ Options:
   -v, --version       Show the version
 
 Biosecurity screening:
-  Every new, edited or retried job is screened first. No screening provider is built in yet, so
-  jobs are refused unless FOLD_SERVER_ALLOW_UNSCREENED=1 turns screening off (personal and offline
-  servers only). Set FOLD_SERVER_HOSTED=1 on servers hosted for customers: screening can then never
-  be turned off. Refused jobs are logged (metadata only) for admins in Settings > Fold servers.
+  All servers require screening. Without a provider, submissions, chain edits and retries
+  are refused. Admins can review refusal metadata in Settings > Fold servers.
 `;
 
 /** Shape of the parts of `Bun.serve` this file uses, since the project has no Bun types. */
@@ -237,8 +235,7 @@ function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owne
 	return value;
 }
 
-const screeningSettings = serverScreeningPolicy();
-const screeningPolicy: ScreeningPolicy = screeningSettings.ok ? screeningSettings.policy : {};
+const screeningPolicy: ScreeningPolicy = {};
 
 function openAuditLog(retentionDays?: number): AuditLog {
 	return new AuditLog(dir, {
@@ -254,7 +251,6 @@ function openAuditLog(retentionDays?: number): AuditLog {
 }
 
 async function screenOrFail(chains: Job["chains"], jobId?: string): Promise<NonNullable<Job["screening"]>> {
-	if (!screeningSettings.ok) fail(screeningSettings.message);
 	const decision = await screenJob({ kind: "fold", sequences: screeningSequences(chains) }, screeningPolicy);
 	if (!decision.allowed) {
 		try {
@@ -557,7 +553,6 @@ function runExport() {
 }
 
 async function start() {
-	if (!screeningSettings.ok) fail(screeningSettings.message);
 	const msaServerUrl = configuredMsaUrl(values["msa-server"], values["msa-server-url"]);
 	const msaMode = msaServerUrl ? "local" : "none";
 	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
@@ -649,7 +644,7 @@ async function start() {
 		maxJobMinutes,
 		serverVersion: VERSION,
 		enginePackages: managedEnginePackages(dir, engineCommands),
-		requiredProvider: screeningPolicy.provider?.name ?? (screeningPolicy.allowUnscreened ? UNSCREENED : null),
+		requiredProvider: screeningPolicy.provider?.name,
 	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	if (values["ui-port"] !== undefined || values["ui-host"] !== undefined || values["no-ui"]) {
@@ -830,9 +825,7 @@ async function start() {
 		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${server.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
 	);
 	if (process.stdout.isTTY) printLink(token, publicUrl, undefined, config.name);
-	const mode = screeningMode(screeningPolicy);
-	if (mode === "required") log.info("Biosecurity screening: no provider is configured, so new jobs are refused. Set FOLD_SERVER_ALLOW_UNSCREENED=1 to accept jobs without screening.");
-	else if (mode === "unscreened") log.info("Biosecurity screening is off (FOLD_SERVER_ALLOW_UNSCREENED=1); jobs are queued without screening.");
+	if (screeningMode(screeningPolicy) === "required") log.info("Biosecurity screening is required. This server cannot accept jobs until a provider is configured.");
 
 	queue.wake();
 

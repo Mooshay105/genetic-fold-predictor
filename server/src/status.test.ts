@@ -1,3 +1,4 @@
+import { testProvider } from "./screening-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -47,8 +48,8 @@ afterEach(() => {
 function setup(overrides: Partial<AdminOptions> = {}, withAdmin = true) {
 	let updates = 0;
 	const store = new JobStore(dir);
-	const queue = new JobQueue(store, () => new Promise(() => {}));
-	const handle = createHandler({ screening: { allowUnscreened: true },
+	const queue = new JobQueue(store, () => new Promise(() => {}), undefined, { requiredProvider: testProvider.name });
+	const handle = createHandler({ screening: { provider: testProvider },
 		store,
 		queue,
 		token: TOKEN,
