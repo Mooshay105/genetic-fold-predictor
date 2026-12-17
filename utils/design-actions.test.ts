@@ -1,6 +1,13 @@
 import { mock, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mmcifToPdb, parseMpnnFasta } from "./bio-formats";
-mock.module("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: "design-test" }) }));
+const unexpectedClerkCall = async () => {
+	throw new Error("Unexpected Clerk account lookup in design test");
+};
+mock.module("@clerk/nextjs/server", () => ({
+	auth: async () => ({ userId: "design-test" }),
+	clerkClient: unexpectedClerkCall,
+	currentUser: unexpectedClerkCall,
+}));
 const { runProteinMpnn, runRfd4Proteina, runRfdiffusion } = await import("./design-actions");
 
 const realFetch = globalThis.fetch;
