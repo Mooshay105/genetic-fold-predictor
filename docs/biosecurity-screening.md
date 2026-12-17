@@ -3,7 +3,7 @@
 ## Release check (2026-12-17)
 
 Local commec is the intended provider. The adapter and automatic installer are blocked.
-Keep hosted jobs closed and production promotion on hold.
+The maintenance release ships with all submissions blocked. Keep predictions disabled until the provider is verified.
 
 - The [IBBIS CLI guide](https://github.com/ibbis-bio/common-mechanism/wiki/Command-Line-Usage)
   lists `--protein`. The [v2.1.0 release](https://github.com/ibbis-bio/common-mechanism/releases/tag/v2.1.0)
@@ -265,14 +265,14 @@ Cleared jobs record `Job.screening` (`JobScreening` in `utils/fold-server-api.ts
 
 ### Impact on existing fold-servers
 
-This draft refuses all new submissions, retries and chain edits until a verified
+This release refuses all new submissions, retries and chain edits until a verified
 provider is connected. Old environment settings cannot change that. Queued jobs
 without a valid clearance from the active provider fail before dispatch. Operators
 can retry those jobs after configuring a provider.
 
 ### Release requirements
 
-- Hold production promotion until the local provider works. Never use an emergency
+- Keep predictions disabled until the local provider works. Never use an emergency
   release label for this change.
 - Explain the breaking change, provider setup and queued job recovery in the pull
   request description used for update notices.
@@ -286,11 +286,11 @@ can retry those jobs after configuring a provider.
 See the release check above. Audit retention requires legal review. Site-side design
 screening also needs a provider before design can be enabled.
 
-## Owner decisions (2026-12-17)
+## Owner decisions (2026-12-18)
 
 1. **Provider:** local commec first, behind the existing `ScreeningProvider` interface,
    so sequences stay on the operator's hardware. Hosted providers only if a customer asks.
-2. **Release order** — Keep production on hold until the commec adapter works.
+2. **Release order** — Ship the maintenance page and mandatory refusal first. A working provider is required before enabling predictions.
 3. **Mandatory screening** — Every server must screen jobs, including personal and
    offline installations. This supersedes the earlier exception for those servers.
 4. **Edits and status codes:** edits that change chains or requeue a job are screened

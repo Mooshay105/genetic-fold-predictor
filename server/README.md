@@ -8,6 +8,11 @@ straight to yours, and the site itself never runs models. Jobs wait in a queue a
 the site, **Jobs** lists your jobs, and you can edit any job until it has been
 predicted. Editing a running job restarts it with the new chains.
 
+> **Before installing or updating** — This release requires screening on every server.
+> There is no working provider yet. New jobs, retries and chain edits are blocked.
+> Queued jobs without valid clearance will fail. Let existing work finish before updating.
+> Previously completed results remain subject to your retention settings.
+
 ## Install
 
 ```sh

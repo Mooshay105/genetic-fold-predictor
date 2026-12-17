@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import * as screening from "./biosecurity";
 import { ORG_SERVERS_KEY, StoredServer } from "./org-servers";
 import { verifyTicket } from "./server-ticket";
 
@@ -48,6 +49,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+	mock.restore();
 	console.error = realConsoleError;
 });
 
@@ -136,7 +138,18 @@ test("checks the name, link and server limit before saving", async () => {
 	expect(writes).toEqual([]);
 });
 
+test("refuses all site job permits without screening while retaining read access", async () => {
+	for (const role of ["org:member", "org:admin"]) {
+		session.orgRole = role;
+		for (const job of [authorizeJob(), authorizeJob("s1"), authorizeJob("s1", crypto.randomUUID())]) {
+			expect(await job).toEqual({ ok: false, status: 503, message: screening.SCREENING_PAUSED });
+		}
+		expect((await getServerTicket("s1")).ok).toBe(true);
+	}
+});
+
 test("authorizes personal and organization attempts without exposing server credentials", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
 	expect(await authorizeJob()).toEqual({ ok: true, value: null });
 	const instance = crypto.randomUUID();
 	const result = await authorizeJob("s1", instance);
@@ -192,6 +205,7 @@ test("heartbeat caps declared and streamed lengths before parsing", async () => 
 });
 
 test("AlphaFold 3 explains how an eligible organization can confirm non-commercial use", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
 	session.userId = "licence-guidance";
 	const result = await authorizeJob("s1", crypto.randomUUID(), "alphafold3");
 	if (result.ok) throw new Error("unexpected approval");
@@ -201,6 +215,7 @@ test("AlphaFold 3 explains how an eligible organization can confirm non-commerci
 });
 
 test("only explicitly non-commercial organizations receive AlphaFold 3 permits", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
 	session.userId = "licence-check";
 	const instance = crypto.randomUUID();
 	for (const value of [undefined, "false", true]) {

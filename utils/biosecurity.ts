@@ -143,3 +143,11 @@ export async function screenJob(request: ScreeningRequest, policy: ScreeningPoli
 export function refusalStatus(decision: { unavailable?: true }): 403 | 503 {
 	return decision.unavailable ? 503 : 403;
 }
+
+/** Returns whether a verified screening provider is available for site submissions. */
+export function siteScreeningAvailable(): boolean {
+	return false;
+}
+
+/** The workbench and server actions share this notice while job submission is closed. */
+export const SCREENING_PAUSED = "Predictions are paused until biosecurity screening is available. You can still view existing results.";

@@ -1,5 +1,7 @@
 import { clerkMiddleware } from "@clerk/nextjs/server";
-import { NextResponse } from "next/server";
+import { flagsClient } from "@vercel/flags-core";
+import { NextFetchEvent, NextRequest, NextResponse } from "next/server";
+import { maintenanceEnabled, maintenanceResponse } from "./utils/maintenance";
 import { contentSecurityPolicy, staticContentSecurityPolicy } from "./utils/csp";
 import { APP_PATH, isPublicPage } from "./utils/site-url";
 
@@ -8,7 +10,7 @@ const STATIC_POLICY = staticContentSecurityPolicy({
 	posthog: Boolean(process.env.NEXT_PUBLIC_POSTHOG_KEY),
 });
 
-export default clerkMiddleware(async (auth, request) => {
+const withClerk = clerkMiddleware(async (auth, request) => {
 	const { pathname } = request.nextUrl;
 	if (isPublicPage(pathname)) {
 		if (pathname === "/" && (await auth()).userId) {
@@ -30,6 +32,13 @@ export default clerkMiddleware(async (auth, request) => {
 	return response;
 });
 
+export default async function proxy(request: NextRequest, event: NextFetchEvent) {
+	if (await maintenanceEnabled(process.env, (key, fallback) => flagsClient.evaluate(key, fallback))) {
+		return maintenanceResponse(request.nextUrl.pathname, request.method);
+	}
+	return withClerk(request, event);
+}
+
 export const config = {
-	matcher: ["/((?!_next|[^?]*\\.(?:html?|css|js(?!on)|jpe?g|webp|png|gif|svg|ttf|woff2?|ico|csv|docx?|xlsx?|zip|webmanifest)).*)", "/(api|trpc)(.*)"],
+	matcher: ["/((?!_next/static/|_next/image$|icon\\.svg$|apple-icon$).*)"],
 };
