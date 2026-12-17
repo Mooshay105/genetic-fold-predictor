@@ -93,9 +93,11 @@ export default function Privacy() {
 				</p>
 			</Section>
 
-			<Section title="Organization servers">
+			<Section title="Usage limits">
 				<p>
-					Organization fold-servers receive your Clerk ID and display name.
+					We store hashed Clerk user and active organization IDs, operation categories, time windows and counts in
+					Turso to enforce rate limits and daily quotas. We overwrite counters as new windows are used. These records
+					do not include sequences or results. Organization fold-servers receive your Clerk ID and display name.
 				</p>
 			</Section>
 
