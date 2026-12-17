@@ -19,11 +19,26 @@ wanted to publish it.
 ## Access and usage limits
 
 Sign in with Clerk to open the workbench. Public pages remain accessible without an account.
+Configure the site with `PROTEIN_FOLD_PREDICTOR_TURSO_DATABASE_URL` and
+`PROTEIN_FOLD_PREDICTOR_TURSO_AUTH_TOKEN`. Keep both server-side. Drizzle creates the
+`work_quota` table if absent on first authenticated use. The database token needs write access.
+Missing settings or a database error block work with status 503.
+
+| Operation | User per minute | User per UTC day | Active org per minute | Active org per UTC day |
+| --- | ---: | ---: | ---: | ---: |
+| Account actions, design actions and version checks combined | 60 | 2,000 | 600 | 20,000 |
+| Job authorizations | 10 | 100 | 60 | 1,000 |
+| Heartbeat | 5 | 100 | 50 | 1,000 |
+
+These are fixed windows. Each authorization counts once, including each batch item,
+edit or retry, even if the destination later refuses the job. Counters use hashed Clerk
+IDs and are overwritten when a new window starts. Turso receives no inputs or results.
 The workbench sends jobs directly to the connected server.
 
 Set `WORK_KILL_SWITCH=1` on the site to deny new authorizations and other protected work.
 An already issued job permit remains valid for up to 60 seconds. Set the same flag on a
 fold-server and restart it to pause dispatch and block new submissions there too.
+Older servers and direct access with a lab's own tokens cannot enforce site quotas.
 Upgrade organization servers and give members tickets only. See the [server limits](server/README.md#queue-limits).
 
 ## License

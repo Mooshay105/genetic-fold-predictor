@@ -1,3 +1,5 @@
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, expect, mock, test } from "bun:test";
 import { ORG_SERVERS_KEY, StoredServer } from "./org-servers";
 import { verifyTicket } from "./server-ticket";
@@ -8,7 +10,14 @@ let session: Session;
 let metadata: Record<string, unknown>;
 let writes: { orgId: string; privateMetadata: Record<string, unknown> }[];
 let failing: boolean;
+let storageDown = false;
 const realConsoleError = console.error;
+
+const db = drizzle(createClient({ url: "file::memory:" }));
+mock.module("./quota-db", () => ({ quotaDatabase: () => {
+	if (storageDown) throw new Error("database unavailable");
+	return db;
+} }));
 
 mock.module("@clerk/nextjs/server", () => ({
 	auth: async () => session,
@@ -162,19 +171,28 @@ test("guests cannot use actions or API routes", async () => {
 	])) expect(result).toMatchObject({ ok: false, status: 401 });
 });
 
-test("kill switch blocks jobs and tickets", async () => {
+test("kill switch and unavailable quota storage fail closed", async () => {
 	const old = process.env.WORK_KILL_SWITCH;
 	try {
 		process.env.WORK_KILL_SWITCH = "on";
 		expect(await authorizeJob()).toMatchObject({ ok: false, status: 503, message: "Work is temporarily unavailable." });
-		expect(await getServerTicket("s1")).toMatchObject({ ok: false, status: 503 });
+		delete process.env.WORK_KILL_SWITCH;
+		storageDown = true;
+		const refusal = {
+			ok: false,
+			status: 503,
+			message: "We can’t check usage right now. Please try again later or contact support.",
+		};
+		expect(await getServerTicket("s1")).toEqual(refusal);
+		expect(await authorizeJob("s1", crypto.randomUUID())).toEqual(refusal);
 	} finally {
+		storageDown = false;
 		if (old === undefined) delete process.env.WORK_KILL_SWITCH;
 		else process.env.WORK_KILL_SWITCH = old;
 	}
 });
 
-test("heartbeat caps declared and streamed lengths before parsing", async () => {
+test("heartbeat caps declared and streamed lengths and rate limits before parsing", async () => {
 	session = { userId: "heartbeat" };
 	const { POST } = await import("../app/api/heartbeat/route");
 	const send = (body: string | ReadableStream, headers = {}) => POST(new Request("https://example.test", {
@@ -188,7 +206,8 @@ test("heartbeat caps declared and streamed lengths before parsing", async () => 
 			controller.close();
 		},
 	}))).status).toBe(413);
-	expect((await send("{}")).status).toBe(400);
+	for (let i = 0; i < 3; i++) expect((await send("{}")).status).toBe(400);
+	expect((await send("{}")).status).toBe(429);
 });
 
 test("AlphaFold 3 explains how an eligible organization can confirm non-commercial use", async () => {
