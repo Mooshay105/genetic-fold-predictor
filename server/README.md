@@ -232,19 +232,17 @@ help debug installs and show weight downloads.
 
 ### Job screening
 
-fold-server checks every new or retried job with a screening hook before it is queued
-(`utils/biosecurity.ts`). No screening provider is built in yet, so by default every job
-is refused with a message saying so. Set `FOLD_SERVER_ALLOW_UNSCREENED=1` to accept jobs
-without screening. The authenticated `/api/info` response reports the mode as
-`screening`: `required`, `unscreened` or `provider`. Editing a job's chains, requeueing it,
-or editing a queued job that has no screening record screens it again. A job that was queued
-before screening was added, and has no record, fails with a message asking you to retry it.
+Every server requires screening, including personal and offline servers. No provider
+is built in yet. Until one is connected, the server refuses submissions, chain edits
+and retries. Previous environment settings cannot disable screening.
 
-A refusal answers 403. When the provider fails or gives no usable answer, the job is refused
-with 503 so the person can try again later. Screening may only be turned off on personal and
-offline servers, and the workbench shows a notice while it is off. On servers hosted for
-customers set `FOLD_SERVER_HOSTED=1`: fold-server then refuses to start with
-`FOLD_SERVER_ALLOW_UNSCREENED` set.
+The authenticated `/api/info` response reports `screening` as `required` when no
+provider is configured and `provider` when one is configured. A missing or unavailable
+provider returns HTTP 503. A policy refusal returns HTTP 403. Neither queues work.
+
+Queued jobs need a valid clearance from the active provider. Jobs with missing,
+skipped or mismatched screening records fail before execution. Retry them after a
+provider is available to get a new decision.
 
 fold-server keeps a log of refused jobs in `audit.jsonl` in the data directory. Each entry
 holds only the time, the job kind, the outcome (`refused` or `unavailable`), the provider, who

@@ -1,3 +1,4 @@
+import { validScreeningProviderName } from "../../utils/biosecurity";
 import { AF3_WARNING, LocalEngine } from "../../utils/models";
 import { workDisabled } from "../../utils/features";
 import { JobStructure, JobSummary, serverMsaProblem, wantsMsaServer } from "../../utils/fold-server-api";
@@ -24,8 +25,8 @@ export type JobQueueOptions = {
 	serverVersion?: string;
 	/** Package pin of each model's managed engine install, recorded in provenance. */
 	enginePackages?: Partial<Record<LocalEngine, string>>;
-	/** Require a matching screening record. Null blocks dispatch without a configured provider. */
-	requiredProvider?: string | null;
+	/** Only a clearance from this provider permits dispatch. Missing providers block all jobs. */
+	requiredProvider?: string;
 	maxJobMinutes?: number;
 };
 
@@ -67,7 +68,7 @@ export class JobQueue {
 	private readonly defaultMsaServer: boolean;
 	private readonly serverVersion: string | undefined;
 	private readonly enginePackages: Partial<Record<LocalEngine, string>>;
-	private readonly requiredProvider?: string | null;
+	private readonly requiredProvider?: string;
 	readonly maxJobMinutes: number;
 
 	constructor(
@@ -110,7 +111,7 @@ export class JobQueue {
 					this.store.update(job.id, { status: "failed", error: AF3_WARNING, finishedAt: new Date().toISOString() });
 					continue;
 				}
-				if (this.requiredProvider !== undefined && (!this.requiredProvider || job.screening?.provider !== this.requiredProvider || !Number.isFinite(Date.parse(job.screening.at)))) {
+				if (!validScreeningProviderName(this.requiredProvider) || job.screening?.provider !== this.requiredProvider || !Number.isFinite(Date.parse(job.screening.at))) {
 					this.store.update(job.id, { status: "failed", error: UNSCREENED_JOB, finishedAt: new Date().toISOString() });
 					continue;
 				}

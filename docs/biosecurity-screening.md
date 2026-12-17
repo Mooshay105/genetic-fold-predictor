@@ -142,8 +142,7 @@ The shared contract lives in `utils/biosecurity.ts`:
 - `screeningSequences(chains)` keeps only `protein`, `dna` and `rna` chains with
   non-empty sequences; ligand chains (SMILES/CCD) are skipped.
 - `screenJob(request, policy)` enforces fail-closed behaviour and normalizes the
-  decision. `screeningMode(policy)` reports `"provider"`, `"unscreened"` or
-  `"required"`.
+  decision. `screeningMode(policy)` reports `"provider"` or `"required"`.
 
 ### fold-server (all folding jobs)
 
@@ -159,8 +158,8 @@ Hook points in `server/`:
   `screenJob` on `POST /api/jobs` and `POST /api/jobs/:id/retry` before `admit()` and
   `store.create()` / `store.update()`. `GET /api/info` exposes
   `screening: screeningMode(options.screening ?? {})`.
-- `server/src/cli.ts` uses `serverScreeningPolicy` to enforce hosted mode and the
-  personal opt-out. CLI submit and retry also call `screenOrFail`.
+- `server/src/cli.ts` applies the same mandatory policy to all servers.
+  CLI submissions and retries call `screenOrFail`.
 - `PATCH /api/jobs/:id` screens changed chains, requeues and queued jobs missing
   a screening record before saving changes.
 
@@ -181,27 +180,13 @@ How each category connects to `fold-server`:
 The shared guard aborts the provider after at most 45 seconds and returns an outage.
 A future local runner must stop its subprocess and clean up temporary files on abort.
 If the job changes during a check, discard the stale decision. Dispatch requires a
-valid record matching the active provider. An old opt-out cannot authorize work on
-a server that now requires screening.
+valid record matching the active provider. Legacy records for skipped screening
+never authorize work.
 
-### Site-side design actions (`FEATURE_DESIGN`)
+### Site-side design actions
 
-- `utils/biosecurity.ts`: `siteScreeningPolicy(env)` builds the `ScreeningPolicy` for
-  the Next.js site (currently only `BIOSECURITY_ALLOW_UNSCREENED`).
-- `utils/design-actions.ts`: `screenDesign(userId)` calls
-  `screenJob({ kind: "design", sequences: [], requester: userId }, siteScreeningPolicy())`
-  after input validation in `runRfdiffusion`, `runProteinMpnn` and `runRfd4Proteina`.
-
-Two constraints apply here:
-
-1. The site runs on Vercel serverless functions with no persistent multi-gigabyte
-   local databases, so site-side screening needs a hosted API (commercial API or a
-   managed `synthclient` service) rather than a local CLI database.
-2. `screenDesign` currently passes `sequences: []` because RFdiffusion, ProteinMPNN
-   and RFD4-Proteina accept PDB/mmCIF coordinates and contigs rather than plain
-   sequence strings. Before a design provider is enabled, the site must decide whether
-   to extract chain sequences from `inputPdb` / `inputCif` before running design,
-   screen generated output sequences before returning them, or both.
+Design remains hidden. No design provider is connected. Require verified screening
+of both inputs and outputs before enabling design.
 
 ## 3. Privacy
 
@@ -256,20 +241,19 @@ queued.
   databases are copied over, though operators need a periodic offline database update
   workflow.
 - Privacy-preserving hosted services and commercial APIs require outbound network
-  access and cannot run on air-gapped servers. Operators on air-gapped machines would
-  need either a local tool or `FOLD_SERVER_ALLOW_UNSCREENED=1`.
+  access. Air-gapped servers need a local provider and current reference data.
 
-### Provider downtime (fail-closed)
+### Provider downtime
 
-A thrown error, explicit outage or unusable decision returns a generic 503 without
-provider diagnostics. Policy refusals return 403. Neither result queues work.
-Hosted mode rejects the unscreened opt-out.
+A missing provider, thrown error, explicit outage or unusable decision returns 503.
+Policy refusals return 403. Neither result queues work. The same rule applies to
+personal, offline and hosted servers.
 
 ### Audit records (`Job.screening`)
 
 Cleared jobs record `Job.screening` (`JobScreening` in `utils/fold-server-api.ts`):
 
-- Fields: `provider` (provider name or `"unscreened"`), optional `reference` (capped
+- Fields: `provider` (provider name), optional `reference` (capped
   at 200 characters by `screenJob`), and `at` (ISO timestamp).
 - Storage and access: saved in `jobs.json` (`server/src/store.ts`), readable by the
   job owner and server admins.
@@ -281,40 +265,21 @@ Cleared jobs record `Job.screening` (`JobScreening` in `utils/fold-server-api.ts
 
 ### Impact on existing fold-servers
 
-Because the hook fails closed with no built-in provider, any existing `fold-server`
-that upgrades to a release containing commit `f13cbb8` (via `fold-server update`,
-`install.sh`, or **Update and restart** in **Settings > Fold servers**) will refuse
-all new jobs and retries with HTTP `403` (`NO_SCREENING_PROVIDER`) until the operator
-configures a provider (once one is implemented) or sets
-`FOLD_SERVER_ALLOW_UNSCREENED=1` and restarts.
+This draft refuses all new submissions, retries and chain edits until a verified
+provider is connected. Old environment settings cannot change that. Queued jobs
+without a valid clearance from the active provider fail before dispatch. Operators
+can retry those jobs after configuring a provider.
 
-- Queued jobs lacking a screening record fail on update. Retrying screens them again.
+### Release requirements
 
-- Do **not** label a release that introduces the fail-closed default as `emergency-1`
-  or `emergency-2`: running servers auto-install emergency releases within 15 minutes
-  and would lock themselves out unattended.
-
-### How to communicate the change
-
-1. **Release note / PR description (required):** `server/src/patch-notes.ts` uses the
-   pull request description to write the GitHub release update notice, which the site
-   shows in **Settings > Fold servers** before an admin presses **Update and restart**
-   and which `fold-server update` prints on the terminal. The `main` to `prod` PR
-   description must call out the breaking change, explain how to configure a provider
-   or set `FOLD_SERVER_ALLOW_UNSCREENED=1` (including in a systemd user unit), and
-   warn that queued jobs without a screening record fail and need a retry.
-2. **Docs page and site copy (needed before promoting to `prod`):**
-   - `app/(marketing)/docs/page.tsx`: add a **Job screening** section and list
-     `FOLD_SERVER_ALLOW_UNSCREENED=1` (and any provider flags once added) in the CLI
-     and environment reference.
-   - `server/README.md`: already has a **Job screening** section; expand it with
-     systemd `Environment=` examples and provider setup once chosen.
-   - `app/(marketing)/security/page.tsx` and `app/(marketing)/privacy/page.tsx`: update
-     once any non-local provider is supported so the data-locality statement stays
-     accurate.
-3. **Settings UI (recommended):** surface `/api/info`'s `screening` mode
-   (`required`, `unscreened`, `provider`) in **Settings > Fold servers** so admins see
-   immediately why a server is refusing jobs after an upgrade.
+- Hold production promotion until the local provider works. Never use an emergency
+  release label for this change.
+- Explain the breaking change, provider setup and queued job recovery in the pull
+  request description used for update notices.
+- Document verified setup in the public docs and server README. Review privacy
+  disclosures before introducing any external provider.
+- Show the `required` or `provider` status to server administrators. Keep any
+  warning for legacy servers that report skipped screening.
 
 ## 6. Outstanding decisions
 
@@ -325,12 +290,9 @@ screening also needs a provider before design can be enabled.
 
 1. **Provider:** local commec first, behind the existing `ScreeningProvider` interface,
    so sequences stay on the operator's hardware. Hosted providers only if a customer asks.
-2. **Release order:** do not promote to `prod` until the commec adapter works. Until then,
-   set `FOLD_SERVER_ALLOW_UNSCREENED=1` on the owner's own servers. The breaking change
-   goes in the pull request description; never use an `emergency-*` label for it.
-3. **Personal and offline servers** may turn screening off, and the workbench shows a
-   notice while it is off. Servers hosted for paying customers must always screen: they
-   set `FOLD_SERVER_HOSTED=1`, which makes fold-server refuse to start with screening off.
+2. **Release order** — Keep production on hold until the commec adapter works.
+3. **Mandatory screening** — Every server must screen jobs, including personal and
+   offline installations. This supersedes the earlier exception for those servers.
 4. **Edits and status codes:** edits that change chains or requeue a job are screened
    again. A refusal answers 403; a provider outage answers 503.
 5. **Audit log:** a metadata-only refusal log (time, requester ID, provider, outcome; never
