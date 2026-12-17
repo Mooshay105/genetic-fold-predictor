@@ -1,6 +1,6 @@
 "use client";
 
-import { useUser } from "@clerk/nextjs";
+import { useClerk, useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useState } from "react";
@@ -30,6 +30,7 @@ function Section({ title, description, children }: { title: string; description?
 export function PreferencesPanel() {
 	const { font, setFont } = useFont();
 	const { user } = useUser();
+	const clerk = useClerk();
 	const experience = user ? readPreferences(user.unsafeMetadata).experience : null;
 	const [saving, setSaving] = useState(false);
 	const router = useRouter();
@@ -37,6 +38,11 @@ export function PreferencesPanel() {
 	const { close } = useAccountDialogs();
 	const startTour = (course: Course) => {
 		close();
+		if (!user) {
+			const destination = APP_PATH + "?tour=" + course;
+			clerk.openSignIn({ forceRedirectUrl: destination, signUpForceRedirectUrl: destination });
+			return;
+		}
 		const url = new URL(window.location.href);
 		if (pathname !== APP_PATH) {
 			router.push(`${APP_PATH}?tour=${course}`);

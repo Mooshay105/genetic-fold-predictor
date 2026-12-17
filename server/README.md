@@ -8,6 +8,11 @@ straight to yours, and the site itself never runs models. Jobs wait in a queue a
 the site, **Jobs** lists your jobs, and you can edit any job until it has been
 predicted. Editing a running job restarts it with the new chains.
 
+> **Before installing or updating** — This release requires screening on every server.
+> There is no working provider yet. New jobs, retries and chain edits are blocked.
+> Queued jobs without valid clearance will fail. Let existing work finish before updating.
+> Previously completed results remain subject to your retention settings.
+
 ## Install
 
 ```sh
@@ -229,6 +234,27 @@ deletes it with the job. The server log records only job IDs and statuses, never
 names, sequences, structures or engine output. `fold-server engines warmup` folds a fixed
 public test protein and prints the engine's output and errors as they come, on purpose, to
 help debug installs and show weight downloads.
+
+### Job screening
+
+Every server requires screening, including personal and offline servers. No provider
+is built in yet. Until one is connected, the server refuses submissions, chain edits
+and retries. Previous environment settings cannot disable screening.
+
+The authenticated `/api/info` response reports `screening` as `required` when no
+provider is configured and `provider` when one is configured. A missing or unavailable
+provider returns HTTP 503. A policy refusal returns HTTP 403. Neither queues work.
+
+Queued jobs need a valid clearance from the active provider. Jobs with missing,
+skipped or mismatched screening records fail before execution. Retry them after a
+provider is available to get a new decision.
+
+fold-server keeps a log of refused jobs in `audit.jsonl` in the data directory. Each entry
+holds only the time, the job kind, the outcome (`refused` or `unavailable`), the provider, who
+asked (a Clerk user ID, a per-user token name, or `cli`), the owner scope and, for edits and
+retries, the job ID. It never holds sequences, job names or the provider's message. Entries
+expire after 30 days by default, or after the configured `--retention-days` period. Admins see the log in
+Settings > Fold servers and can turn it off there; the choice is saved in `config.json`.
 
 ### Disk encryption
 

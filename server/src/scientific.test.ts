@@ -1,3 +1,4 @@
+import { testClearance, testProvider } from "./screening-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -90,11 +91,11 @@ test("JobQueue runs jobs concurrently across multiple GPU worker slots", async (
 			};
 		},
 		() => {},
-		{ workers: ["0", "1"] },
+		{ requiredProvider: testProvider.name, workers: ["0", "1"] },
 	);
 
-	const j1 = store.create("job-1", [protein]);
-	const j2 = store.create("job-2", [protein]);
+	const j1 = store.create("job-1", [protein], testClearance);
+	const j2 = store.create("job-2", [protein], testClearance);
 	queue.wake();
 
 	for (let i = 0; i < 50 && gates.length < 2; i++) await Bun.sleep(10);
@@ -128,10 +129,10 @@ test("HTTP API supports multi-user owner tagging, cancel, retry, and ZIP archive
 			};
 		},
 		() => {},
-		{ workers: ["0"] },
+		{ requiredProvider: testProvider.name, workers: ["0"] },
 	);
 
-	const handle = createHandler({
+	const handle = createHandler({ screening: { provider: testProvider },
 		store,
 		queue,
 		token: TOKEN,

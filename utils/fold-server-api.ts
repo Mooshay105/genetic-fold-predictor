@@ -68,6 +68,16 @@ export type JobSummary = {
 };
 
 /** A prediction job held by a fold server. */
+/** Record of the biosecurity screen that cleared a job. */
+export type JobScreening = {
+	/** Provider that cleared the job. Legacy records may lack a valid clearance. */
+	provider: string;
+	/** The provider's reference for the check. */
+	reference?: string;
+	/** When it was screened, as an ISO timestamp. */
+	at: string;
+};
+
 export type Job = {
 	/** Random job ID. */
 	id: string;
@@ -93,6 +103,8 @@ export type Job = {
 	ownerName?: string;
 	/** Organization scope authorized at admission for an AlphaFold 3 job. */
 	af3Approval?: string;
+	/** Biosecurity screening that cleared the job before it was queued. Missing on jobs from servers without screening. */
+	screening?: JobScreening;
 	/** Live execution progress while running. */
 	progress?: JobProgress;
 	/** Compact metrics summary once finished. */
@@ -165,6 +177,8 @@ export type ServerInfo = {
 	/** Random identifier for the running process that consumes job permits. */
 	instanceId?: string;
 	retentionDays?: number;
+	/** Current servers report `provider` or `required`. Older servers may omit the field or report `unscreened`. */
+	screening?: "provider" | "unscreened" | "required";
 	/** Whether this connection carries an explicit non-commercial classification. */
 	allowAlphaFold3?: boolean;
 	maxJobMinutes?: number;

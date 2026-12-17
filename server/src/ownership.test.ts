@@ -1,3 +1,4 @@
+import { testProvider } from "./screening-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -24,9 +25,9 @@ afterEach(() => {
 
 async function setup() {
 	const store = new JobStore(dir);
-	const queue = new JobQueue(store, async () => { throw new Error("unexpected execution"); });
+	const queue = new JobQueue(store, async () => { throw new Error("unexpected execution"); }, undefined, { requiredProvider: testProvider.name });
 	await queue.finishCurrent();
-	const handle = createHandler({
+	const handle = createHandler({ screening: { provider: testProvider },
 		store, queue, token: admin, users: { user_1: local, other: otherLocal }, origins: [], version: "test",
 	});
 	const call = (token: string, method: string, path: string, body?: unknown) => handle(new Request("http://localhost/api/" + path, {

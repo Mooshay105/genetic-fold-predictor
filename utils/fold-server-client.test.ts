@@ -10,6 +10,7 @@ import {
 	getServerStatus,
 	listJobs,
 	serverRequest,
+	setServerAudit,
 	startServerUpdate,
 	updateJob,
 } from "./fold-server-client";
@@ -138,11 +139,14 @@ test("the admin helpers call the admin API", async () => {
 	await getServerStatus(connection);
 	await checkServerUpdate(connection);
 	expect(await startServerUpdate(connection)).toEqual({ version: "0.3.0" });
+	await setServerAudit(connection, false);
 	expect(calls.map((call) => `${call.method} ${call.url.slice(connection.url.length)}`)).toEqual([
 		"GET /api/admin/status",
 		"POST /api/admin/update/check",
 		"POST /api/admin/update",
+		"POST /api/admin/audit",
 	]);
+	expect(JSON.parse(calls[3].body ?? "")).toEqual({ enabled: false });
 });
 
 test("getJobStructure passes provenance from old and current servers through unchanged", async () => {

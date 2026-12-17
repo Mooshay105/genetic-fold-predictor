@@ -1,3 +1,4 @@
+import { validScreeningProviderName } from "../../utils/biosecurity";
 import { AF3_WARNING, LocalEngine } from "../../utils/models";
 import { workDisabled } from "../../utils/features";
 import { JobStructure, JobSummary, serverMsaProblem, wantsMsaServer } from "../../utils/fold-server-api";
@@ -5,6 +6,9 @@ import { ConfidenceMetrics, RunProvenance } from "../../utils/types";
 import { BoltzRunResult, Runner } from "./boltz";
 import { errorText } from "./log";
 import { JobStore } from "./store";
+
+/** Error for a job that was queued without a screening record, such as one queued before screening existed. */
+export const UNSCREENED_JOB = "This job lacks clearance under the current screening policy. Retry it to screen it and queue it again.";
 
 /** How long to wait before trying to start a job again after its status could not be saved, in milliseconds. */
 const START_RETRY_MS = 30_000;
@@ -21,6 +25,8 @@ export type JobQueueOptions = {
 	serverVersion?: string;
 	/** Package pin of each model's managed engine install, recorded in provenance. */
 	enginePackages?: Partial<Record<LocalEngine, string>>;
+	/** Only a clearance from this provider permits dispatch. Missing providers block all jobs. */
+	requiredProvider?: string;
 	maxJobMinutes?: number;
 };
 
@@ -62,6 +68,7 @@ export class JobQueue {
 	private readonly defaultMsaServer: boolean;
 	private readonly serverVersion: string | undefined;
 	private readonly enginePackages: Partial<Record<LocalEngine, string>>;
+	private readonly requiredProvider?: string;
 	readonly maxJobMinutes: number;
 
 	constructor(
@@ -73,6 +80,7 @@ export class JobQueue {
 		this.maxJobMinutes = typeof retryOrOptions === "number" ? 120 : retryOrOptions.maxJobMinutes ?? 120;
 		this.serverVersion = typeof retryOrOptions === "number" ? undefined : retryOrOptions.serverVersion;
 		this.enginePackages = typeof retryOrOptions === "number" ? {} : retryOrOptions.enginePackages ?? {};
+		this.requiredProvider = typeof retryOrOptions === "number" ? undefined : retryOrOptions.requiredProvider;
 		if (typeof retryOrOptions === "number") {
 			this.retryMs = retryOrOptions;
 			this.workers = [undefined];
@@ -101,6 +109,10 @@ export class JobQueue {
 			try {
 				if (job.model === "alphafold3" && (!job.ownerScope?.startsWith("clerk:") || job.af3Approval !== job.ownerScope)) {
 					this.store.update(job.id, { status: "failed", error: AF3_WARNING, finishedAt: new Date().toISOString() });
+					continue;
+				}
+				if (!validScreeningProviderName(this.requiredProvider) || job.screening?.provider !== this.requiredProvider || !Number.isFinite(Date.parse(job.screening.at))) {
+					this.store.update(job.id, { status: "failed", error: UNSCREENED_JOB, finishedAt: new Date().toISOString() });
 					continue;
 				}
 				if (job.options?.msaMode === "server") {

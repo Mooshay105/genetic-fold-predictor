@@ -12,6 +12,8 @@ import {
 	readTemplates,
 	serverMsaProblem,
 } from "../../utils/fold-server-api";
+import { ScreeningPolicy, refusalStatus, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
+import { AuditLog } from "./audit";
 import { AF3_WARNING, LocalEngine, MODEL_LABELS, engineInstallHint, validateChainsForModel } from "../../utils/models";
 import { buildResultBundle } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
@@ -55,6 +57,10 @@ export type HandlerOptions = {
 	engines?: LocalEngine[];
 	/** Status and updates for `/api/admin/*`, which only admins may call; without it those routes are not found. */
 	admin?: AdminOptions;
+	/** Biosecurity screening run before a job is queued or requeued. Without it every job is refused. */
+	screening?: ScreeningPolicy;
+	/** Log of refused jobs (metadata only), shown and toggled through the admin API. */
+	audit?: AuditLog;
 };
 
 class HttpError extends Error {
@@ -126,6 +132,35 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		consumed.set(permit.id, exp * 1000);
 	}
 
+	function checkScreenedJob(job: Job) {
+		const current = store.get(job.id);
+		if (!current || current.status !== job.status || current.updatedAt !== job.updatedAt || current.chains !== job.chains || current.model !== job.model) {
+			throw new HttpError(409, "This job changed during screening. Refresh and try again.");
+		}
+	}
+
+	async function screen(chains: Job["chains"], identity: TokenIdentity & { ok: true }, jobId?: string): Promise<NonNullable<Job["screening"]>> {
+		const decision = await screenJob(
+			{ kind: "fold", sequences: screeningSequences(chains), ...(identity.owner ? { requester: identity.owner } : {}) },
+			options.screening ?? {},
+		);
+		if (!decision.allowed) {
+			try {
+				options.audit?.record({
+					at: new Date().toISOString(),
+					kind: "fold",
+					outcome: decision.unavailable ? "unavailable" : "refused",
+					provider: decision.provider,
+					requester: identity.owner ?? identity.user,
+					scope: identity.ticket ? `clerk:${identity.ticket.org}` : "local",
+					jobId,
+				});
+			} catch {}
+			throw new HttpError(refusalStatus(decision), decision.reason);
+		}
+		return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
+	}
+
 	function checkMsa(model: LocalEngine, options: Job["options"]) {
 		if (options?.msaMode !== "server") return;
 		const problem = serverMsaProblem(model, msaMode);
@@ -145,7 +180,15 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		if (!admin) throw new HttpError(404, "not found");
 		if (identity.role !== "admin") throw new HttpError(403, "only server admins can do this");
 		const method = request.method;
-		if (path.length === 1 && path[0] === "status" && method === "GET") return json(200, admin.status());
+		if (path.length === 1 && path[0] === "status" && method === "GET") {
+			return json(200, { ...admin.status(), ...(options.audit ? { audit: options.audit.summary() } : {}) });
+		}
+		if (path.length === 1 && path[0] === "audit" && method === "POST" && options.audit) {
+			const body = await readBody(request);
+			if (typeof body.enabled !== "boolean") throw new HttpError(400, "enabled must be true or false");
+			options.audit.setEnabled(body.enabled);
+			return json(200, options.audit.summary());
+		}
 		try {
 			if (path.length === 2 && path[0] === "update" && path[1] === "check" && method === "POST") {
 				return json(200, await admin.checkUpdate());
@@ -170,6 +213,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				workers: queue.workerCount(),
 				instanceId,
 				allowAlphaFold3: identity.ticket?.commercial === false,
+				screening: screeningMode(options.screening ?? {}),
 				retentionDays: store.retentionDays,
 				maxQueued: store.maxQueued,
 				maxQueuedPerOwner: store.maxQueuedPerOwner,
@@ -216,8 +260,10 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const ownership = identity.owner
 				? { owner: identity.owner, ownerScope, ...(identity.ticket ? { ownerName: identity.ticket.name } : {}) }
 				: {};
+			const screening = await screen(chains.chains, identity);
 			admit(identity, ownership, jobModel.model ?? "boltz2");
 			const job = store.create(name, chains.chains, {
+				screening,
 				...(jobModel.model ? { model: jobModel.model } : {}),
 				options: jobOptions.options,
 				constraints: constraints.constraints,
@@ -280,6 +326,10 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				patch.constraints !== undefined ||
 				patch.templates !== undefined;
 			const requeue = job.status !== "queued" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
+			if (patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening)) {
+				patch.screening = await screen(nextChains, identity, job.id);
+				checkScreenedJob(job);
+			}
 			admit(identity, job, nextModel, !requeue);
 			patch.af3Approval = nextModel === "alphafold3" ? job.ownerScope : undefined;
 			if (requeue) {
@@ -287,6 +337,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				try {
 					while (queue.isRunning(id)) await queue.stop(id);
 					const current = findJob(id);
+					if ((!patch.chains && current.chains !== job.chains) || current.model !== job.model) throw new HttpError(409, "Job inputs changed. Refresh and try again.");
 					if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
 					store.update(id, {
 						...patch,
@@ -332,8 +383,11 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			if (job.status === "running" || job.status === "queued") return json(200, job);
 			if (queue.isRunning(id)) throw new HttpError(409, "the previous attempt is stopping");
 			checkMsa(job.model ?? "boltz2", job.options);
+			const screening = await screen(job.chains, identity, job.id);
+			checkScreenedJob(job);
 			admit(identity, job, job.model ?? "boltz2");
 			store.update(id, {
+				screening,
 				af3Approval: job.model === "alphafold3" ? job.ownerScope : undefined,
 				status: "queued",
 				startedAt: undefined,

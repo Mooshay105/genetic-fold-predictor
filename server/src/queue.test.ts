@@ -1,10 +1,11 @@
+import { testClearance, testProvider } from "./screening-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
 import { BoltzRunResult, Runner } from "./boltz";
-import { JobQueue } from "./queue";
+import { JobQueue, type JobQueueOptions, UNSCREENED_JOB } from "./queue";
 import { JobStore } from "./store";
 
 const chains: JobChain[] = [{ id: "A", type: "protein", sequence: "MGREE" }];
@@ -30,14 +31,14 @@ function setup() {
 			signal.addEventListener("abort", () => reject(new Error("aborted")));
 		});
 	const store = new JobStore(dir);
-	const queue = new JobQueue(store, runner, (message) => logs.push(message));
+	const queue = new JobQueue(store, runner, (message) => logs.push(message), { requiredProvider: testProvider.name });
 	return { store, queue, pending, logs };
 }
 
 test("runs one job at a time and moves on when it finishes", async () => {
 	const { store, queue, pending, logs } = setup();
-	const a = store.create("a", chains);
-	const b = store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	const b = store.create("b", chains, testClearance);
 	queue.wake();
 	queue.wake();
 	expect(pending.map((run) => run.id)).toEqual([a.id]);
@@ -54,7 +55,7 @@ test("runs one job at a time and moves on when it finishes", async () => {
 
 test("records why a job failed", async () => {
 	const { store, queue, pending, logs } = setup();
-	const job = store.create("a", chains);
+	const job = store.create("a", chains, testClearance);
 	queue.wake();
 	pending[0].reject(new Error("Boltz exited with code 1. MKTAYIAK not found"));
 	await queue.idle();
@@ -66,8 +67,8 @@ test("records why a job failed", async () => {
 
 test("stopping only affects the running job and leaves its status to the caller", async () => {
 	const { store, queue, pending } = setup();
-	const a = store.create("a", chains);
-	const b = store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	const b = store.create("b", chains, testClearance);
 	queue.wake();
 	await queue.stop(b.id);
 	expect(pending[0].signal.aborted).toBe(false);
@@ -80,8 +81,8 @@ test("stopping only affects the running job and leaves its status to the caller"
 
 test("closing puts the running job back in the queue and starts nothing new", async () => {
 	const { store, queue, pending } = setup();
-	const a = store.create("a", chains);
-	store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	store.create("b", chains, testClearance);
 	queue.wake();
 	await queue.close();
 	expect(pending[0].signal.aborted).toBe(true);
@@ -104,8 +105,8 @@ test("does nothing when the queue is empty", async () => {
 
 test("finishing the current job lets it complete and starts nothing after it", async () => {
 	const { store, queue, pending } = setup();
-	const a = store.create("a", chains);
-	const b = store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	const b = store.create("b", chains, testClearance);
 	queue.wake();
 	let finished = false;
 	const draining = queue.finishCurrent().then(() => {
@@ -114,7 +115,7 @@ test("finishing the current job lets it complete and starts nothing after it", a
 	await Bun.sleep(5);
 	expect(finished).toBe(false);
 	expect(pending[0].signal.aborted).toBe(false);
-	const c = store.create("c", chains);
+	const c = store.create("c", chains, testClearance);
 	queue.wake();
 	expect(pending).toHaveLength(1);
 
@@ -131,7 +132,7 @@ test("finishing the current job lets it complete and starts nothing after it", a
 
 test("finishing with nothing running resolves at once", async () => {
 	const { store, queue, pending } = setup();
-	store.create("a", chains);
+	store.create("a", chains, testClearance);
 	await queue.finishCurrent();
 	queue.wake();
 	expect(pending).toHaveLength(0);
@@ -139,8 +140,8 @@ test("finishing with nothing running resolves at once", async () => {
 
 test("marks the job failed and continues when writing the result throws", async () => {
 	const { store, queue, pending, logs } = setup();
-	const a = store.create("a", chains);
-	const b = store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	const b = store.create("b", chains, testClearance);
 	let failFirst = true;
 	const realWrite = store.writeResult.bind(store);
 	store.writeResult = (id, text) => {
@@ -163,7 +164,7 @@ test("marks the job failed and continues when writing the result throws", async 
 
 test("marks the job failed when updating to done throws and avoids unhandled rejections", async () => {
 	const { store, queue, pending, logs } = setup();
-	const a = store.create("a", chains);
+	const a = store.create("a", chains, testClearance);
 	const realUpdate = store.update.bind(store);
 	store.update = (id, patch) => {
 		if (patch.status === "done") throw new Error("cannot save done");
@@ -175,7 +176,7 @@ test("marks the job failed when updating to done throws and avoids unhandled rej
 	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "cannot save done" });
 	expect(logs.some((line) => line.endsWith(" failed"))).toBe(true);
 
-	const b = store.create("b", chains);
+	const b = store.create("b", chains, testClearance);
 	store.update = (id, patch) => {
 		if (patch.status === "done" || patch.status === "failed") throw new Error("readonly disk");
 		return realUpdate(id, patch);
@@ -188,7 +189,7 @@ test("marks the job failed when updating to done throws and avoids unhandled rej
 
 test("closing does not reset a job that has already finished or been deleted", async () => {
 	const { store, queue, pending } = setup();
-	const a = store.create("a", chains);
+	const a = store.create("a", chains, testClearance);
 	queue.wake();
 	pending[0].resolve("data_a");
 	await Promise.resolve();
@@ -200,8 +201,8 @@ test("closing does not reset a job that has already finished or been deleted", a
 
 test("skips writing a result when the running job was deleted before finishing", async () => {
 	const { store, queue, pending, logs } = setup();
-	const a = store.create("a", chains);
-	const b = store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	const b = store.create("b", chains, testClearance);
 	queue.wake();
 	expect(queue.runningId()).toBe(a.id);
 
@@ -221,8 +222,8 @@ test("skips writing a result when the running job was deleted before finishing",
 
 test("logs and stays idle when store.update throws in wake, including from done.finally", async () => {
 	const { store, queue, pending, logs } = setup();
-	const a = store.create("a", chains);
-	const b = store.create("b", chains);
+	const a = store.create("a", chains, testClearance);
+	const b = store.create("b", chains, testClearance);
 	const realUpdate = store.update.bind(store);
 	let failStart = true;
 	store.update = (id, patch) => {
@@ -257,8 +258,8 @@ test("leaves a job queued and tries again later when saving its running status f
 	const store = new JobStore(mkdtempSync(join(tmpdir(), "fold-queue-")));
 	const pending: unknown[] = [];
 	const runner: Runner = () => new Promise((resolve) => pending.push(resolve));
-	const queue = new JobQueue(store, runner, () => {}, 5);
-	const a = store.create("a", chains);
+	const queue = new JobQueue(store, runner, () => {}, { requiredProvider: testProvider.name, retryMs: 5 });
+	const a = store.create("a", chains, testClearance);
 	const saving = store as unknown as { save: () => void };
 	const realSave = saving.save.bind(store);
 	saving.save = () => {
@@ -277,12 +278,12 @@ test("leaves a job queued and tries again later when saving its running status f
 
 test("timeouts abort the runner, mark failure and release the worker", async () => {
 	const store = new JobStore(dir);
-	const first = store.create("slow", chains);
-	const second = store.create("next", chains);
+	const first = store.create("slow", chains, testClearance);
+	const second = store.create("next", chains, testClearance);
 	const queue = new JobQueue(store, async (id, _chains, signal) => {
 		if (id === second.id) return "done";
 		return new Promise<string>((resolve) => signal.addEventListener("abort", () => resolve("late")));
-	}, undefined, { maxJobMinutes: 0.0002 });
+	}, undefined, { requiredProvider: testProvider.name, maxJobMinutes: 0.0002 });
 	queue.wake();
 	await queue.idle();
 	await queue.idle();
@@ -301,11 +302,11 @@ test("legacy AlphaFold 3 jobs without matching approval never reach the runner",
 });
 
 test("records server version, engine package and weight pins in provenance, and leaves them out when unknown", async () => {
-	const run = async (options: ConstructorParameters<typeof JobQueue>[3], result: Partial<BoltzRunResult>) => {
+	const run = async (options: JobQueueOptions, result: Partial<BoltzRunResult>) => {
 		const store = new JobStore(mkdtempSync(join(dir, "store-")));
 		const runner: Runner = async () => ({ text: "data_a", models: [{ index: 0, text: "data_a", format: "cif" }], ...result });
-		const queue = new JobQueue(store, runner, () => {}, options);
-		const job = store.create("a", chains);
+		const queue = new JobQueue(store, runner, () => {}, { ...options, requiredProvider: testProvider.name });
+		const job = store.create("a", chains, testClearance);
 		queue.wake();
 		await queue.idle();
 		return store.readBundle(job.id)?.provenance;
@@ -323,6 +324,36 @@ test("records server version, engine package and weight pins in provenance, and 
 	const bare = await run({}, {});
 	expect(bare).toBeDefined();
 	for (const key of ["serverVersion", "enginePackage", "modelRevision", "weightsSha256"]) expect(bare).not.toHaveProperty(key);
-	const numeric = await run(5, {});
-	expect(numeric).not.toHaveProperty("serverVersion");
+});
+
+test("dispatch requires a real provider even for previously cleared jobs", async () => {
+	for (const options of [undefined, 5, {}, { requiredProvider: "unscreened" }]) {
+		const store = new JobStore(mkdtempSync(join(dir, "store-")));
+		const queue = new JobQueue(store, async () => { throw new Error("unexpected execution"); }, undefined, options);
+		const job = store.create("old", chains, testClearance);
+		const skipped = store.create("skipped", chains, { screening: { provider: "unscreened", at: new Date().toISOString() } });
+		queue.wake();
+		await queue.idle();
+		for (const item of [job, skipped]) expect(store.get(item.id)).toMatchObject({ status: "failed", error: UNSCREENED_JOB });
+		await queue.close();
+	}
+});
+
+test("fails queued jobs without a screening record when screening is required", async () => {
+	const store = new JobStore(mkdtempSync(join(dir, "store-")));
+	const seen: string[] = [];
+	const queue = new JobQueue(store, async (id) => {
+		seen.push(id);
+		return "data_a";
+	}, () => {}, { requiredProvider: "test" });
+	const legacy = store.create("legacy", chains);
+	const skipped = store.create("skipped", chains, { screening: { provider: "unscreened", at: new Date().toISOString() } });
+	const invalid = store.create("invalid", chains, { screening: { provider: "test", at: "invalid" } });
+	const screened = store.create("new", chains, { screening: { provider: "test", at: new Date().toISOString() } });
+	queue.wake();
+	await queue.idle();
+	await queue.idle();
+	for (const job of [legacy, skipped, invalid]) expect(store.get(job.id)).toMatchObject({ status: "failed", error: UNSCREENED_JOB });
+	expect(store.get(screened.id)?.status).toBe("done");
+	expect(seen).toEqual([screened.id]);
 });

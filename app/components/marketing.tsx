@@ -10,7 +10,7 @@ import { AccountControls } from "./site-header";
 import { button, primaryButton } from "./ui";
 import { Structure } from "@/utils/types";
 import { fetchPdbStructure } from "@/utils/pdb";
-import { APP_PATH } from "@/utils/site-url";
+import { WorkbenchLink } from "./workbench-link";
 import { VIEWER_BACKGROUND, ViewerStyle } from "@/utils/viewer-style";
 
 /** How the hero structure is drawn: a rainbow from the first residue to the last, turning slowly. */
@@ -96,9 +96,9 @@ export function Marketing() {
 						Docs
 					</Link>
 					<AccountControls signedOutSettings={false} />
-					<Link href={APP_PATH} className={`${primaryButton} hidden sm:inline-flex items-center`}>
+					<WorkbenchLink className={`${primaryButton} hidden sm:inline-flex items-center`}>
 						Open the workbench
-					</Link>
+					</WorkbenchLink>
 				</div>
 			</header>
 
@@ -112,12 +112,15 @@ export function Marketing() {
 						</h1>
 						<p className="text-lg sm:text-xl text-secondary-font-color max-w-[34rem]">
 							Fold proteins, DNA, RNA, and ligands with Boltz-2 and other open models on a fold-server you host. Your
-							server admin controls whether sequences go to an alignment service. Sign in to use the workbench.
+							server admin controls whether sequences go to an alignment service.
+						</p>
+						<p className="text-amber-200">
+							Predictions are paused while we verify biosecurity screening. You can still explore the workbench and view existing results.
 						</p>
 						<div className="flex flex-row flex-wrap gap-3">
-							<Link href={APP_PATH} className={`${primaryButton} text-lg px-5 py-2.5`}>
+							<WorkbenchLink className={`${primaryButton} text-lg px-5 py-2.5`}>
 								Open the workbench
-							</Link>
+							</WorkbenchLink>
 							<SignUpButton mode="modal">
 								<button type="button" className={`${button} text-lg px-5 py-2.5`}>
 									Create an account
@@ -168,13 +171,12 @@ export function Marketing() {
 
 				<section className="border-t-2 border-line bg-line text-background">
 					<div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 flex flex-col sm:flex-row sm:items-center gap-6">
-						<p className="text-3xl sm:text-4xl font-bold flex-1">Fold something now.</p>
-						<Link
-							href={APP_PATH}
+						<p className="text-3xl sm:text-4xl font-bold flex-1">Explore the workbench.</p>
+						<WorkbenchLink
 							className="self-start sm:self-auto rounded-lg px-5 py-2.5 text-lg font-bold bg-background text-font-color hover:bg-background/85"
 						>
 							Open the workbench
-						</Link>
+						</WorkbenchLink>
 					</div>
 				</section>
 			</main>

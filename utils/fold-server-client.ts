@@ -6,6 +6,7 @@ import {
 	ServerInfo,
 	UpdateJobRequest,
 } from "./fold-server-api";
+import type { AuditSummary } from "../server/src/audit";
 import type { ServerStatus } from "../server/src/status";
 import type { UpdateCheck } from "../server/src/update";
 
@@ -163,4 +164,14 @@ export function checkServerUpdate(connection: ServerConnection): Promise<UpdateC
  */
 export function startServerUpdate(connection: ServerConnection): Promise<{ version: string }> {
 	return serverRequest<{ version: string }>(connection, "/api/admin/update", { method: "POST" });
+}
+
+/**
+ * Turns a fold server's screening refusal log on or off. Only admins may call it, and only servers whose status has `audit`.
+ * @param connection The server's URL and admin ticket.
+ * @param enabled Whether to record refusals.
+ * @returns The log's new state and recent entries.
+ */
+export function setServerAudit(connection: ServerConnection, enabled: boolean): Promise<AuditSummary> {
+	return serverRequest<AuditSummary>(connection, "/api/admin/audit", { method: "POST", body: { enabled } });
 }

@@ -21,6 +21,8 @@ export type SavedConfig = {
 	installId?: string;
 	/** `false` after `--no-telemetry`, until `--telemetry` turns the heartbeat back on. */
 	telemetry?: boolean;
+	/** `false` after an admin turned off the screening refusal log in Settings > Fold servers. */
+	auditLog?: boolean;
 };
 
 /** Authentication result for a bearer token. */

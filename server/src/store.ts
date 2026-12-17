@@ -9,7 +9,7 @@ import { Constraint, PredictionOptions, TemplateInput } from "../../utils/types"
 export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position" | "owner" | "ownerScope" | "ownerName">>;
 
 /** Extra optional inputs when creating a job. */
-export type CreateJobExtras = Pick<Job, "owner" | "ownerScope" | "ownerName" | "af3Approval"> & {
+export type CreateJobExtras = Pick<Job, "owner" | "ownerScope" | "ownerName" | "af3Approval" | "screening"> & {
 	model?: LocalEngine;
 	options?: PredictionOptions;
 	constraints?: Constraint[];
@@ -118,6 +118,7 @@ export class JobStore {
 			...(extras.ownerScope ? { ownerScope: extras.ownerScope } : {}),
 			...(extras.ownerName ? { ownerName: extras.ownerName } : {}),
 			...(extras.af3Approval ? { af3Approval: extras.af3Approval } : {}),
+			...(extras.screening ? { screening: extras.screening } : {}),
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -183,7 +184,7 @@ export class JobStore {
 				return true;
 			}
 		});
-		if (failed.length > 0) throw new Error(`Could not remove the files of ${failed.length} expired jobs.`);
+		if (failed.length > 0) throw new Error(`Could not remove the files of ${failed.length} expired ${failed.length === 1 ? "job" : "jobs"}.`);
 		return expired.length;
 	}
 

@@ -8,6 +8,7 @@ import { workDisabled } from "../../utils/features";
 import { type Job, jobResidues, serverLink } from "../../utils/fold-server-api";
 import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { readServerName } from "../../utils/org-servers";
+import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
@@ -48,6 +49,7 @@ import {
 	pendingUpdate,
 	toUpdateCheck,
 } from "./update";
+import { AuditLog } from "./audit";
 import packageJson from "../package.json";
 
 /** Version baked in by the release build, or the package version when run from source. */
@@ -130,6 +132,10 @@ Options:
   --name <name>       Job name for 'fold-server submit'
   -h, --help          Show this help
   -v, --version       Show the version
+
+Biosecurity screening:
+  All servers require screening. Without a provider, submissions, chain edits and retries
+  are refused. Admins can review refusal metadata in Settings > Fold servers.
 `;
 
 /** Shape of the parts of `Bun.serve` this file uses, since the project has no Bun types. */
@@ -225,6 +231,40 @@ function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owne
 	const value = Number(raw);
 	if (!Number.isSafeInteger(value) || value < 1 || value > max) fail("--" + flag + " must be an integer from 1 to " + max);
 	return value;
+}
+
+const screeningPolicy: ScreeningPolicy = {};
+
+function openAuditLog(retentionDays?: number): AuditLog {
+	return new AuditLog(dir, {
+		enabled: loadConfig(dir).auditLog !== false,
+		...(retentionDays ? { retentionDays } : {}),
+		onToggle: (enabled) => {
+			const current = loadConfig(dir);
+			if (enabled) delete current.auditLog;
+			else current.auditLog = false;
+			saveConfig(dir, current);
+		},
+	});
+}
+
+async function screenOrFail(chains: Job["chains"], jobId?: string): Promise<NonNullable<Job["screening"]>> {
+	const decision = await screenJob({ kind: "fold", sequences: screeningSequences(chains) }, screeningPolicy);
+	if (!decision.allowed) {
+		try {
+			openAuditLog().record({
+				at: new Date().toISOString(),
+				kind: "fold",
+				outcome: decision.unavailable ? "unavailable" : "refused",
+				provider: decision.provider,
+				requester: "cli",
+				scope: "local",
+				jobId,
+			});
+		} catch {}
+		fail(decision.reason);
+	}
+	return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
 }
 
 const queueLimits = { retentionDays: limit("retention-days", 36500), maxQueued: limit("max-queued", 1_000_000), maxQueuedPerOwner: limit("max-queued-per-owner", 1_000_000) };
@@ -451,7 +491,7 @@ function runUserCommand() {
 	fail("usage: fold-server user <add <name>|list|revoke <name>>");
 }
 
-function runSubmit() {
+async function runSubmit() {
 	const file = positionals[1];
 	if (!file) fail("usage: fold-server submit <file.yaml|file.fasta> [--name <name>] [--model <engine>]");
 	const submitModel = values.model;
@@ -468,7 +508,9 @@ function runSubmit() {
 	if (lower.endsWith(".yaml") || lower.endsWith(".yml")) {
 		const parsed = parseBoltzYaml(text);
 		if (parsed.chains.length === 0) fail("no chains found in YAML file");
+		const screening = await screenOrFail(parsed.chains);
 		const job = store.create(defaultName.slice(0, 100), parsed.chains, {
+			screening,
 			...(model ? { model } : {}),
 			constraints: parsed.constraints.length > 0 ? parsed.constraints : undefined,
 		});
@@ -482,7 +524,8 @@ function runSubmit() {
 		type: e.type,
 		sequence: e.sequence,
 	}));
-	const job = store.create(defaultName.slice(0, 100), chains, model ? { model } : {});
+	const screening = await screenOrFail(chains);
+	const job = store.create(defaultName.slice(0, 100), chains, { ...(model ? { model } : {}), screening });
 	console.log(`Queued ${job.id}  (${job.chains.length} chains, ${jobResidues(job)} residues)`);
 }
 
@@ -569,10 +612,12 @@ async function start() {
 	}
 
 	const store = new JobStore(dir, queueLimits);
+	const audit = openAuditLog(store.retentionDays);
 	const purge = () => {
 		try {
 			const count = store.purgeExpired();
 			if (count) log.info(`Removed ${count} expired ${count === 1 ? "job" : "jobs"}.`);
+			audit.purgeExpired();
 		} catch {
 			log.info("Retention cleanup failed. Check data directory access and available disk space.");
 		}
@@ -595,6 +640,7 @@ async function start() {
 		maxJobMinutes,
 		serverVersion: VERSION,
 		enginePackages: managedEnginePackages(dir, engineCommands),
+		requiredProvider: screeningPolicy.provider?.name,
 	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	if (values["ui-port"] !== undefined || values["ui-host"] !== undefined || values["no-ui"]) {
@@ -721,6 +767,8 @@ async function start() {
 		users,
 		origins,
 		dev: values.dev,
+		screening: screeningPolicy,
+		audit,
 		version: VERSION,
 		msaMode,
 		gpus,
@@ -773,6 +821,7 @@ async function start() {
 		`fold-server ${VERSION} API listening on ${bracket(values.host)}:${server.port} (${workers.length} worker${workers.length === 1 ? "" : "s"}, MSA: ${msaMode}), data in ${dir}`,
 	);
 	if (process.stdout.isTTY) printLink(token, publicUrl, undefined, config.name);
+	if (screeningMode(screeningPolicy) === "required") log.info("Biosecurity screening is required. This server cannot accept jobs until a provider is configured.");
 
 	queue.wake();
 
@@ -834,7 +883,7 @@ if (values.version) {
 } else if (command === "user") {
 	runUserCommand();
 } else if (command === "submit") {
-	runSubmit();
+	runSubmit().catch((error) => fail(errorText(error)));
 } else if (command === "export") {
 	runExport();
 } else if (command === "cancel") {
@@ -855,8 +904,12 @@ if (values.version) {
 	if (job.status === "done") fail(`job "${id}" is already done`);
 	if (job.model === "alphafold3") fail(AF3_WARNING);
 	if (job.status !== "queued") checkAdmission(store, job);
-	store.update(id, { status: "queued", startedAt: undefined, finishedAt: undefined, error: undefined });
-	console.log(`Requeued ${id}`);
+	screenOrFail(job.chains, id)
+		.then((screening) => {
+			store.update(id, { status: "queued", startedAt: undefined, finishedAt: undefined, error: undefined, screening });
+			console.log(`Requeued ${id}`);
+		})
+		.catch((error) => fail(errorText(error)));
 } else if (command === "jobs") {
 	const jobs = new JobStore(dir, { readOnly: true }).list();
 	if (jobs.length === 0) console.log("No jobs.");

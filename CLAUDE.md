@@ -180,12 +180,15 @@ running fold-server (`bun run build` in `server/`, then run it locally).
 
 ### What merging does
 
-Merging to `main` triggers a Vercel **production** deploy to
-https://protein-fold-predictor.malcolmjh.com through the Vercel GitHub
-integration (there is no deploy workflow or `vercel.json` in the repo), and
-publishes a beta fold-server prerelease (see above). Merging `main` into
-`prod` publishes a full fold-server release to every stable server; agents
-open those promotion PRs only when asked.
+Vercel tracks `prod` for https://protein-fold-predictor.malcolmjh.com and
+`main` for the protected preview at https://beta.protein-fold-predictor.malcolmjh.com.
+The Boolean Vercel flag `maintenance-mode` is true in Production and false in
+Preview and Development during review. The proxy returns 503 before Clerk
+when maintenance is on. Missing or invalid flags default to maintenance in
+production. Keep the flag on until the owner explicitly opens the site.
+A push to `main` publishes a beta fold-server prerelease. Merging `main` into
+`prod` publishes a full release independently of the web flag. Open promotion
+PRs only when asked.
 
 The site's base URL (for `metadataBase`, canonical links, Open Graph and
 `app/sitemap.ts`) comes from `NEXT_PUBLIC_SITE_URL`, then Vercel's

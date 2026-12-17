@@ -20,6 +20,7 @@ import { UpdateDialog } from "./update-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
 import { AF3_WARNING, LOCAL_ENGINES, PredictionModel, engineMissing } from "@/utils/models";
+import { SCREENING_PAUSED, siteScreeningAvailable } from "@/utils/biosecurity";
 import { APP_PATH } from "@/utils/site-url";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
@@ -325,13 +326,25 @@ export function Workbench({
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
-								disabled={p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
+								disabled={!siteScreeningAvailable() || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
 								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
 							</button>
 						</div>
 						{p.model === "alphafold3" && <p className="text-xs text-amber-300">{AF3_WARNING}</p>}
+						{!siteScreeningAvailable() ? (
+							<p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>
+						) : p.server.info?.screening === "unscreened" && (
+							<p className="text-xs text-amber-300">
+								This older fold-server reports that it skips screening. Ask the operator to update it before submitting jobs.
+							</p>
+						)}
+						{siteScreeningAvailable() && p.server.info?.screening === "required" && (
+							<p className="text-xs text-amber-300">
+								This fold-server has no biosecurity screening provider, so it refuses every job. Ask its operator to configure one.
+							</p>
+						)}
 					</div>
 				</aside>
 

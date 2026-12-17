@@ -128,6 +128,11 @@ export default function DocsPage() {
 		<PageShell>
 			<div className="flex flex-col gap-3 pb-8 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Documentation</h1>
+				<p className="rounded-xl border border-amber-300/50 p-4 text-amber-200">
+					Before updating, let existing jobs finish. The new fold-server requires biosecurity screening
+					and has no provider yet. It blocks new jobs, chain edits and retries. Queued jobs without
+					clearance will fail. You can still inspect completed results.
+				</p>
 				<p className="text-lg text-secondary-font-color max-w-[42rem]">
 					How Protein Fold Predictor works, and how to install, update, and share your own multi-engine{" "}
 					<code className="font-mono">fold-server</code>.
