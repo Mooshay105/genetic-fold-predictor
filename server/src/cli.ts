@@ -79,7 +79,7 @@ Usage:
   fold-server user add <name>       Create a per-user access token and print their link
   fold-server user list             List configured lab users
   fold-server user revoke <name>    Revoke a user's access token
-  fold-server update [--channel stable|beta] [--no-engines]
+  fold-server update [--channel stable|beta] [--no-engines] [--no-screener-install]
                                     Install the latest release on your channel; on a terminal it then asks which
                                     missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
@@ -113,6 +113,7 @@ Options:
   --openfold3 <cmd>   The run_openfold command for OpenFold3 (default "run_openfold")
   --esmfold <cmd>     The command for ESMFold (default "esm-fold", then the installed esmfold-hf)
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
+  --no-screener-install  Skip screener setup without changing screening policy
   --no-engines        Do not ask about installing folding engines during 'fold-server update'
   --python <path>     Python used for engine venvs (default: the newest python3.X each engine supports)
   --model <engine>    Engine for 'fold-server submit' (${LOCAL_ENGINES.join(", ")})
@@ -188,6 +189,7 @@ const { values, positionals } = (() => {
 				openfold3: { type: "string" },
 				esmfold: { type: "string" },
 				alphafold3: { type: "string" },
+				"no-screener-install": { type: "boolean", default: false },
 				"no-engines": { type: "boolean", default: false },
 				python: { type: "string" },
 				model: { type: "string" },
@@ -444,6 +446,8 @@ async function offerEngines() {
 }
 
 async function runUpdate() {
+	if (values["no-screener-install"]) console.log("Skipping screener setup. Screening policy is unchanged.");
+	else console.log("No verified screener release is configured. This update cannot install a screening provider.");
 	if (!isCompiledBinary(bun?.main)) fail("updates only work for the installed binary; use git pull when running from source");
 	const config = loadConfig(dir);
 	const channel = channelFlag ?? config.channel ?? channelOf(VERSION);

@@ -30,3 +30,13 @@ reject jobs and report the outage without logging input or diagnostic payloads.
 | Repeated update | Reuse matching verified files without downloading again |
 | Skip installation | Fetch nothing and continue enforcing the server policy |
 | Hosted server without a provider | No work accepted |
+
+## Current verification boundary
+
+The offline staging helper verifies byte counts and SHA-256 digests from staged
+streams before activation. Tests use memory only. No source URLs, executable
+installer, live manifest, or download backend are configured. The manual updater
+accepts the skip flag and reports this limitation without changing policy.
+The eventual backend must isolate its staging directory, enforce available space
+and download bounds, and atomically activate the verified files without executing
+anything during staging.
