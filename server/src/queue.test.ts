@@ -333,13 +333,15 @@ test("fails queued jobs without a screening record when screening is required", 
 	const queue = new JobQueue(store, async (id) => {
 		seen.push(id);
 		return "data_a";
-	}, () => {}, { requireScreening: true });
+	}, () => {}, { requiredProvider: "test" });
 	const legacy = store.create("legacy", chains);
-	const screened = store.create("new", chains, { screening: { provider: "unscreened", at: new Date().toISOString() } });
+	const skipped = store.create("skipped", chains, { screening: { provider: "unscreened", at: new Date().toISOString() } });
+	const invalid = store.create("invalid", chains, { screening: { provider: "test", at: "invalid" } });
+	const screened = store.create("new", chains, { screening: { provider: "test", at: new Date().toISOString() } });
 	queue.wake();
 	await queue.idle();
 	await queue.idle();
-	expect(store.get(legacy.id)).toMatchObject({ status: "failed", error: UNSCREENED_JOB });
+	for (const job of [legacy, skipped, invalid]) expect(store.get(job.id)).toMatchObject({ status: "failed", error: UNSCREENED_JOB });
 	expect(store.get(screened.id)?.status).toBe("done");
 	expect(seen).toEqual([screened.id]);
 });

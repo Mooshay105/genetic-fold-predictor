@@ -178,8 +178,11 @@ How each category connects to `fold-server`:
   endpoint using operator-supplied credentials from environment variables (never stored
   on the site or committed to the repo), configured in `server/src/cli.ts`.
 
-A local runner must impose a timeout below the HTTP idle timeout and clean up
-temporary files on every exit path.
+The shared guard aborts the provider after at most 45 seconds and returns an outage.
+A future local runner must stop its subprocess and clean up temporary files on abort.
+If the job changes during a check, discard the stale decision. Dispatch requires a
+valid record matching the active provider. An old opt-out cannot authorize work on
+a server that now requires screening.
 
 ### Site-side design actions (`FEATURE_DESIGN`)
 
@@ -270,10 +273,7 @@ Cleared jobs record `Job.screening` (`JobScreening` in `utils/fold-server-api.ts
   at 200 characters by `screenJob`), and `at` (ISO timestamp).
 - Storage and access: saved in `jobs.json` (`server/src/store.ts`), readable by the
   job owner and server admins.
-- Retention: deleted automatically with the job record after `--retention-days`
-  (default 30 days). Organizations that need longer audit trails must either rely on
-  the provider's own audit log or add a separate metadata-only audit log (no
-  sequences).
+- Clearance records stay with their jobs. Automatic job deletion is opt-in.
 - Refusals and outages use a separate metadata-only log in `audit.jsonl`.
   Admins can disable it. It excludes sequences and job names. Audit entries expire after 30 days unless the operator sets a retention period. Job cleanup stays opt-in.
 

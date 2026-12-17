@@ -45,13 +45,15 @@ export type ScreeningProvider = {
 	/** Short name recorded with each decision. */
 	name: string;
 	/** Checks one job's sequences. Throwing or returning an unexpected shape blocks the job. */
-	screen: (request: ScreeningRequest) => Promise<ScreeningDecision>;
+	screen: (request: ScreeningRequest, signal: AbortSignal) => Promise<ScreeningDecision>;
 };
 
 /** How a site or fold-server screens jobs. */
 export type ScreeningPolicy = {
 	/** The provider to call. */
 	provider?: ScreeningProvider;
+	/** Optional shorter deadline for the provider, in milliseconds. */
+	timeoutMs?: number;
 	/** Queue jobs without screening when no provider is configured. Off by default, so jobs are refused. */
 	allowUnscreened?: boolean;
 };
@@ -124,16 +126,28 @@ export function screeningMode(policy: ScreeningPolicy): "provider" | "unscreened
 export async function screenJob(request: ScreeningRequest, policy: ScreeningPolicy): Promise<ScreeningDecision> {
 	const { provider } = policy;
 	if (!provider) return policy.allowUnscreened ? { allowed: true, provider: UNSCREENED } : { allowed: false, reason: NO_SCREENING_PROVIDER };
+	const unavailable = { allowed: false, reason: SCREENING_FAILED, provider: provider.name, unavailable: true } as const;
+	if (!provider.name.trim() || provider.name === UNSCREENED || !request.sequences.length ||
+		request.sequences.some((chain) => !chain.sequence.trim())) return unavailable;
+	const controller = new AbortController();
+	const timeout = Math.min(policy.timeoutMs ?? 45_000, 45_000);
+	let timer: ReturnType<typeof setTimeout> | undefined;
 	let decision: unknown;
 	try {
-		decision = await provider.screen(request);
+		const deadline = new Promise<null>((resolve) => {
+			timer = setTimeout(() => {
+				controller.abort();
+				resolve(null);
+			}, timeout);
+		});
+		decision = await Promise.race([provider.screen(request, controller.signal), deadline]);
 	} catch {
-		return { allowed: false, reason: SCREENING_FAILED, provider: provider.name, unavailable: true };
+		return unavailable;
+	} finally {
+		clearTimeout(timer);
 	}
 	const answer = decision as Partial<Record<string, unknown>> | null;
-	if (answer?.unavailable === true) {
-		return { allowed: false, reason: SCREENING_FAILED, provider: provider.name, unavailable: true };
-	}
+	if (controller.signal.aborted || answer?.unavailable !== undefined || (answer?.allowed === true && answer.reason !== undefined)) return unavailable;
 	if (answer?.allowed === true) {
 		return { allowed: true, provider: provider.name, ...(typeof answer.reference === "string" ? { reference: answer.reference.slice(0, 200) } : {}) };
 	}

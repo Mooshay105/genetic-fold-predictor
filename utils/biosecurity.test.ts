@@ -98,3 +98,21 @@ test("siteScreeningPolicy fails closed unless BIOSECURITY_ALLOW_UNSCREENED is se
 	expect(siteScreeningPolicy({ BIOSECURITY_ALLOW_UNSCREENED: "1" })).toEqual({ allowUnscreened: true });
 	expect(siteScreeningPolicy({ BIOSECURITY_ALLOW_UNSCREENED: "0" })).toEqual({ allowUnscreened: false });
 });
+
+test("an unresponsive provider is cancelled and cannot clear work after the deadline", async () => {
+	let signal: AbortSignal | undefined;
+	const slow = provider(async (_, cancellation) => {
+		signal = cancellation;
+		return new Promise(() => {});
+	});
+	expect(await screenJob(request, { provider: slow, timeoutMs: 5 })).toMatchObject({ allowed: false, unavailable: true });
+	expect(signal?.aborted).toBe(true);
+});
+
+test("missing coverage and contradictory clearances fail closed", async () => {
+	const clear = provider(async () => ({ allowed: true, provider: "test" }));
+	expect(await screenJob({ ...request, sequences: [] }, { provider: clear })).toMatchObject({ allowed: false, unavailable: true });
+	expect(await screenJob(request, { provider: { ...clear, name: UNSCREENED } })).toMatchObject({ allowed: false, unavailable: true });
+	const malformed = provider(async () => ({ allowed: true, reason: "incomplete", provider: "test" }));
+	expect(await screenJob(request, { provider: malformed })).toMatchObject({ allowed: false, unavailable: true });
+});
