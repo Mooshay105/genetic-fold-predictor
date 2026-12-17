@@ -67,7 +67,7 @@ test("builds titles, canonical paths and link previews", () => {
 });
 
 test("lists public pages for the sitemap and the static policy, never the workbench", () => {
-	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/security", "/credits", "/licences", "/privacy", "/terms", "/acceptable-use"]);
+	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/credits"]);
 	expect(new Set(SITEMAP_PATHS).size).toBe(SITEMAP_PATHS.length);
 	for (const page of PUBLIC_PAGES) expect(page.description.length).toBeGreaterThan(10);
 	expect(isPublicPage("/")).toBe(true);
@@ -81,7 +81,7 @@ test("lists public pages for the sitemap and the static policy, never the workbe
 
 test("publicPageMetadata uses each page's own description and rejects unknown paths", () => {
 	expect(publicPageMetadata("/security")).toMatchObject({
-		title: "Security - Protein Fold Predictor",
+		title: "Draft — Security - Protein Fold Predictor",
 		description: PUBLIC_PAGES.find((page) => page.path === "/security")?.description,
 		alternates: { canonical: "/security" },
 	});
@@ -95,4 +95,13 @@ test("robots rules keep crawlers out of the workbench and the API and name the s
 		sitemap: `${NEW}/sitemap.xml`,
 		host: NEW,
 	});
+});
+
+test("review copies keep the static policy and opt out of search discovery", () => {
+	for (const path of ["/terms", "/acceptable-use", "/security", "/licences", "/privacy"]) {
+		expect(isPublicPage(path)).toBe(true);
+		expect(publicPageMetadata(path)).toMatchObject({ robots: NO_INDEX });
+		expect(SITEMAP_PATHS).not.toContain(path);
+	}
+	expect(publicPageMetadata("/docs")).not.toHaveProperty("robots");
 });
