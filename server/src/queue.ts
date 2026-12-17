@@ -7,7 +7,7 @@ import { errorText } from "./log";
 import { JobStore } from "./store";
 
 /** Error for a job that was queued without a screening record, such as one queued before screening existed. */
-export const UNSCREENED_JOB = "This job was queued before biosecurity screening was added. Retry it to screen it and queue it again.";
+export const UNSCREENED_JOB = "This job lacks clearance under the current screening policy. Retry it to screen it and queue it again.";
 
 /** How long to wait before trying to start a job again after its status could not be saved, in milliseconds. */
 const START_RETRY_MS = 30_000;
@@ -24,8 +24,8 @@ export type JobQueueOptions = {
 	serverVersion?: string;
 	/** Package pin of each model's managed engine install, recorded in provenance. */
 	enginePackages?: Partial<Record<LocalEngine, string>>;
-	/** Fail queued jobs that carry no screening record, such as jobs queued before an update added screening. */
-	requireScreening?: boolean;
+	/** Require a matching screening record. Null blocks dispatch without a configured provider. */
+	requiredProvider?: string | null;
 	maxJobMinutes?: number;
 };
 
@@ -67,7 +67,7 @@ export class JobQueue {
 	private readonly defaultMsaServer: boolean;
 	private readonly serverVersion: string | undefined;
 	private readonly enginePackages: Partial<Record<LocalEngine, string>>;
-	private readonly requireScreening: boolean;
+	private readonly requiredProvider?: string | null;
 	readonly maxJobMinutes: number;
 
 	constructor(
@@ -79,7 +79,7 @@ export class JobQueue {
 		this.maxJobMinutes = typeof retryOrOptions === "number" ? 120 : retryOrOptions.maxJobMinutes ?? 120;
 		this.serverVersion = typeof retryOrOptions === "number" ? undefined : retryOrOptions.serverVersion;
 		this.enginePackages = typeof retryOrOptions === "number" ? {} : retryOrOptions.enginePackages ?? {};
-		this.requireScreening = typeof retryOrOptions === "number" ? false : retryOrOptions.requireScreening ?? false;
+		this.requiredProvider = typeof retryOrOptions === "number" ? undefined : retryOrOptions.requiredProvider;
 		if (typeof retryOrOptions === "number") {
 			this.retryMs = retryOrOptions;
 			this.workers = [undefined];
@@ -110,7 +110,7 @@ export class JobQueue {
 					this.store.update(job.id, { status: "failed", error: AF3_WARNING, finishedAt: new Date().toISOString() });
 					continue;
 				}
-				if (this.requireScreening && !job.screening) {
+				if (this.requiredProvider !== undefined && (!this.requiredProvider || job.screening?.provider !== this.requiredProvider || !Number.isFinite(Date.parse(job.screening.at)))) {
 					this.store.update(job.id, { status: "failed", error: UNSCREENED_JOB, finishedAt: new Date().toISOString() });
 					continue;
 				}

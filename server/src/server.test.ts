@@ -661,3 +661,26 @@ test("screens edited chains, requeued jobs and queued jobs without a record, and
 
 	await queue.close();
 });
+
+test("a retry cannot apply an outdated screening decision to changed inputs", async () => {
+	const started = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const { store, queue, call } = screenedHandler({ provider: {
+		name: "example",
+		screen: async () => {
+			started.resolve();
+			await resume.promise;
+			return { allowed: true, provider: "example" };
+		},
+	} });
+	const job = store.create("original", [dna]);
+	store.update(job.id, { status: "failed" });
+	const pending = call("POST", `/api/jobs/${job.id}/retry`);
+	await started.promise;
+	store.update(job.id, { chains: [protein] });
+	resume.resolve();
+	expect((await pending).status).toBe(409);
+	expect(store.get(job.id)).toMatchObject({ status: "failed", chains: [protein] });
+	expect(store.get(job.id)?.screening).toBeUndefined();
+	await queue.close();
+});

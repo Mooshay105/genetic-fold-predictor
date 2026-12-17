@@ -8,7 +8,7 @@ import { workDisabled } from "../../utils/features";
 import { type Job, jobResidues, serverLink } from "../../utils/fold-server-api";
 import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { readServerName } from "../../utils/org-servers";
-import { ScreeningPolicy, screenJob, screeningMode, screeningSequences, serverScreeningPolicy } from "../../utils/biosecurity";
+import { UNSCREENED, ScreeningPolicy, screenJob, screeningMode, screeningSequences, serverScreeningPolicy } from "../../utils/biosecurity";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
@@ -645,7 +645,7 @@ async function start() {
 		maxJobMinutes,
 		serverVersion: VERSION,
 		enginePackages: managedEnginePackages(dir, engineCommands),
-		requireScreening: true,
+		requiredProvider: screeningPolicy.provider?.name ?? (screeningPolicy.allowUnscreened ? UNSCREENED : null),
 	});
 	const origins = [...DEFAULT_ORIGINS, ...values.origin.map((origin) => origin.replace(/\/+$/, ""))];
 	if (values["ui-port"] !== undefined || values["ui-host"] !== undefined || values["no-ui"]) {
