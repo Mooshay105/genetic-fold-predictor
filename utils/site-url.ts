@@ -24,6 +24,7 @@ export type PublicPage = {
 export const PUBLIC_PAGES: readonly PublicPage[] = [
 	{ path: "/", description: SITE_DESCRIPTION },
 	{ path: "/docs", title: "Docs", description: "How Protein Fold Predictor works, and how to install, run, update and share your own fold-server." },
+	{ path: "/pricing", title: "Pricing", description: "Proposed Pro and Enterprise plans for hosted predictions." },
 	{ path: "/security", title: "Security", description: "How Protein Fold Predictor and fold-server protect sequences, results and access tokens." },
 	{ path: "/credits", title: "Credits", description: "The open-source models, libraries and services Protein Fold Predictor is built on." },
 	{ path: "/licences", title: "Licences", description: "The licence of Protein Fold Predictor and fold-server, and where to find each model's licence." },
