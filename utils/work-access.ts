@@ -6,8 +6,8 @@ import { quotaDatabase } from "./quota-db";
 const unavailable = { ok: false, status: 503, message: "Work is temporarily unavailable." } as const;
 
 /**
- * Authenticates before reserving quota and fails closed on configuration or storage errors.
- * @param kind Category being charged.
+ * Checks work access. Only heartbeat requests use the shared API rate limiter.
+ * @param kind Protected operation. Customer-run jobs have no hosted allowance.
  * @returns The trusted session or an error safe to send to the caller.
  */
 export async function workAccess(kind: QuotaKind = "request") {
@@ -16,7 +16,7 @@ export async function workAccess(kind: QuotaKind = "request") {
 	const { userId, orgId } = session;
 	if (workDisabled()) return unavailable;
 	try {
-		if (!(await reserveQuota(quotaDatabase(), kind, userId, orgId))) {
+		if (kind === "heartbeat" && !(await reserveQuota(quotaDatabase(), kind, userId, orgId))) {
 			return { ok: false, status: 429, message: "Rate limit or daily quota reached. Try again later." } as const;
 		}
 	} catch {

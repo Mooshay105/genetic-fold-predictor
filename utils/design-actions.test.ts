@@ -1,9 +1,5 @@
-import { createClient } from "@libsql/client";
-import { drizzle } from "drizzle-orm/libsql";
 import { mock, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mmcifToPdb, parseMpnnFasta } from "./bio-formats";
-const db = drizzle(createClient({ url: "file::memory:" }));
-mock.module("./quota-db", () => ({ quotaDatabase: () => db }));
 const unexpectedClerkCall = async () => {
 	throw new Error("Unexpected Clerk account lookup in design test");
 };

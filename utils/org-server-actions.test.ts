@@ -171,20 +171,19 @@ test("guests cannot use actions or API routes", async () => {
 	])) expect(result).toMatchObject({ ok: false, status: 401 });
 });
 
-test("kill switch and unavailable quota storage fail closed", async () => {
+test("kill switch blocks work but Turso outages only block metered operations", async () => {
 	const old = process.env.WORK_KILL_SWITCH;
 	try {
 		process.env.WORK_KILL_SWITCH = "on";
 		expect(await authorizeJob()).toMatchObject({ ok: false, status: 503, message: "Work is temporarily unavailable." });
 		delete process.env.WORK_KILL_SWITCH;
 		storageDown = true;
-		const refusal = {
-			ok: false,
-			status: 503,
-			message: "We can’t check usage right now. Please try again later or contact support.",
-		};
-		expect(await getServerTicket("s1")).toEqual(refusal);
-		expect(await authorizeJob("s1", crypto.randomUUID())).toEqual(refusal);
+		expect((await getServerTicket("s1")).ok).toBe(true);
+		expect((await authorizeJob("s1", crypto.randomUUID())).ok).toBe(true);
+		expect(await authorizeJob()).toEqual({ ok: true, value: null });
+		expect((await listOrgServers()).ok).toBe(true);
+		const { POST } = await import("../app/api/heartbeat/route");
+		expect((await POST(new Request("https://example.test", { method: "POST" }))).status).toBe(503);
 	} finally {
 		storageDown = false;
 		if (old === undefined) delete process.env.WORK_KILL_SWITCH;
