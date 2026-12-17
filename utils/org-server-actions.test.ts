@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, mock, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
 import { ORG_SERVERS_KEY, StoredServer } from "./org-servers";
 import { verifyTicket } from "./server-ticket";
 
@@ -17,11 +17,12 @@ mock.module("@clerk/nextjs/server", () => ({
 		organizations: {
 			getOrganization: async ({ organizationId }: { organizationId: string }) => {
 				if (failing) throw new Error("clerk down");
-				return { id: organizationId, privateMetadata: metadata };
+				return { id: organizationId, name: "Lab", privateMetadata: metadata };
 			},
 			updateOrganizationMetadata: async (orgId: string, params: { privateMetadata: Record<string, unknown> }) => {
 				writes.push({ orgId, privateMetadata: params.privateMetadata });
 				metadata = { ...metadata, ...params.privateMetadata };
+				return { id: orgId, name: "Lab", privateMetadata: metadata };
 			},
 		},
 	}),
@@ -275,4 +276,187 @@ test("settings preview exposes only the active plan and never returns private me
 		if (original === undefined) delete process.env.HOSTED_PLAN_PREVIEW;
 		else process.env.HOSTED_PLAN_PREVIEW = original;
 	}
+});
+
+const { startSandboxCheckout, sandboxStatus, sendSandboxSample } = await import("./sandbox-actions");
+const { sandboxEnabled } = await import("./stripe-sandbox");
+
+describe("local Stripe sandbox", () => {
+	const org = "org_1";
+	const customer = { id: "cus_test1", livemode: false, metadata: { pfp_clerk_org: org } };
+	const checkout = {
+		id: "cs_test_checkout1", customer: customer.id, client_reference_id: org, livemode: false,
+		mode: "subscription", status: "open", url: "https://checkout.stripe.com/c/pay/cs_test_checkout1#test",
+	};
+	const pro = "price_1UnccPLjqpwoUGt3m8DRZP2J";
+	const usage = "price_1UnchWLjqpwoUGt3M9b543UY";
+	const item = (id: string, unit_amount: number, usage_type: string) => ({
+		price: { id, unit_amount, livemode: false, currency: "usd", recurring: { interval: "month", interval_count: 1, usage_type } },
+	});
+	const licensed = { ...item(pro, 1000, "licensed"), quantity: 1 };
+	const metered = item(usage, 1, "metered");
+	const sub = {
+		id: "sub_test1", customer: customer.id, livemode: false, metadata: customer.metadata, status: "active",
+		items: { has_more: false, data: [metered, licensed] },
+	};
+	const empty = { has_more: false, data: [] };
+	const subscriptions = { has_more: false, data: [sub] };
+	const config = {
+		STRIPE_SANDBOX_ENABLED: "1",
+		STRIPE_SANDBOX_SECRET_KEY: "rk_test_fixture",
+		NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_test_fixture",
+		STRIPE_SANDBOX_ORIGIN: "http://localhost:3000",
+		NODE_ENV: "test",
+		VERCEL: "",
+	};
+	const previous = new Map(Object.keys(config).map((key) => [key, process.env[key]]));
+	const realFetch = globalThis.fetch;
+	const calls: { url: string; headers: Headers; form: URLSearchParams; method: string }[] = [];
+	const replies: (Response | object)[] = [];
+
+	beforeEach(() => {
+		Object.assign(process.env, config);
+		session.orgRole = "org:admin";
+		calls.length = replies.length = 0;
+		globalThis.fetch = (async (input: string, init: RequestInit) => {
+			const headers = new Headers(init.headers);
+			const form = new URLSearchParams(init.body as URLSearchParams);
+			calls.push({ url: String(input), headers, form, method: init.method! });
+			if (init.redirect !== "error" || init.cache !== "no-store" || !init.signal || !String(input).startsWith("https://api.stripe.com/v1/")) {
+				throw new Error("Unexpected transport");
+			}
+			const reply = replies.shift();
+			if (!reply) throw new Error("Unexpected request");
+			return reply instanceof Response ? reply : Response.json(reply);
+		}) as typeof fetch;
+	});
+
+	afterEach(() => {
+		globalThis.fetch = realFetch;
+		for (const [key, value] of previous) {
+			if (value === undefined) delete process.env[key];
+			else process.env[key] = value;
+		}
+	});
+
+	test("disabled by default, in production, on Vercel and for live credentials", async () => {
+		expect(sandboxEnabled({})).toBe(false);
+		expect(sandboxEnabled(config)).toBe(true);
+		for (const patch of [
+			{ NODE_ENV: "production" }, { VERCEL: "1" }, { STRIPE_SANDBOX_ENABLED: "0" },
+			{ NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: "pk_live_fixture" }, { STRIPE_SANDBOX_SECRET_KEY: "sk_live_fixture" },
+			{ STRIPE_SANDBOX_SECRET_KEY: "" },
+		]) {
+			Object.assign(process.env, config, patch);
+			expect((await startSandboxCheckout(org)).ok).toBe(false);
+			expect((await sandboxStatus(org)).ok).toBe(false);
+			expect((await sendSandboxSample(org)).ok).toBe(false);
+		}
+		expect(calls).toHaveLength(0);
+		expect(writes).toHaveLength(0);
+	});
+
+	test("checks organization, role, sign-in and Enterprise status on every action", async () => {
+		expect(await listOrgServers()).toMatchObject({ ok: true, value: { sandboxBilling: true } });
+		for (const candidate of [
+			{ userId: null }, { userId: "user", orgId: org, orgRole: "org:member" },
+			{ userId: "user", orgId: "another", orgRole: "org:admin" },
+			{ userId: "user", orgId: org, orgRole: "org:admin" },
+		]) {
+			session = candidate;
+			if (candidate.orgId === org && candidate.orgRole === "org:admin") metadata.hostedPlan = "enterprise";
+			expect((await startSandboxCheckout(org)).ok).toBe(false);
+			expect((await sandboxStatus(org)).ok).toBe(false);
+			expect((await sendSandboxSample(org)).ok).toBe(false);
+		}
+		expect(calls).toHaveLength(0);
+		expect(writes).toHaveLength(0);
+	});
+
+	test("reads never create customers and checkout binds both prices to a separate test customer", async () => {
+		expect(await sandboxStatus(org)).toEqual({ ok: true, name: "Lab", active: false });
+		expect((await sendSandboxSample(org)).ok).toBe(false);
+		expect(calls).toHaveLength(0);
+		replies.push(customer, empty, empty, checkout);
+		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url: checkout.url });
+		expect(writes).toEqual([{ orgId: org, privateMetadata: { pfpStripeSandboxCustomerId: customer.id } }]);
+		expect(calls.map((call) => [call.method, call.url.slice("https://api.stripe.com/v1".length)])).toEqual([
+			["POST", "/customers"], ["GET", "/checkout/sessions?customer=cus_test1&limit=1"],
+			["GET", "/subscriptions?customer=cus_test1&limit=2"], ["POST", "/checkout/sessions"],
+		]);
+		expect(Object.fromEntries(calls[0].form)).toEqual({ "metadata[pfp_clerk_org]": org });
+		expect(Object.fromEntries(calls[3].form)).toEqual({
+			customer: customer.id, client_reference_id: org, mode: "subscription",
+			"subscription_data[metadata][pfp_clerk_org]": org,
+			"adaptive_pricing[enabled]": "false",
+			"line_items[0][price]": pro, "line_items[0][quantity]": "1", "line_items[1][price]": usage,
+			success_url: "http://localhost:3000/app/billing", cancel_url: "http://localhost:3000/app/billing",
+		});
+		expect(calls[0].headers.get("Idempotency-Key")).toBeTruthy();
+		expect(calls[3].headers.get("Idempotency-Key")).toBeTruthy();
+		expect(JSON.stringify(await listOrgServers())).not.toContain(customer.id);
+		replies.push(customer, { data: [checkout] }, empty);
+		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url: checkout.url });
+		expect(calls.filter((call) => call.method === "POST")).toHaveLength(2);
+	});
+
+	test("rejects cross-organization and live data, unsafe URLs and network failures", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		for (const reply of [
+			{ ...customer, metadata: { pfp_clerk_org: "another" } }, { ...customer, livemode: true },
+			{ ...customer, id: "cus_other" }, new Response("private diagnostic", { status: 401 }),
+		]) {
+			replies.push(reply);
+			expect(await sandboxStatus(org)).toEqual({ ok: false, message: "Could not verify sandbox billing. Check the test account and try again." });
+		}
+		for (const patch of [
+			{ url: "https://checkout.stripe.com.example.org/c/pay/cs_test_checkout1" }, { livemode: true },
+			{ customer: "cus_another" }, { client_reference_id: "another" }, { id: "cs_live_wrong" },
+		]) {
+			replies.push(customer, empty, empty, { ...checkout, ...patch });
+			expect((await startSandboxCheckout(org)).ok).toBe(false);
+		}
+		process.env.STRIPE_SANDBOX_ORIGIN = "https://example.org";
+		replies.push(customer);
+		expect((await startSandboxCheckout(org)).ok).toBe(false);
+		expect((await sandboxStatus(org)).ok).toBe(false);
+	});
+
+	test("never trusts a redirect, ambiguous subscriptions or an incorrect price pair", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		for (const patch of [
+			{ status: "past_due" }, { livemode: true }, { metadata: {} }, { customer: "cus_other" },
+			{ items: { has_more: false, data: [licensed] } },
+			{ items: { has_more: false, data: [licensed, item(usage, 2, "metered")] } },
+			{ items: { has_more: false, data: [licensed, item("price_other", 1, "metered")] } },
+		]) {
+			replies.push(customer, { has_more: false, data: [{ ...sub, ...patch }] });
+			expect((await sendSandboxSample(org)).ok).toBe(false);
+		}
+		replies.push(customer, { has_more: false, data: [sub, sub] });
+		expect((await sandboxStatus(org)).ok).toBe(false);
+		replies.push(customer, empty, subscriptions);
+		expect((await startSandboxCheckout(org)).ok).toBe(false);
+		expect(calls.every((call) => call.method === "GET")).toBe(true);
+	});
+
+	test("active sandbox subscriptions accept only the fixed sample with a stable daily identifier", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		replies.push(customer, subscriptions);
+		expect(await sandboxStatus(org)).toEqual({ ok: true, name: "Lab", active: true });
+		const identifier = "pfp-sample-sub_test1-" + new Date().toISOString().slice(0, 10);
+		const event = { identifier, event_name: "pfp_prediction_cents", livemode: false, payload: { stripe_customer_id: customer.id, value: "150" } };
+		for (const reply of [event, event, { ...event, livemode: true }]) {
+			replies.push(customer, subscriptions, reply);
+			expect((await sendSandboxSample(org)).ok).toBe(!reply.livemode);
+			const last = calls.at(-1)!;
+			expect(last.url).toBe("https://api.stripe.com/v1/billing/meter_events");
+			expect(last.headers.get("Idempotency-Key")).toBe(identifier);
+			expect(Object.fromEntries(last.form)).toEqual({
+				identifier, event_name: "pfp_prediction_cents", "payload[stripe_customer_id]": customer.id, "payload[value]": "150",
+			});
+		}
+		const { currentHostedPlan } = await import("./hosted-plan");
+		expect((await currentHostedPlan()).plan).toBe("none");
+	});
 });

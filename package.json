@@ -4,6 +4,7 @@
 	"private": true,
 	"scripts": {
 		"dev": "next dev",
+		"dev:stripe": "bash scripts/stripe-sandbox.sh",
 		"build": "next build",
 		"start": "next start",
 		"typecheck": "next typegen && tsc --noEmit",

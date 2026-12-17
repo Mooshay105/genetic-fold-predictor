@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AF3_WARNING, isLocalEngine, type LocalEngine } from "./models";
 import { currentHostedPlan, type HostedPlan } from "./hosted-plan";
+import { sandboxEnabled } from "./stripe-sandbox";
 import { workAccess } from "./work-access";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { ServerConnection, parseServerLink } from "./fold-server-api";
@@ -30,6 +31,7 @@ export type OrgServerList = {
 	/** Its fold servers, without their tokens. */
 	servers: OrgServer[];
 	hostedPlan?: HostedPlan;
+	sandboxBilling?: true;
 };
 
 /** A server action's outcome. */
@@ -81,9 +83,17 @@ export async function listOrgServers(): Promise<ActionResult<OrgServerList>> {
 		if (!access.ok) return access;
 		const { orgId, isAdmin } = access;
 		if (!orgId) return { ok: true, value: { signedIn: true, orgId, isAdmin: false, servers: [] } };
-		const { servers } = await loadServers(orgId);
-		const hostedPlan = process.env.HOSTED_PLAN_PREVIEW === "1" ? await currentHostedPlan() : undefined;
-		return { ok: true, value: { signedIn: true, orgId, isAdmin, servers: servers.map(toOrgServer), ...(hostedPlan ? { hostedPlan } : {}) } };
+		const { servers, metadata } = await loadServers(orgId);
+		const sandboxBilling = isAdmin && sandboxEnabled() && metadata.hostedPlan !== "enterprise";
+		const hostedPlan = !sandboxBilling && process.env.HOSTED_PLAN_PREVIEW === "1" ? await currentHostedPlan() : undefined;
+		return {
+			ok: true,
+			value: {
+				signedIn: true, orgId, isAdmin, servers: servers.map(toOrgServer),
+				...(hostedPlan && { hostedPlan }),
+				...(sandboxBilling && { sandboxBilling: true }),
+			},
+		};
 	} catch {
 		return failure();
 	}

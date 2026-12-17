@@ -397,6 +397,9 @@ export function OrgServersPanel() {
 				<p className={s.muted}>Loading...</p>
 			) : (
 				<>
+					{current.sandboxBilling && (
+						<a href="/app/billing" className="self-start underline">Test Pro billing in the Stripe sandbox</a>
+					)}
 					{current.hostedPlan && (
 						<section className={s.box}>
 							<h3 className="font-bold">Hosted predictions preview</h3>
