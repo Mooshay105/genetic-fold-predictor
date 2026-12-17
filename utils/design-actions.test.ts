@@ -1,4 +1,5 @@
 import { mock, afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { NO_SCREENING_PROVIDER } from "./biosecurity";
 import { mmcifToPdb, parseMpnnFasta } from "./bio-formats";
 const unexpectedClerkCall = async () => {
 	throw new Error("Unexpected Clerk account lookup in design test");
@@ -12,6 +13,7 @@ const { runProteinMpnn, runRfd4Proteina, runRfdiffusion } = await import("./desi
 
 const realFetch = globalThis.fetch;
 const realFlag = process.env.FEATURE_DESIGN;
+const realScreening = process.env.BIOSECURITY_ALLOW_UNSCREENED;
 let fetchCalls = 0;
 
 beforeEach(() => {
@@ -27,6 +29,8 @@ afterEach(() => {
 	globalThis.fetch = realFetch;
 	if (realFlag === undefined) delete process.env.FEATURE_DESIGN;
 	else process.env.FEATURE_DESIGN = realFlag;
+	if (realScreening === undefined) delete process.env.BIOSECURITY_ALLOW_UNSCREENED;
+	else process.env.BIOSECURITY_ALLOW_UNSCREENED = realScreening;
 });
 
 describe("bio-formats design helpers", () => {
@@ -82,7 +86,17 @@ describe("design actions", () => {
 		expect(fetchCalls).toBe(0);
 	});
 
+	test("refuse valid input while no biosecurity screening provider is configured", async () => {
+		delete process.env.BIOSECURITY_ALLOW_UNSCREENED;
+		const blocked = { ok: false, status: 403, message: NO_SCREENING_PROVIDER };
+		expect(await runRfdiffusion({ contigs: "80-120" })).toMatchObject(blocked);
+		expect(await runProteinMpnn({ inputPdb: "ATOM 1 CA ALA A 1\nEND\n" })).toMatchObject(blocked);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_in\n_atom_site.id\n" })).toMatchObject(blocked);
+		expect(fetchCalls).toBe(0);
+	});
+
 	test("say no provider is configured for valid input when the flag is on, without any network call", async () => {
+		process.env.BIOSECURITY_ALLOW_UNSCREENED = "1";
 		const none = { ok: false, status: 501 };
 		expect(await runRfdiffusion({ contigs: "80-120", hotspotRes: ["A50"], diffusionSteps: 40 })).toMatchObject(none);
 		expect(await runProteinMpnn({ inputPdb: "ATOM 1 CA ALA A 1\nEND\n", numSeqPerTarget: 2, samplingTemp: 0.2 })).toMatchObject(none);
