@@ -9,15 +9,15 @@
 }
 
 :root {
-	--app-font: "Comic Neue", cursive;
+	--app-font: var(--font-comic), cursive;
 }
 
 :root[data-font="legible"] {
-	--app-font: "Atkinson Hyperlegible", system-ui, sans-serif;
+	--app-font: var(--font-legible), system-ui, sans-serif;
 }
 
 :root[data-font="roboto"] {
-	--app-font: Roboto, system-ui, sans-serif;
+	--app-font: var(--font-roboto), system-ui, sans-serif;
 }
 
 :root[data-font="system"] {

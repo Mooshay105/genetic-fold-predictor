@@ -3,9 +3,11 @@
 import { useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import type { PostHog } from "posthog-js";
-import { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { button, primaryButton } from "./ui";
-import { Consent, POSTHOG_HOST, consentCookie, parseConsent, resolveConsent } from "@/utils/analytics";
+import { useHydrated } from "./use-hydrated";
+import { CONSENT_COOKIE, Consent, POSTHOG_HOST, consentCookie, parseConsent, resolveConsent } from "@/utils/analytics";
+import { readCookie } from "@/utils/cookies";
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
 
@@ -22,9 +24,17 @@ export function useAnalytics() {
 	return useContext(AnalyticsContext);
 }
 
-export function AnalyticsProvider({ initialConsent, children }: { initialConsent: Consent | null; children: React.ReactNode }) {
-	const { user, isLoaded } = useUser();
-	const [guestConsent, setGuestConsent] = useState(initialConsent);
+const ignoreChanges = () => () => {};
+const cookieConsent = () => parseConsent(readCookie(document.cookie, CONSENT_COOKIE));
+const serverConsent = () => null;
+
+export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
+	const { user, isLoaded: clerkLoaded } = useUser();
+	const hydrated = useHydrated();
+	const isLoaded = clerkLoaded && hydrated;
+	const savedConsent = useSyncExternalStore(ignoreChanges, cookieConsent, serverConsent);
+	const [guestChoice, setGuestConsent] = useState<Consent | null>(null);
+	const guestConsent = guestChoice ?? savedConsent;
 	const [chosen, setChosen] = useState<{ owner: string | null; value: Consent } | null>(null);
 	const [account, setAccount] = useState<string | null>(null);
 	if (isLoaded && (user?.id ?? null) !== account) {

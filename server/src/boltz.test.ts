@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
-import { BoltzOptions, boltzRunner, canLimitMemory, findModel, limitMemory, parseMemoryLimit, shebangInterpreter } from "./boltz";
+import { BoltzOptions, LOG_TAIL, boltzRunner, canLimitMemory, findModel, limitMemory, outputTail, parseMemoryLimit, shebangInterpreter } from "./boltz";
 
 const protein: JobChain = { id: "A", type: "protein", sequence: "MGREE" };
 
@@ -25,7 +25,7 @@ function fakeBoltz(body: string): string {
 input="$2"
 shift 2
 while [ $# -gt 0 ]; do
-	case "$1" in --out_dir) out="$2"; shift ;; esac
+	case "$1" in --out_dir) out="$2"; shift ;; --cache) cache="$2"; shift ;; esac
 	shift
 done
 name=$(basename "$input" .yaml)
@@ -37,7 +37,7 @@ ${body}
 }
 
 function options(command: string, extra: Partial<BoltzOptions> = {}): BoltzOptions {
-	return { command, accelerator: "cpu", msaServer: false, workDir: join(dir, "work"), ...extra };
+	return { command, prepareWeights: async () => dir, accelerator: "cpu", msaServer: false, workDir: join(dir, "work"), ...extra };
 }
 
 function alive(pid: number): boolean {
@@ -49,27 +49,31 @@ function alive(pid: number): boolean {
 	}
 }
 
-test("runs boltz, returns the model and streams its output", async () => {
-	const command = fakeBoltz(`echo "Checking input data."
+test("runs Boltz and exposes only structured progress", async () => {
+	const command = fakeBoltz(`[ "$cache" = "${dir}" ] || exit 1
+echo "Checking input data."
 printf 'Predicting 50%%\\r' >&2
 mkdir -p "$out/boltz_results_$name/predictions/$name"
 cp "$input" "$out/boltz_results_$name/predictions/$name/\${name}_model_0.cif"`);
+	const progress: unknown[] = [];
+	const run = boltzRunner(options(command));
+	const result = await run("job1", [protein], new AbortController().signal, { onProgress: (event) => progress.push(event) });
 	const output: string[] = [];
-	const exited: string[] = [];
-	const run = boltzRunner(options(command, { onOutput: (id, chunk) => output.push(`${id}:${chunk}`), onExit: (id) => exited.push(id) }));
-
-	const result = await run("job1", [protein], new AbortController().signal);
+	await boltzRunner(options(command, { onOutput: (id, chunk) => output.push(`${id}:${chunk}`) }))("job5", [protein], new AbortController().signal);
+	expect(output.join("")).toContain("job5:Checking input data.");
+	expect(output.join("")).toContain("Predicting 50%");
 
 	expect(result.text).toContain('sequence: "MGREE"');
 	expect(result.text).toContain("msa: empty");
 	expect(result.models).toHaveLength(1);
-	expect(output.join("")).toContain("job1:Checking input data.");
-	expect(output.join("")).toContain("Predicting 50%");
-	expect(exited).toEqual(["job1"]);
+	expect(result.modelRevision).toMatch(/^boltz-community\/boltz-2@[a-f0-9]{40}$/);
+	expect(Object.keys(result.weightsSha256 ?? {})).toContain("boltz2_conf.ckpt");
+	expect(progress).toContainEqual({ stage: "predicting", percent: 50 });
+	expect(JSON.stringify(progress)).not.toContain("Checking input");
 	expect(readdirSync(join(dir, "work"))).toEqual([]);
 });
 
-test("reports a failed run with the end of boltz's output", async () => {
+test("keeps the end of the engine output in the failed job's error", async () => {
 	const command = fakeBoltz(`echo "line one" >&2
 echo "CUDA out of memory" >&2
 exit 3`);
@@ -77,9 +81,14 @@ exit 3`);
 
 	const error = await run("job2", [protein], new AbortController().signal).catch((caught) => caught as Error);
 
-	expect(error.message).toContain("Boltz exited with code 3.");
-	expect(error.message).toContain("CUDA out of memory");
+	expect(error.message).toBe("Boltz exited with code 3. line one\nCUDA out of memory");
 	expect(existsSync(join(dir, "work", "job2"))).toBe(false);
+});
+
+test("outputTail keeps only the last five non-empty lines", () => {
+	expect(outputTail("")).toBe("");
+	expect(outputTail("a\r\nb\n\nc\rd\ne\nf\n")).toBe("b\nc\nd\ne\nf");
+	expect(LOG_TAIL).toBe(2000);
 });
 
 test("reports a run that exits cleanly without a model", async () => {

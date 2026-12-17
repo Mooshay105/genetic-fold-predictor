@@ -117,6 +117,19 @@ export function createZip(entries: ZipEntry[]): Uint8Array {
 }
 
 /**
+ * Lists checkpoint digests for the bundle README, skipping anything that is not a string pair.
+ * @param weights SHA-256 digests by checkpoint file name, as recorded in provenance; may be missing.
+ * @returns One `Weights SHA-256` line per checkpoint, sorted by file name.
+ */
+export function weightLines(weights: unknown): string[] {
+	if (!weights || typeof weights !== "object" || Array.isArray(weights)) return [];
+	return Object.entries(weights)
+		.filter((entry): entry is [string, string] => typeof entry[1] === "string")
+		.sort(([a], [b]) => a.localeCompare(b))
+		.map(([file, digest]) => `Weights SHA-256 (${file}): ${digest}`);
+}
+
+/**
  * Builds a complete scientific reproducibility ZIP bundle for a prediction result:
  * all ranked coordinate models, confidence metrics, PAE matrices, Boltz input YAML,
  * and provenance metadata.
@@ -167,6 +180,10 @@ export function buildResultBundle(params: {
 			? [
 					`Engine: ${params.provenance.model} (${params.provenance.backend})`,
 					...(params.provenance.engineVersion ? [`Version: ${params.provenance.engineVersion}`] : []),
+					...(params.provenance.enginePackage ? [`Engine package: ${params.provenance.enginePackage}`] : []),
+					...(params.provenance.serverVersion ? [`fold-server: ${params.provenance.serverVersion}`] : []),
+					...(params.provenance.modelRevision ? [`Model revision: ${params.provenance.modelRevision}`] : []),
+					...weightLines(params.provenance.weightsSha256),
 					`MSA mode: ${params.provenance.msaMode}`,
 					`Completed: ${params.provenance.timestamp}`,
 				]

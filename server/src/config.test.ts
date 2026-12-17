@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { canRun, dataDir, loadConfig, newToken, saveConfig } from "./config";
+import { canRun, configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
 
 let dir: string;
 const realXdg = process.env.XDG_DATA_HOME;
@@ -91,4 +91,14 @@ test("finds executables by path or on PATH, and only if they can run", () => {
 	expect(canRun("notes.txt")).toBe(false);
 	process.env.PATH = "";
 	expect(canRun("mytool")).toBe(false);
+});
+
+test("server MSA requires both admin opt-in and a valid explicit destination", () => {
+	const url = "https://msa.example.test/private";
+	expect(configuredMsaUrl(false, url)).toBeUndefined();
+	expect(configuredMsaUrl(false)).toBeUndefined();
+	expect(configuredMsaUrl(true, url)).toBe(url);
+	for (const invalid of [undefined, "", " ", "file:///tmp", "https://", "invalid"]) {
+		expect(() => configuredMsaUrl(true, invalid)).toThrow("--msa-server-url");
+	}
 });

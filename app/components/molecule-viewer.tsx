@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { viewerControlSize } from "./ui";
-import { Structure } from "@/utils/actions";
+import { Structure } from "@/utils/types";
 import { PLDDT_BANDS, detectUnitScalePlddt, plddtBandLabel } from "@/utils/confidence";
 import { loadViewer } from "@/utils/viewer-loader";
 import { distance3D } from "@/utils/structure-analysis";

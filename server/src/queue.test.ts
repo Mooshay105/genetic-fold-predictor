@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
-import { Runner } from "./boltz";
+import { BoltzRunResult, Runner } from "./boltz";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 
@@ -56,11 +56,12 @@ test("records why a job failed", async () => {
 	const { store, queue, pending, logs } = setup();
 	const job = store.create("a", chains);
 	queue.wake();
-	pending[0].reject(new Error("Boltz exited with code 1."));
+	pending[0].reject(new Error("Boltz exited with code 1. MKTAYIAK not found"));
 	await queue.idle();
-	expect(store.get(job.id)).toMatchObject({ status: "failed", error: "Boltz exited with code 1." });
+	expect(store.get(job.id)).toMatchObject({ status: "failed", error: "Boltz exited with code 1. MKTAYIAK not found" });
 	expect(store.get(job.id)?.finishedAt).toBeDefined();
-	expect(logs.at(-1)).toContain("failed: Boltz exited with code 1.");
+	expect(logs.at(-1)).toBe(`job ${job.id} failed`);
+	expect(logs.join("\n")).not.toContain("MKTAYIAK");
 });
 
 test("stopping only affects the running job and leaves its status to the caller", async () => {
@@ -153,7 +154,7 @@ test("marks the job failed and continues when writing the result throws", async 
 	pending[0].resolve("data_a");
 	await Bun.sleep(10);
 	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "disk full" });
-	expect(logs.some((line) => line.includes("failed: disk full"))).toBe(true);
+	expect(logs.some((line) => line.endsWith(" failed"))).toBe(true);
 	expect(queue.runningId()).toBe(b.id);
 	pending[1].resolve("data_b");
 	await queue.idle();
@@ -172,7 +173,7 @@ test("marks the job failed when updating to done throws and avoids unhandled rej
 	pending[0].resolve("data_a");
 	await queue.idle();
 	expect(store.get(a.id)).toMatchObject({ status: "failed", error: "cannot save done" });
-	expect(logs.some((line) => line.includes("cannot save done"))).toBe(true);
+	expect(logs.some((line) => line.endsWith(" failed"))).toBe(true);
 
 	const b = store.create("b", chains);
 	store.update = (id, patch) => {
@@ -182,7 +183,7 @@ test("marks the job failed when updating to done throws and avoids unhandled rej
 	queue.wake();
 	pending[1].resolve("data_b");
 	await queue.idle();
-	expect(logs.some((line) => line.includes(`job ${b.id} failed to save error: readonly disk`))).toBe(true);
+	expect(logs.some((line) => line.includes(`job ${b.id} failed to save error`))).toBe(true);
 });
 
 test("closing does not reset a job that has already finished or been deleted", async () => {
@@ -232,7 +233,7 @@ test("logs and stays idle when store.update throws in wake, including from done.
 	queue.wake();
 	expect(pending).toHaveLength(0);
 	expect(queue.runningId()).toBeUndefined();
-	expect(logs.some((line) => line.includes(`job ${a.id} failed to start: disk full`))).toBe(true);
+	expect(logs.some((line) => line.includes(`job ${a.id} failed to start`))).toBe(true);
 
 	failStart = false;
 	queue.wake();
@@ -249,7 +250,7 @@ test("logs and stays idle when store.update throws in wake, including from done.
 	expect(store.get(a.id)?.status).toBe("done");
 	expect(pending).toHaveLength(1);
 	expect(queue.runningId()).toBeUndefined();
-	expect(logs.some((line) => line.includes(`job ${b.id} failed to start: no space left`))).toBe(true);
+	expect(logs.some((line) => line.includes(`job ${b.id} failed to start`))).toBe(true);
 });
 
 test("leaves a job queued and tries again later when saving its running status fails", async () => {
@@ -272,4 +273,56 @@ test("leaves a job queued and tries again later when saving its running status f
 	await Bun.sleep(20);
 	expect(queue.runningId()).toBe(a.id);
 	expect(pending).toHaveLength(1);
+});
+
+test("timeouts abort the runner, mark failure and release the worker", async () => {
+	const store = new JobStore(dir);
+	const first = store.create("slow", chains);
+	const second = store.create("next", chains);
+	const queue = new JobQueue(store, async (id, _chains, signal) => {
+		if (id === second.id) return "done";
+		return new Promise<string>((resolve) => signal.addEventListener("abort", () => resolve("late")));
+	}, undefined, { maxJobMinutes: 0.0002 });
+	queue.wake();
+	await queue.idle();
+	await queue.idle();
+	expect(store.get(first.id)).toMatchObject({ status: "failed", error: expect.stringContaining("time limit") });
+	expect(store.readResult(first.id)).toBeUndefined();
+	expect(store.get(second.id)?.status).toBe("done");
+});
+
+test("legacy AlphaFold 3 jobs without matching approval never reach the runner", async () => {
+	const { store, queue, pending } = setup();
+	const job = store.create("legacy", chains, { model: "alphafold3", ownerScope: "clerk:org_1" });
+	queue.wake();
+	await queue.idle();
+	expect(store.get(job.id)).toMatchObject({ status: "failed", error: expect.stringContaining("non-commercial") });
+	expect(pending).toHaveLength(0);
+});
+
+test("records server version, engine package and weight pins in provenance, and leaves them out when unknown", async () => {
+	const run = async (options: ConstructorParameters<typeof JobQueue>[3], result: Partial<BoltzRunResult>) => {
+		const store = new JobStore(mkdtempSync(join(dir, "store-")));
+		const runner: Runner = async () => ({ text: "data_a", models: [{ index: 0, text: "data_a", format: "cif" }], ...result });
+		const queue = new JobQueue(store, runner, () => {}, options);
+		const job = store.create("a", chains);
+		queue.wake();
+		await queue.idle();
+		return store.readBundle(job.id)?.provenance;
+	};
+	const pinned = await run(
+		{ serverVersion: "0.9.0", enginePackages: { boltz2: "boltz==2.2.1" } },
+		{ modelRevision: "boltz-community/boltz-2@abc", weightsSha256: { "boltz2_conf.ckpt": "f00" } },
+	);
+	expect(pinned).toMatchObject({
+		serverVersion: "0.9.0",
+		enginePackage: "boltz==2.2.1",
+		modelRevision: "boltz-community/boltz-2@abc",
+		weightsSha256: { "boltz2_conf.ckpt": "f00" },
+	});
+	const bare = await run({}, {});
+	expect(bare).toBeDefined();
+	for (const key of ["serverVersion", "enginePackage", "modelRevision", "weightsSha256"]) expect(bare).not.toHaveProperty(key);
+	const numeric = await run(5, {});
+	expect(numeric).not.toHaveProperty("serverVersion");
 });

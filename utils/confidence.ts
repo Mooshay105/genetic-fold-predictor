@@ -451,7 +451,7 @@ function asNestedNumberRecord(value: unknown): Record<string, Record<string, num
 }
 
 /**
- * Normalizes confidence JSON from Boltz-2 CLI, NVIDIA Boltz-2 API, or OpenFold3 API
+ * Normalizes confidence JSON from the Boltz-2 CLI or OpenFold3
  * into a unified `ConfidenceMetrics` object.
  * @param raw Raw JSON object containing score fields.
  * @param affinityRaw Optional Boltz-2 affinity JSON object.

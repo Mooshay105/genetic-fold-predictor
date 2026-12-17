@@ -26,16 +26,18 @@ afterEach(() => {
 
 type Pending = { id: string; resolve: (text: string) => void; reject: (error: Error) => void; signal: AbortSignal };
 
-function setup() {
+function setup(msaMode?: "none" | "local", limits = {}) {
 	const pending: Pending[] = [];
-	const store = new JobStore(dir);
+	const store = new JobStore(dir, limits);
 	const queue = new JobQueue(store, (id, _chains, signal) =>
 		new Promise((resolve, reject) => {
 			pending.push({ id, resolve, reject, signal });
 			signal.addEventListener("abort", () => reject(new Error("aborted")));
 		}),
+		undefined,
+		{ defaultMsaServer: msaMode === "local" },
 	);
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ store, queue, msaMode, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -80,7 +82,13 @@ test("explains a boltz script whose venv Python is gone", () => {
 });
 
 test("passes the accelerator and MSA server flags to boltz", () => {
-	const args = boltzArgs("in.yaml", "out", { command: "boltz", accelerator: "cpu", msaServer: true, workDir: dir });
+	const base = { command: "boltz", accelerator: "cpu" as const, msaServer: true, workDir: dir };
+	expect(() => boltzArgs("in.yaml", "out", base)).toThrow("URL");
+	const admin = { ...base, msaServerUrl: "https://msa.example.test" };
+	const args = boltzArgs("in.yaml", "out", admin, { msaMode: "server" });
+	expect(args[args.indexOf("--msa_server_url") + 1]).toBe(admin.msaServerUrl);
+	expect(boltzArgs("in.yaml", "out", { ...admin, msaServer: false }, { msaMode: "server" })).not.toContain("--use_msa_server");
+	expect(boltzArgs("in.yaml", "out", admin, { msaMode: "single" })).not.toContain("--use_msa_server");
 	expect(args.slice(0, 2)).toEqual(["predict", "in.yaml"]);
 	expect(args).toContain("--use_msa_server");
 	expect(args[args.indexOf("--accelerator") + 1]).toBe("cpu");
@@ -444,6 +452,93 @@ test("lets the site call the API from its new and old hostnames", () => {
 	expect(DEFAULT_ORIGINS).toEqual([
 		"https://protein-fold-predictor.malcolmjh.com",
 		"https://genetic-fold-predictor.malcolmjh.com",
-		"http://localhost:3000",
 	]);
+});
+
+test("disabled MSA rejects new requests, edits, retries and restored jobs before execution", async () => {
+	const { store, queue, pending, call } = setup("none");
+	const options = { msaMode: "server" as const };
+	for (const model of [undefined, "boltz2"]) {
+		const response = await call("POST", "/api/jobs", { name: "x", chains: [protein], model, options });
+		expect(response.status).toBe(400);
+	}
+	expect(store.list()).toHaveLength(0);
+	const job = store.create("old", [protein]);
+	const path = "/api/jobs/" + job.id;
+	expect((await call("PATCH", path, { options })).status).toBe(400);
+	expect(store.get(job.id)?.options).toBeUndefined();
+	store.update(job.id, { options, status: "failed" });
+	expect((await call("POST", path + "/retry")).status).toBe(400);
+	expect(store.get(job.id)?.status).toBe("failed");
+	store.update(job.id, { status: "queued" });
+	queue.wake();
+	expect(store.get(job.id)?.status).toBe("failed");
+	expect(pending).toHaveLength(0);
+	await queue.close();
+});
+
+test("configured MSA ignores job destinations and checks the effective model on edits", async () => {
+	const { queue, call } = setup("local");
+	const options = { msaMode: "server", msaServerUrl: "https://other.example.test" };
+	const body = { name: "x", chains: [protein], options };
+	for (const model of ["protenix", "openfold3"]) {
+		expect((await call("POST", "/api/jobs", { ...body, model })).status).toBe(400);
+	}
+	const created = await call("POST", "/api/jobs", body);
+	expect(created.status).toBe(201);
+	expect(created.body.options).toEqual({ msaMode: "server" });
+	const path = "/api/jobs/" + created.body.id;
+	expect((await call("PATCH", path, { model: "protenix" })).status).toBe(400);
+	expect((await call("POST", "/api/jobs", { ...body, model: "chai1" })).status).toBe(201);
+	await queue.close();
+});
+
+test("requests without server MSA queue when MSA is disabled, and the retired nvidia mode is refused", async () => {
+	const { queue, call } = setup();
+	for (const options of [undefined, { msaMode: "single" }]) {
+		expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options })).status).toBe(201);
+	}
+	expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options: { msaMode: "nvidia" } })).status).toBe(400);
+	await queue.close();
+});
+
+test("reports and enforces waiting limits for creates, edits and retries", async () => {
+	const limits = { maxQueued: 2, maxQueuedPerOwner: 1 };
+	const { store, queue, call } = setup("none", limits);
+	expect((await call("GET", "/api/info")).body).toMatchObject({ ...limits, maxJobMinutes: 120 });
+	const body = { name: "job", chains: [protein] };
+	const running = (await call("POST", "/api/jobs", body)).body;
+	const waiting = (await call("POST", "/api/jobs", body)).body;
+	const rejected = await call("POST", "/api/jobs", body);
+	expect(rejected.status).toBe(429);
+	expect(rejected.body.error).toContain("per-owner");
+	expect((await call("PATCH", "/api/jobs/" + waiting.id, body)).status).toBe(200);
+	expect((await call("PATCH", "/api/jobs/" + running.id, body)).status).toBe(429);
+	expect(queue.isRunning(running.id)).toBe(true);
+	expect((await call("POST", "/api/jobs", body, "second-owner-test-token")).status).toBe(201);
+	expect((await call("POST", "/api/jobs", body)).body.error).toContain("server queue");
+	const failed = store.create("failed", [protein]);
+	store.update(failed.id, { status: "failed" });
+	expect((await call("POST", "/api/jobs/" + failed.id + "/retry")).status).toBe(429);
+	expect((await call("PATCH", "/api/jobs/" + failed.id, body)).status).toBe(429);
+	expect(store.get(failed.id)?.status).toBe("failed");
+	await queue.close();
+});
+
+test("the kill switch pauses existing work and blocks admission while keeping status available", async () => {
+	const previous = process.env.WORK_KILL_SWITCH;
+	const { call, queue, pending, store } = setup();
+	try {
+		process.env.WORK_KILL_SWITCH = "1";
+		const waiting = store.create("paused", [protein]);
+		queue.wake();
+		expect(pending).toHaveLength(0);
+		expect(store.get(waiting.id)?.status).toBe("queued");
+		expect((await call("POST", "/api/jobs", { name: "new", chains: [protein] })).status).toBe(503);
+		expect((await call("GET", "/api/info")).status).toBe(200);
+	} finally {
+		if (previous === undefined) delete process.env.WORK_KILL_SWITCH;
+		else process.env.WORK_KILL_SWITCH = previous;
+		await queue.close();
+	}
 });

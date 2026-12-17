@@ -11,8 +11,8 @@ import { OrgServersPanel } from "./org-servers-panel";
 import { ExperienceChoices } from "./tour";
 import { button, control } from "./ui";
 import { useFoldServer } from "./use-fold-server";
-import { useLocalOnly } from "./use-local-only";
 import { FONTS, Font, readPreferences } from "@/utils/preferences";
+import { APP_PATH } from "@/utils/site-url";
 import { Course } from "@/utils/tour";
 
 function Section({ title, description, children }: { title: string; description?: string; children: React.ReactNode }) {
@@ -38,8 +38,8 @@ export function PreferencesPanel() {
 	const startTour = (course: Course) => {
 		close();
 		const url = new URL(window.location.href);
-		if (pathname !== "/workbench" && pathname !== "/") {
-			router.push(`/?tour=${course}`);
+		if (pathname !== APP_PATH) {
+			router.push(`${APP_PATH}?tour=${course}`);
 			return;
 		}
 		url.searchParams.set("tour", course);
@@ -122,7 +122,6 @@ export function PreferencesPanel() {
 
 export function FoldServerPanel() {
 	const server = useFoldServer();
-	const [localOnly, setLocalOnly, temporary] = useLocalOnly();
 	const [link, setLink] = useState("");
 	const { isSignedIn } = useUser();
 	const { close } = useAccountDialogs();
@@ -130,24 +129,8 @@ export function FoldServerPanel() {
 	return (
 		<div className="flex flex-col">
 			<Section
-				title="Private mode"
-				description="Never send sequences to NVIDIA's hosted model. Every job then runs on the fold-server below."
-			>
-				<label className="flex flex-row items-center gap-2 cursor-pointer self-start">
-					<input
-						type="checkbox"
-						checked={localOnly}
-						onChange={(event) => setLocalOnly(event.target.checked)}
-						className="w-4 h-4 accent-line"
-					/>
-					Keep my sequences on my own server
-				</label>
-				{temporary && <p role="alert">This preference could not be saved. It applies only in this tab until you reload.</p>}
-			</Section>
-
-			<Section
 				title="Your fold-server"
-				description="Used for jobs that are too big for NVIDIA's hosted model, for batch screens, and for everything in private mode. This choice is saved in this browser."
+				description="Every prediction and batch screen runs on this server, so your sequences go only where you send them. Organization choices are saved. Personal links last until you reload, sign out or disconnect."
 			>
 				{server.orgServers.length > 0 && (
 					<label className="flex flex-col gap-1">
@@ -182,6 +165,7 @@ export function FoldServerPanel() {
 							<div className="flex flex-row gap-2">
 								<input
 									type="url"
+									autoComplete="off"
 									value={link}
 									onChange={(event) => setLink(event.target.value)}
 									placeholder="http://localhost:8765/#token=..."

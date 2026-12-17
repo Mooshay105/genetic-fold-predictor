@@ -1,15 +1,22 @@
 # Protein Fold Predictor
 
-Next.js 16 (App Router) + React 19 + Tailwind 4 site that sends protein/DNA
-sequences (protein, DNA or RNA) to NVIDIA's hosted Boltz-2 API (returns mmCIF; OpenFold3 runs only on
-fold-server) (`utils/actions.ts`, a server action, polling NVCF while a
-job is queued; `app/page.tsx` sets `maxDuration = 300` for it) and renders the
-result with 3Dmol.js in the browser. Signed-out visitors get a marketing page
-at `/` (`app/components/marketing.tsx`) and use the app without an account at
-`/workbench`; signed-in users get the app at `/`. The workbench
+Next.js 16 (App Router) + React 19 + Tailwind 4 site that builds folding jobs
+(protein, DNA, RNA and ligand chains), sends them from the browser to a
+self-hosted fold-server (below), and renders the results with 3Dmol.js. The
+site uses no hosted model APIs; without a connected fold-server the workbench
+shows a "Connect a fold-server" empty state. Public pages live in the
+`app/(marketing)` route group (`/`, docs, credits and privacy, all listed in
+`PUBLIC_PAGES` in `utils/site-url.ts`) and must
+stay static: no `cookies()`, `headers()` or `auth()` in them or in the root layout.
+The signed-in app is `/app` in `app/(app)` (Clerk `dynamic`, never indexed);
+`/workbench` redirects there, and `proxy.ts` sends signed-in visitors from `/` to it.
+`proxy.ts` gives `/app` and other non-public routes a nonce Content-Security-Policy
+and public pages a static one (`utils/csp.ts`); fonts come from `next/font`
+(`app/fonts.ts`) and the chosen one from the `font` cookie via an inline script whose
+hash both policies allow. The workbench
 (`app/components/workbench.tsx`, state in `use-predictor.ts`) keeps the chain
-editor, model and Predict visible and puts less-used tools in the File, Run,
-View and Help menus. New users pick a guidance level (`utils/preferences.ts`)
+editor, model and the queue button visible and puts less-used tools in the File, Run,
+View and Help menus. Protein design is hidden while no provider is available. New users pick a guidance level (`utils/preferences.ts`)
 that starts a guided tour (`utils/tour.ts`: the full or short folding course,
 or the app tour). Settings are Clerk popups with custom pages on
 the user profile: Preferences (font, which defaults to Comic Neue, and guidance)
@@ -24,8 +31,9 @@ it; only later pages take a start path. Preferences are stored in the user's
 Clerk `unsafeMetadata`; the font is mirrored in the `font` cookie so the
 server renders it.
 
-Keep the site compatible with every released fold-server version, including
-betas. The site deploys on each push to `main`, while universities and labs
+Keep the site compatible with every fold-server version released from the
+first self-hosted-only release onwards, including betas. Older servers no longer need to
+work. The site deploys on each push to `main`, while universities and labs
 may keep an older server for years. Preserve direct connections and existing
 job workflows. Detect support from API responses, handle missing fields in
 `utils/fold-server-client.ts`, and offer newer controls only when supported.
@@ -35,8 +43,8 @@ API changes against both old and current response shapes.
 The Help menu shows the site's version: `/api/version` matches the deployed
 commit (`VERCEL_GIT_COMMIT_SHA`, inlined into the client as `BUILD_COMMIT` by
 `next.config.ts`) to the fold-server release built from it
-(`utils/site-version.ts`), and after an NVIDIA job finishes the workbench asks
-the user to refresh when a newer deployment is live.
+(`utils/site-version.ts`), and after a finished fold-server job is opened the
+workbench asks the user to refresh when a newer deployment is live.
 
 Analytics use PostHog (US cloud) from the browser (`app/components/analytics.tsx`,
 helpers in `utils/analytics.ts`), only when `NEXT_PUBLIC_POSTHOG_KEY` is set.
@@ -57,15 +65,15 @@ organization's fold servers (URL plus admin token) live in its private
 metadata (`utils/org-servers.ts`), and the server actions in
 `utils/org-server-actions.ts` hand members short-lived tickets
 (`utils/server-ticket.ts`, HMAC-signed with the server's token) instead of the
-token. fold-server accepts the tickets, records the member's name as each
-job's `owner`, and lets organization admins use its admin API
+token. fold-server accepts the tickets, records the Clerk user ID as each
+job's `owner` with an organization scope and a separate display name, and lets organization admins use its admin API
 (`/api/admin/*`), which the Settings > Fold servers page shows. Tests mock
 `@clerk/nextjs/server` with `mock.module` and never call Clerk.
 
 `server/` is `fold-server`, a self-hosted CLI (Bun, no dependencies) that
 queues jobs and runs the local `boltz predict` command. The browser talks to it
 directly (`utils/fold-server-client.ts`, `app/components/use-fold-server.ts`)
-when NVIDIA's API cannot take a job. `utils/fold-server-api.ts` holds the
+for every job. `utils/fold-server-api.ts` holds the
 shared types and validation. fold-server runs several local engines
 (`server/src/engines.ts`, `utils/models.ts`: Boltz-2, Boltz-1, Chai-1,
 Protenix, OpenFold3, ESMFold, AlphaFold3). `fold-server engines install` (also
@@ -84,9 +92,7 @@ name`, carried in the printed link as `&name=`) and whether to create the
 systemd service, then runs `fold-server engines warmup` (one tiny job per new
 engine) so the engines download their weights. Engine command
 lines and file formats must match the engine's published documentation; do not
-add flags from memory. The site also calls NVIDIA's MSA Search and design NIMs
-(`utils/nvidia.ts`, `utils/design-actions.ts`), whose request shapes follow
-docs.api.nvidia.com; server action files may only export async functions. Server code uses only `node:*` APIs plus
+add flags from memory. Server action files may only export async functions. Server code uses only `node:*` APIs plus
 `Bun.serve` (typed locally in `server/src/cli.ts`), so the root typecheck and
 tests cover it. Build it with `bun run build` inside `server/`; its tests
 must never start a real Boltz process.
@@ -160,18 +166,17 @@ function in `utils/` and `server/src/` has unit tests; keep it that way when
 adding helpers (`bun run test:coverage` shows gaps). The React views have no
 tests by design. They are
 excluded from `tsconfig.json` because the project has no `@types/bun`; do not
-add it without asking. Tests must never call the real NVIDIA API: stub
-`globalThis.fetch` as `utils/actions.test.ts` does.
+add it without asking. Tests must never call real external APIs: stub
+`globalThis.fetch` as `utils/fold-server-client.test.ts` does.
 
 ### Viewing the app
 
 `bun run dev` serves the app at http://localhost:3000 (the credits page is
-at `/credits`). There is no database or seed data; sign-in is optional. Every page needs
+at `/credits`). There is no database or seed data; sign-in is required for the workbench. Every page needs
 the Clerk keys (`NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`, `CLERK_SECRET_KEY`) in
 `.env.local`, or it answers 500; `next build` works without them. With them,
-the page loads and the UniProt search works, but pressing Predict calls
-the NVIDIA API and needs `NVIDIA_API_KEY` in `.env.local`. Without a key the
-request fails and the page shows its "Oops!" error message, which is expected.
+the page loads and the UniProt search works, and queueing a job needs a
+running fold-server (`bun run build` in `server/`, then run it locally).
 
 ### What merging does
 
@@ -201,11 +206,11 @@ resulting production deploy is acceptable.
 
 ### Never touch
 
-- `.env.local` or any other `.env*` file, and the `NVIDIA_API_KEY` value. Never
-  print, commit, log or send it anywhere.
+- `.env.local` or any other `.env*` file, and any secret value in them. Never
+  print, commit, log or send one anywhere.
 - The Vercel project, its settings, domains and environment variables.
 - The `main` ruleset, branch protection and repo merge settings.
-- Real NVIDIA API calls in tests or CI (they cost credits and need the key).
+- Real calls to external APIs in tests or CI.
 - `LICENCE.md` (GPL 3.0).
 
 <!-- BEGIN:nextjs-agent-rules -->

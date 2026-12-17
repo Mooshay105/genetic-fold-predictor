@@ -10,7 +10,7 @@ import {
 	runRfdiffusion,
 } from "@/utils/design-actions";
 import { DESIGN_MODEL_LABELS, DesignModel } from "@/utils/models";
-import { MAX_DESIGN_INPUT_CHARS } from "@/utils/nvidia";
+import { MAX_DESIGN_INPUT_CHARS } from "@/utils/features";
 import { button, control, dialogClass, primaryButton } from "./ui";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
@@ -172,7 +172,7 @@ export function DesignDialog({
 		>
 			<div className="flex flex-col p-3 gap-3 max-h-[85vh] max-md:max-h-[calc(100dvh-1rem)] text-sm">
 				<div className="flex flex-row justify-between items-center gap-2">
-					<h2 className="text-xl font-bold">Protein design (NVIDIA BioNeMo)</h2>
+					<h2 className="text-xl font-bold">Protein design</h2>
 					<button type="button" onClick={close} className={btnCls}>
 						Done
 					</button>
@@ -194,12 +194,6 @@ export function DesignDialog({
 						</button>
 					))}
 				</div>
-
-				{p.localOnly && (
-					<p role="alert" className="text-amber-300 border border-amber-400/40 rounded-lg px-2 py-1.5 text-xs">
-						Private / Local-only mode is on. Turn it off in Settings &gt; Fold servers to call NVIDIA Cloud design models.
-					</p>
-				)}
 
 				{designError && (
 					<p role="alert" className="text-red-400 border border-red-400/60 rounded-lg px-2 py-1.5 text-xs [overflow-wrap:anywhere]">
@@ -286,7 +280,7 @@ export function DesignDialog({
 						</div>
 						<button
 							type="button"
-							disabled={busy || p.localOnly || contigs.trim() === ""}
+							disabled={busy || contigs.trim() === ""}
 							onClick={submitRfdiffusion}
 							className={`${primaryButton} self-start`}
 						>
@@ -411,7 +405,7 @@ export function DesignDialog({
 						</div>
 						<button
 							type="button"
-							disabled={busy || p.localOnly || mpnnPdb.trim() === ""}
+							disabled={busy || mpnnPdb.trim() === ""}
 							onClick={submitProteinMpnn}
 							className={`${primaryButton} self-start`}
 						>
@@ -449,7 +443,7 @@ export function DesignDialog({
 				{tab === "rfd4-proteina" && (
 					<div className="flex flex-col gap-3">
 						<p className="text-xs text-secondary-font-color">
-							Generate all-atom structures and amino acid sequences together with NVIDIA RFD4-Proteina. It only takes an
+							Generate all-atom structures and amino acid sequences together with RFD4-Proteina. It only takes an
 							annotated mmCIF file, where the atoms to keep and the design conditions are written as extra columns, so load the
 							file prepared for your task.
 						</p>
@@ -519,7 +513,7 @@ export function DesignDialog({
 						</div>
 						<button
 							type="button"
-							disabled={busy || p.localOnly || proteinaCif.trim() === ""}
+							disabled={busy || proteinaCif.trim() === ""}
 							onClick={submitProteina}
 							className={`${primaryButton} self-start`}
 						>

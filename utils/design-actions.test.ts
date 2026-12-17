@@ -1,33 +1,26 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { mock, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mmcifToPdb, parseMpnnFasta } from "./bio-formats";
-import { runProteinMpnn, runRfd4Proteina, runRfdiffusion } from "./design-actions";
+mock.module("@clerk/nextjs/server", () => ({ auth: async () => ({ userId: "design-test" }) }));
+const { runProteinMpnn, runRfd4Proteina, runRfdiffusion } = await import("./design-actions");
 
 const realFetch = globalThis.fetch;
-const realKey = process.env.NVIDIA_API_KEY;
-const realError = console.error;
+const realFlag = process.env.FEATURE_DESIGN;
+let fetchCalls = 0;
 
 beforeEach(() => {
-	process.env.NVIDIA_API_KEY = "test-key";
-	console.error = () => {};
+	fetchCalls = 0;
+	globalThis.fetch = (async () => {
+		fetchCalls++;
+		throw new Error("unexpected fetch");
+	}) as unknown as typeof fetch;
+	process.env.FEATURE_DESIGN = "1";
 });
 
 afterEach(() => {
 	globalThis.fetch = realFetch;
-	console.error = realError;
-	if (realKey === undefined) delete process.env.NVIDIA_API_KEY;
-	else process.env.NVIDIA_API_KEY = realKey;
+	if (realFlag === undefined) delete process.env.FEATURE_DESIGN;
+	else process.env.FEATURE_DESIGN = realFlag;
 });
-
-function stubFetch(responses: Response[]) {
-	const calls: { url: string; init?: RequestInit }[] = [];
-	globalThis.fetch = (async (url: string, init?: RequestInit) => {
-		calls.push({ url, init });
-		const next = responses.shift();
-		if (!next) throw new Error("unexpected fetch");
-		return next;
-	}) as unknown as typeof fetch;
-	return calls;
-}
 
 describe("bio-formats design helpers", () => {
 	test("parseMpnnFasta extracts names, sequences, scores and sequence recovery", () => {
@@ -70,119 +63,51 @@ describe("bio-formats design helpers", () => {
 });
 
 describe("design actions", () => {
-	test("runRfdiffusion validates inputs and returns generated backbone PDB", async () => {
-		const calls = stubFetch([
-			new Response(JSON.stringify({ output_pdb: "ATOM      1  CA  ALA A   1\nEND\n", elapsed_ms: 1200 })),
-		]);
-		const res = await runRfdiffusion({ contigs: "80-120", hotspotRes: ["A50"], diffusionSteps: 40 });
-		expect(res.ok).toBe(true);
-		if (res.ok) {
-			expect(res.structure.format).toBe("pdb");
-			expect(res.structure.text).toContain("ATOM");
-		}
-		expect(calls[0].url).toContain("ipd/rfdiffusion/generate");
-		expect(JSON.parse(calls[0].init?.body as string)).toEqual({
-			contigs: "80-120",
-			diffusion_steps: 40,
-			hotspot_res: ["A50"],
-		});
-
-		expect(await runRfdiffusion({ contigs: "" })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 51 })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 0 })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80-120", inputPdb: "A".repeat(900_001) })).toMatchObject({ ok: false, status: 400 });
+	test("are unavailable while FEATURE_DESIGN is off, whatever the input", async () => {
+		delete process.env.FEATURE_DESIGN;
+		const off = { ok: false, status: 404 };
+		expect(await runRfdiffusion({ contigs: "80-120" })).toMatchObject(off);
+		expect(await runRfdiffusion({ contigs: "" })).toMatchObject(off);
+		expect(await runProteinMpnn({ inputPdb: "ATOM" })).toMatchObject(off);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_x" })).toMatchObject(off);
+		process.env.FEATURE_DESIGN = "0";
+		expect(await runRfdiffusion({ contigs: "80-120" })).toMatchObject(off);
+		expect(fetchCalls).toBe(0);
 	});
 
-	test("runProteinMpnn designs sequences from backbone PDB", async () => {
-		const calls = stubFetch([
-			new Response(
-				JSON.stringify({
-					mfasta: ">sample_0, score=1.1, seq_recovery=0.8\nMKTAYIAKQRQ\n",
-					scores: [{ score: 1.1, seq_recovery: 0.8 }],
-				}),
-			),
-		]);
-		const res = await runProteinMpnn({
-			inputPdb: "ATOM 1 CA ALA A 1\nEND\n",
-			numSeqPerTarget: 2,
-			samplingTemp: 0.2,
-			useSolubleModel: true,
-		});
-		expect(res.ok).toBe(true);
-		if (res.ok) {
-			expect(res.sequences).toHaveLength(1);
-			expect(res.sequences[0].sequence).toBe("MKTAYIAKQRQ");
-			expect(res.sequences[0].score).toBe(1.1);
-		}
-		expect(calls[0].url).toContain("ipd/proteinmpnn/predict");
-		expect(JSON.parse(calls[0].init?.body as string)).toMatchObject({
-			num_seq_per_target: 2,
-			sampling_temp: [0.2],
-			use_soluble_model: true,
-		});
-
-		expect(await runProteinMpnn({ inputPdb: "" })).toMatchObject({ ok: false, status: 400 });
-		expect(await runProteinMpnn({ inputPdb: "ATOM", numSeqPerTarget: 99 })).toMatchObject({ ok: false, status: 400 });
+	test("say no provider is configured for valid input when the flag is on, without any network call", async () => {
+		const none = { ok: false, status: 501 };
+		expect(await runRfdiffusion({ contigs: "80-120", hotspotRes: ["A50"], diffusionSteps: 40 })).toMatchObject(none);
+		expect(await runProteinMpnn({ inputPdb: "ATOM 1 CA ALA A 1\nEND\n", numSeqPerTarget: 2, samplingTemp: 0.2 })).toMatchObject(none);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_in\n_atom_site.id\n", numReplicates: 2 })).toMatchObject(none);
+		expect(fetchCalls).toBe(0);
 	});
 
-	test("runRfd4Proteina sends an annotated mmCIF and reads designs", async () => {
-		const calls = stubFetch([
-			new Response(
-				JSON.stringify({
-					task: "generation",
-					designs: [
-						{
-							design_id: "d1",
-							replicate_index: 0,
-							sequence: "MKTAYIAKQRQ",
-							structure: { format: "mmcif", filename: "d1.cif", content: "data_d1\n_atom_site.id\n" },
-							metrics: { "clash_metrics.frac_atoms_clashing_1p5A": 0 },
-						},
-						{ design_id: "d2", replicate_index: 1, sequence: null, structure: null },
-					],
-					warnings: ["test warning"],
-				}),
-			),
-		]);
-		const res = await runRfd4Proteina({ task: "generation", inputCif: "data_in\n_atom_site.id\n", numReplicates: 2 });
-		expect(res.ok).toBe(true);
-		if (res.ok) {
-			expect(res.designs).toHaveLength(1);
-			expect(res.designs[0].designId).toBe("d1");
-			expect(res.designs[0].structure).toEqual({ text: "data_d1\n_atom_site.id\n", format: "cif" });
-			expect(res.designs[0].metrics).toEqual({ "clash_metrics.frac_atoms_clashing_1p5A": 0 });
-			expect(res.warnings).toEqual(["test warning"]);
-		}
-		expect(calls[0].url).toContain("ipd/rfd4-proteina/generative");
-		expect(JSON.parse(calls[0].init?.body as string)).toEqual({
-			task: "generation",
-			input: { format: "annotated_cif", file: { filename: "input.cif", content: "data_in\n_atom_site.id" } },
-			sampling: { num_replicates: 2 },
-		});
-		expect(await runRfd4Proteina({ task: "bad" as "generation", inputCif: "x" })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfd4Proteina({ task: "generation", inputCif: "  " })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfd4Proteina({ task: "generation", inputCif: "x", numReplicates: 9 })).toMatchObject({ ok: false, status: 400 });
-	});
-
-	test("design actions reject wrongly typed or oversized input without calling NVIDIA", async () => {
-		const calls = stubFetch([]);
+	test("validate inputs before anything else when the flag is on", async () => {
 		const bad = (value: unknown) => value as never;
-		expect(await runRfdiffusion({ contigs: bad(5) })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80", inputPdb: bad({}) })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80", hotspotRes: bad("A50") })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80", hotspotRes: bad([1]) })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfdiffusion({ contigs: "80", hotspotRes: Array.from({ length: 201 }, () => "A1") })).toMatchObject({ ok: false, status: 400 });
-		expect(await runProteinMpnn({ inputPdb: bad(["x"]) })).toMatchObject({ ok: false, status: 400 });
-		expect(await runProteinMpnn({ inputPdb: "A".repeat(900_001) })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfd4Proteina({ task: "generation", inputCif: bad(1) })).toMatchObject({ ok: false, status: 400 });
-		expect(await runRfd4Proteina({ task: "generation", inputCif: "A".repeat(900_001) })).toMatchObject({ ok: false, status: 400 });
-		expect(calls).toHaveLength(0);
-	});
-
-	test("returns 401 when NVIDIA_API_KEY is missing", async () => {
-		delete process.env.NVIDIA_API_KEY;
-		expect(await runRfdiffusion({ contigs: "80-100" })).toMatchObject({ ok: false, status: 401 });
-		expect(await runProteinMpnn({ inputPdb: "ATOM" })).toMatchObject({ ok: false, status: 401 });
-		expect(await runRfd4Proteina({ task: "generation", inputCif: "data_x" })).toMatchObject({ ok: false, status: 401 });
+		const invalid = { ok: false, status: 400 };
+		expect(await runRfdiffusion(bad(undefined))).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "" })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "A".repeat(501) })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 51 })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80-120", diffusionSteps: 0 })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80-120", inputPdb: "A".repeat(900_001) })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: bad(5) })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80", inputPdb: bad({}) })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80", hotspotRes: bad("A50") })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80", hotspotRes: bad([1]) })).toMatchObject(invalid);
+		expect(await runRfdiffusion({ contigs: "80", hotspotRes: Array.from({ length: 201 }, () => "A1") })).toMatchObject(invalid);
+		expect(await runProteinMpnn(bad(undefined))).toMatchObject(invalid);
+		expect(await runProteinMpnn({ inputPdb: "" })).toMatchObject(invalid);
+		expect(await runProteinMpnn({ inputPdb: bad(["x"]) })).toMatchObject(invalid);
+		expect(await runProteinMpnn({ inputPdb: "A".repeat(900_001) })).toMatchObject(invalid);
+		expect(await runProteinMpnn({ inputPdb: "ATOM", numSeqPerTarget: 99 })).toMatchObject(invalid);
+		expect(await runProteinMpnn({ inputPdb: "ATOM", samplingTemp: 2 })).toMatchObject(invalid);
+		expect(await runRfd4Proteina({ task: "bad" as "generation", inputCif: "x" })).toMatchObject(invalid);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: bad(1) })).toMatchObject(invalid);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "  " })).toMatchObject(invalid);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "A".repeat(900_001) })).toMatchObject(invalid);
+		expect(await runRfd4Proteina({ task: "generation", inputCif: "x", numReplicates: 9 })).toMatchObject(invalid);
+		expect(fetchCalls).toBe(0);
 	});
 });

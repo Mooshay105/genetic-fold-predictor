@@ -1,15 +1,18 @@
 "use server";
 
-import { DesignedSequence, parseMpnnFasta } from "./bio-formats";
-import { MAX_DESIGN_INPUT_CHARS, NVIDIA_STATUS_MESSAGES, postNvidiaNim } from "./nvidia";
+import { workAccess } from "./work-access";
+import { DesignedSequence } from "./bio-formats";
+import { MAX_DESIGN_INPUT_CHARS, isDesignEnabled } from "./features";
 
-const DESIGN_ENDPOINTS = {
-	rfdiffusion: "https://health.api.nvidia.com/v1/biology/ipd/rfdiffusion/generate",
-	proteinmpnn: "https://health.api.nvidia.com/v1/biology/ipd/proteinmpnn/predict",
-	"rfd4-proteina": "https://health.api.nvidia.com/v1/biology/ipd/rfd4-proteina/generative",
+const DESIGN_DISABLED = { ok: false, status: 404, message: "Protein design is not available on this site." } as const;
+
+const NO_DESIGN_PROVIDER = {
+	ok: false,
+	status: 501,
+	message: "No protein design provider is configured on this site.",
 } as const;
 
-/** Input parameters for an NVIDIA RFdiffusion backbone design request. */
+/** Input parameters for an RFdiffusion backbone design request. */
 export type RfdiffusionRequest = {
 	/** Contigs specification (e.g. `"80-120"` or `"A10-100/0 50-100"`). */
 	contigs: string;
@@ -30,7 +33,7 @@ export type RfdiffusionResult =
 	  }
 	| { ok: false; status: number; message: string };
 
-/** Input parameters for an NVIDIA ProteinMPNN inverse-folding request. */
+/** Input parameters for a ProteinMPNN inverse-folding request. */
 export type ProteinMpnnRequest = {
 	/** Backbone PDB coordinate text to design sequences for. */
 	inputPdb: string;
@@ -63,7 +66,7 @@ export type ProteinaTask =
 	| "enzyme_design"
 	| "inverse_folding";
 
-/** Input parameters for an NVIDIA RFD4-Proteina design request. */
+/** Input parameters for an RFD4-Proteina design request. */
 export type Rfd4ProteinaRequest = {
 	/** Design task type. */
 	task: ProteinaTask;
@@ -109,16 +112,16 @@ function badText(value: unknown): boolean {
 	return value !== undefined && typeof value !== "string";
 }
 
-function getApiKey(): string | null {
-	return process.env.NVIDIA_API_KEY || null;
-}
-
 /**
- * Generates a de novo protein backbone or target binder with NVIDIA's hosted RFdiffusion NIM.
+ * Validates an RFdiffusion backbone design request.
+ * Refuses when `FEATURE_DESIGN` is off, and no design provider is wired up yet.
  * @param request Contigs, optional input PDB, hotspot residues, and diffusion steps.
- * @returns Generated PDB structure or an error object.
+ * @returns A validation error, or that design is unavailable.
  */
 export async function runRfdiffusion(request: RfdiffusionRequest): Promise<RfdiffusionResult> {
+	const access = await workAccess();
+	if (!access.ok) return access;
+	if (!isDesignEnabled()) return DESIGN_DISABLED;
 	if (!request || badText(request.contigs) || badText(request.inputPdb)) {
 		return { ok: false, status: 400, message: "contigs and inputPdb must be text." };
 	}
@@ -142,42 +145,19 @@ export async function runRfdiffusion(request: RfdiffusionRequest): Promise<Rfdif
 	if ((request.inputPdb?.length ?? 0) > MAX_DESIGN_INPUT_CHARS) {
 		return { ok: false, status: 400, message: "The input PDB is too large to send." };
 	}
-	const key = getApiKey();
-	if (!key) return { ok: false, status: 401, message: NVIDIA_STATUS_MESSAGES[401] };
-
-	const hotspots = (request.hotspotRes ?? []).map((s) => s.trim()).filter(Boolean);
-	const payload: Record<string, unknown> = {
-		contigs,
-		diffusion_steps: steps,
-		...(request.inputPdb?.trim() ? { input_pdb: request.inputPdb } : {}),
-		...(hotspots.length > 0 ? { hotspot_res: hotspots } : {}),
-	};
-
-	const call = await postNvidiaNim(DESIGN_ENDPOINTS.rfdiffusion, payload, key, "rfdiffusion");
-	if (!call.ok) return call;
-
-	try {
-		const data = JSON.parse(call.body) as Record<string, unknown>;
-		const pdb = data.output_pdb;
-		if (typeof pdb !== "string" || pdb.trim() === "") {
-			return { ok: false, status: 200, message: "RFdiffusion returned a response without a PDB structure." };
-		}
-		return {
-			ok: true,
-			structure: { text: pdb, format: "pdb" },
-			durationMs: call.durationMs,
-		};
-	} catch {
-		return { ok: false, status: 200, message: "RFdiffusion returned an unreadable response." };
-	}
+	return NO_DESIGN_PROVIDER;
 }
 
 /**
- * Designs amino acid sequences for a 3D protein backbone using NVIDIA's hosted ProteinMPNN NIM.
+ * Validates a ProteinMPNN inverse-folding request.
+ * Refuses when `FEATURE_DESIGN` is off, and no design provider is wired up yet.
  * @param request Backbone PDB text and sampling settings.
- * @returns Designed sequences and scores, or an error object.
+ * @returns A validation error, or that design is unavailable.
  */
 export async function runProteinMpnn(request: ProteinMpnnRequest): Promise<ProteinMpnnResult> {
+	const access = await workAccess();
+	if (!access.ok) return access;
+	if (!isDesignEnabled()) return DESIGN_DISABLED;
 	if (!request || badText(request.inputPdb)) {
 		return { ok: false, status: 400, message: "inputPdb must be text." };
 	}
@@ -196,56 +176,19 @@ export async function runProteinMpnn(request: ProteinMpnnRequest): Promise<Prote
 	if (!Number.isFinite(temp) || temp < 0.01 || temp > 1.0) {
 		return { ok: false, status: 400, message: "samplingTemp must be a number from 0.01 to 1.0." };
 	}
-	const key = getApiKey();
-	if (!key) return { ok: false, status: 401, message: NVIDIA_STATUS_MESSAGES[401] };
-
-	const payload = {
-		input_pdb: inputPdb,
-		num_seq_per_target: numSeq,
-		sampling_temp: [temp],
-		use_soluble_model: Boolean(request.useSolubleModel),
-		ca_only: Boolean(request.caOnly),
-	};
-
-	const call = await postNvidiaNim(DESIGN_ENDPOINTS.proteinmpnn, payload, key, "proteinmpnn");
-	if (!call.ok) return call;
-
-	try {
-		const data = JSON.parse(call.body) as Record<string, unknown>;
-		const mfasta = typeof data.mfasta === "string" ? data.mfasta : typeof data.fasta === "string" ? data.fasta : "";
-		const parsed = parseMpnnFasta(mfasta);
-		if (parsed.length === 0) {
-			return { ok: false, status: 200, message: "ProteinMPNN returned no designed sequences." };
-		}
-		const scoreList = Array.isArray(data.scores) ? (data.scores as Record<string, unknown>[]) : [];
-		const sequences = parsed.map((seq, idx) => {
-			const extra = scoreList[idx];
-			const score = seq.score ?? (typeof extra?.score === "number" ? extra.score : undefined);
-			const seqRecovery = seq.seqRecovery ?? (typeof extra?.seq_recovery === "number" ? extra.seq_recovery : undefined);
-			return {
-				...seq,
-				...(score !== undefined ? { score } : {}),
-				...(seqRecovery !== undefined ? { seqRecovery } : {}),
-			};
-		});
-		return {
-			ok: true,
-			sequences,
-			rawFasta: mfasta,
-			durationMs: call.durationMs,
-		};
-	} catch {
-		return { ok: false, status: 200, message: "ProteinMPNN returned an unreadable response." };
-	}
+	return NO_DESIGN_PROVIDER;
 }
 
 /**
- * Generates protein designs (structure and sequence together) with NVIDIA's hosted RFD4-Proteina NIM.
- * The NIM only takes mmCIF, with the design conditions written into the file, so the caller supplies that file.
+ * Validates an RFD4-Proteina design request.
+ * Refuses when `FEATURE_DESIGN` is off, and no design provider is wired up yet.
  * @param request Task, annotated mmCIF input and number of replicates.
- * @returns Candidate designs with structures and sequences, or an error object.
+ * @returns A validation error, or that design is unavailable.
  */
 export async function runRfd4Proteina(request: Rfd4ProteinaRequest): Promise<Rfd4ProteinaResult> {
+	const access = await workAccess();
+	if (!access.ok) return access;
+	if (!isDesignEnabled()) return DESIGN_DISABLED;
 	if (!request || !PROTEINA_TASKS.has(request.task)) {
 		return { ok: false, status: 400, message: "Unknown RFD4-Proteina task." };
 	}
@@ -263,48 +206,5 @@ export async function runRfd4Proteina(request: Rfd4ProteinaRequest): Promise<Rfd
 	if (!Number.isInteger(replicates) || replicates < 1 || replicates > 8) {
 		return { ok: false, status: 400, message: "numReplicates must be an integer from 1 to 8." };
 	}
-	const key = getApiKey();
-	if (!key) return { ok: false, status: 401, message: NVIDIA_STATUS_MESSAGES[401] };
-
-	const payload = {
-		task: request.task,
-		input: { format: "annotated_cif", file: { filename: "input.cif", content: cif } },
-		sampling: { num_replicates: replicates },
-	};
-
-	const call = await postNvidiaNim(DESIGN_ENDPOINTS["rfd4-proteina"], payload, key, "rfd4-proteina");
-	if (!call.ok) return call;
-
-	try {
-		const data = JSON.parse(call.body) as Record<string, unknown>;
-		const rawDesigns = Array.isArray(data.designs) ? (data.designs as Record<string, unknown>[]) : [];
-		const designs: ProteinaDesign[] = [];
-		rawDesigns.forEach((entry, idx) => {
-			const file = entry.structure as { content?: unknown } | null | undefined;
-			const structureText = file && typeof file.content === "string" ? file.content : undefined;
-			const sequence = typeof entry.sequence === "string" ? entry.sequence.trim() : undefined;
-			if (!structureText && !sequence) return;
-			designs.push({
-				designId: typeof entry.design_id === "string" ? entry.design_id : `design_${idx + 1}`,
-				...(sequence ? { sequence } : {}),
-				...(structureText ? { structure: { text: structureText, format: "cif" as const } } : {}),
-				...(entry.metrics && typeof entry.metrics === "object" ? { metrics: entry.metrics as Record<string, unknown> } : {}),
-			});
-		});
-		if (designs.length === 0) {
-			return { ok: false, status: 200, message: "RFD4-Proteina returned no designs." };
-		}
-		const warnings = Array.isArray(data.warnings)
-			? data.warnings.filter((w): w is string => typeof w === "string")
-			: undefined;
-		return {
-			ok: true,
-			task: typeof data.task === "string" ? data.task : request.task,
-			designs,
-			...(warnings && warnings.length > 0 ? { warnings } : {}),
-			durationMs: call.durationMs,
-		};
-	} catch {
-		return { ok: false, status: 200, message: "RFD4-Proteina returned an unreadable response." };
-	}
+	return NO_DESIGN_PROVIDER;
 }

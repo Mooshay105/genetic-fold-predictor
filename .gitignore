@@ -42,3 +42,4 @@ next-env.d.ts
 
 # fold-server build output
 /server/dist
+**/__pycache__/

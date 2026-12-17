@@ -65,7 +65,7 @@ export type TemplateInput = {
 };
 
 /** How multiple sequence alignments are obtained for protein chains without a custom MSA. */
-export type MsaMode = "single" | "server" | "nvidia";
+export type MsaMode = "single" | "server";
 
 /** Inference hyperparameters and model controls. */
 export type PredictionOptions = {
@@ -107,7 +107,7 @@ export type PredictionInput = {
 	modifications?: ResidueModification[];
 	/** Custom uploaded MSA for this chain. */
 	customMsa?: CustomMsa;
-	/** Single-sequence, custom, or server-fetched MSA formatted for OpenFold / NVIDIA Boltz-2 payloads. */
+	/** Single-sequence, custom, or server-fetched MSA keyed by database name. */
 	msa?: Record<
 		string,
 		{
@@ -183,10 +183,18 @@ export type StructureModel = {
 export type RunProvenance = {
 	/** Prediction engine used for the run. */
 	model: PredictionModel;
-	/** Where the prediction ran (`nvidia-cloud` or `fold-server`). */
-	backend: "nvidia-cloud" | "fold-server";
+	/** Where the prediction ran. */
+	backend: "fold-server";
 	/** Engine or server version string when known. */
 	engineVersion?: string;
+	/** fold-server version that ran the job. Missing from bundles made by older servers. */
+	serverVersion?: string;
+	/** Package pin fold-server installs for the engine, such as `boltz==2.2.1`, when the engine ran from its managed install. */
+	enginePackage?: string;
+	/** Pinned model weights as `repository@revision`, when fold-server pins them for the engine. */
+	modelRevision?: string;
+	/** SHA-256 digests of the checkpoint files the run was verified against, by file name. */
+	weightsSha256?: Record<string, string>;
 	/** ISO timestamp when the prediction completed. */
 	timestamp: string;
 	/** Duration in milliseconds. */
@@ -207,4 +215,12 @@ export type JobProgress = {
 	percent?: number;
 	/** Short human-readable line from Boltz output. */
 	detail?: string;
+};
+
+/** A predicted structure file. */
+export type Structure = {
+	/** Full file contents. */
+	text: string;
+	/** File format, used for parsing and the download extension. */
+	format: "pdb" | "cif";
 };

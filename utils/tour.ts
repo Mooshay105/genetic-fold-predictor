@@ -99,7 +99,7 @@ export const TOUR_STEPS: TourStep[] = [
 	{
 		id: "msa-privacy",
 		title: "Should I turn the MSA on?",
-		body: "Usually, yes: \"Use an MMseqs2 MSA\" builds one for you and the prediction gets more reliable. It sends the sequence to the public ColabFold server, so leave it off for sequences that must stay secret, or let your own fold-server build the MSA.",
+		body: "Usually, yes: \"Use an MMseqs2 MSA\" builds one for you and the prediction gets more reliable. Your fold-server sends the sequence to the MSA server its admin set up, so ask them where that is before you use it for sequences that must stay secret.",
 		courses: BEGINNERS,
 		target: "msa",
 	},
@@ -113,7 +113,7 @@ export const TOUR_STEPS: TourStep[] = [
 	{
 		id: "predict",
 		title: "Predict",
-		body: "Pick a model and press Predict. Boltz-2 is the default and handles proteins, DNA, RNA and ligands. A prediction usually takes one to three minutes.",
+		body: "Pick a model and queue the job on your fold-server. Boltz-2 is the default and handles proteins, DNA, RNA and ligands. How long a job takes depends on the server's hardware and queue.",
 		courses: ALL,
 		target: "predict",
 	},
@@ -146,8 +146,8 @@ export const TOUR_STEPS: TourStep[] = [
 	},
 	{
 		id: "jobs",
-		title: "Big or private jobs",
-		body: "Jobs too big for NVIDIA's hosted model, or that must not leave your lab, run on a fold-server you host. Connect yours, or your organization's, in Settings under Fold servers.",
+		title: "Your jobs",
+		body: "Every job runs on a fold-server you or your organization host, so sequences stay where you send them. Connect one in Settings under Fold servers, then open finished jobs here.",
 		courses: ALL,
 		target: "jobs",
 	},

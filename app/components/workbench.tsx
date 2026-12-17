@@ -1,6 +1,6 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
+import Link from "next/link";
 import { useAccountDialogs } from "./account-dialogs";
 import { useEffect, useState } from "react";
 import { loadViewer } from "@/utils/viewer-loader";
@@ -18,9 +18,9 @@ import { button, control, primaryButton, viewerControlSize } from "./ui";
 import { UniprotDialog } from "./uniprot-dialog";
 import { UpdateDialog } from "./update-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
-import { Model } from "@/utils/actions";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
-import { engineMissing, isCloudModel } from "@/utils/models";
+import { AF3_WARNING, LOCAL_ENGINES, PredictionModel, engineMissing } from "@/utils/models";
+import { APP_PATH } from "@/utils/site-url";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
 import {
@@ -33,14 +33,22 @@ import {
 
 function predictLabel(p: Predictor): string {
 	if (p.editingJob) return "Save job";
-	if (p.loading) return "Predicting...";
-	if (p.localOnly || !isCloudModel(p.model)) return "Queue on fold-server";
-	return "Predict";
+	return "Queue on fold-server";
 }
 
-export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: () => void; onLearn: () => void }) {
+export function Workbench({
+	p,
+	designEnabled,
+	onAppTour,
+	onLearn,
+}: {
+	p: Predictor;
+	designEnabled: boolean;
+	onAppTour: () => void;
+	onLearn: () => void;
+}) {
 	const { openSettings } = useAccountDialogs();
-	const { isSignedIn } = useAuth();
+	const af3Allowed = !!p.server.orgServerId && p.server.info?.allowAlphaFold3 === true;
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
 	const [designTab, setDesignTab] = useState<DesignTab>("rfdiffusion");
 	useEffect(() => {
@@ -60,7 +68,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 	return (
 		<div className="flex flex-col md:h-dvh">
 			<SiteHeader
-				home={isSignedIn ? "/" : "/workbench"}
+				home={APP_PATH}
 				actions={
 					<button
 						type="button"
@@ -80,13 +88,13 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 			>
 				<nav data-tour="menus" aria-label="Workbench menus" className="flex flex-row flex-wrap items-center justify-between sm:justify-start gap-0.5">
 					<Menu label="File">
-						<MenuItem onSelect={() => p.setSearchOpen(true)} disabled={p.loading}>
+						<MenuItem onSelect={() => p.setSearchOpen(true)}>
 							Search UniProt...
 						</MenuItem>
-						<MenuItem onSelect={() => openAdvanced("io")} disabled={p.loading}>
+						<MenuItem onSelect={() => openAdvanced("io")}>
 							Import PDB, FASTA or YAML...
 						</MenuItem>
-						<MenuItem onSelect={() => p.addExample(EXAMPLE_PROTEIN)} disabled={p.loading}>
+						<MenuItem onSelect={() => p.addExample(EXAMPLE_PROTEIN)}>
 							Add example protein
 						</MenuItem>
 						<MenuSeparator />
@@ -103,7 +111,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							Export Boltz input
 						</MenuItem>
 						<MenuSeparator />
-						<MenuItem onSelect={p.clearChains} disabled={p.loading || p.inputs.length === 0}>
+						<MenuItem onSelect={p.clearChains} disabled={p.inputs.length === 0}>
 							Clear all chains
 						</MenuItem>
 					</Menu>
@@ -116,7 +124,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							Templates...
 						</MenuItem>
 						<MenuSeparator />
-						<MenuItem onSelect={() => p.setBatchOpen(true)} disabled={p.loading}>
+						<MenuItem onSelect={() => p.setBatchOpen(true)}>
 							Batch screen...
 						</MenuItem>
 						<MenuItem
@@ -127,17 +135,19 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						</MenuItem>
 						<MenuItem onSelect={() => p.setServerOpen(true)}>Jobs and history...</MenuItem>
 					</Menu>
-					<Menu label="Design">
-						<MenuItem onSelect={() => openDesign("rfdiffusion")} disabled={p.loading}>
-							RFdiffusion backbone...
-						</MenuItem>
-						<MenuItem onSelect={() => openDesign("proteinmpnn")} disabled={p.loading}>
-							ProteinMPNN sequence...
-						</MenuItem>
-						<MenuItem onSelect={() => openDesign("rfd4-proteina")} disabled={p.loading}>
-							RFD4-Proteina co-design...
-						</MenuItem>
-					</Menu>
+					{designEnabled && (
+						<Menu label="Design">
+							<MenuItem onSelect={() => openDesign("rfdiffusion")}>
+								RFdiffusion backbone...
+							</MenuItem>
+							<MenuItem onSelect={() => openDesign("proteinmpnn")}>
+								ProteinMPNN sequence...
+							</MenuItem>
+							<MenuItem onSelect={() => openDesign("rfd4-proteina")}>
+								RFD4-Proteina co-design...
+							</MenuItem>
+						</Menu>
+					)}
 					<Menu label="View">
 						<MenuCheckbox
 							checked={Boolean(p.viewerStyle.surface)}
@@ -230,14 +240,12 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							<TypeSelect
 								label="New chain type"
 								value={p.draft.type}
-								disabled={p.loading}
 								onChange={(type) => p.setDraft({ ...p.draft, type })}
 							/>
 							{p.draft.type === "ligand" && (
 								<select
 									aria-label="New ligand format"
 									value={p.draft.ligandFormat}
-									disabled={p.loading}
 									onChange={(e) => p.setDraft({ ...p.draft, ligandFormat: e.target.value as LigandFormat })}
 									className={`${control} w-auto min-w-24 shrink-0 text-sm`}
 								>
@@ -249,7 +257,6 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								aria-label="New chain sequence"
 								type="text"
 								value={p.draft.sequence}
-								disabled={p.loading}
 								onChange={(event) => p.setDraft({ ...p.draft, sequence: event.target.value })}
 								placeholder={
 									p.draft.type === "ligand" && p.draft.ligandFormat === "ccd"
@@ -260,7 +267,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							/>
 							<button
 								type="submit"
-								disabled={p.loading || p.draft.sequence.trim() === "" || p.draftInvalid.length > 0}
+								disabled={p.draft.sequence.trim() === "" || p.draftInvalid.length > 0}
 								aria-label="Add chain"
 								className={`${button} p-1 max-md:min-w-10 inline-flex items-center justify-center`}
 							>
@@ -270,7 +277,6 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								type="button"
 								data-tour="search"
 								onClick={() => p.setSearchOpen(true)}
-								disabled={p.loading}
 								aria-label="Search UniProt"
 								title="Search UniProt"
 								className={`${button} p-1 max-md:min-w-10 inline-flex items-center justify-center`}
@@ -287,16 +293,9 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 						{p.isSingleSequenceWarning && p.inputs.length > 0 && (
 							<div data-tour="msa" className="flex flex-row flex-wrap items-center justify-between gap-2 text-xs text-amber-300/90 border border-amber-400/30 rounded-lg px-2 py-1">
 								<span>Single-sequence mode, no MSA.</span>
-								<div className="flex flex-row flex-wrap items-center gap-2 whitespace-nowrap">
-									{!p.localOnly && isCloudModel(p.model) && (
-										<button
-											type="button"
-											onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "nvidia" }))}
-											className="underline hover:text-amber-200 cursor-pointer max-md:py-2"
-										>
-											Use NVIDIA MSA
-										</button>
-									)}
+								{p.msaProblem ? (
+									<span>{p.msaProblem}</span>
+								) : (
 									<button
 										type="button"
 										onClick={() => p.setOptions((prev) => ({ ...prev, msaMode: "server" }))}
@@ -304,7 +303,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 									>
 										Use MMseqs2 MSA
 									</button>
-								</div>
+								)}
 							</div>
 						)}
 
@@ -312,17 +311,13 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							<select
 								aria-label="Prediction model"
 								value={p.model}
-								disabled={p.loading}
-								onChange={(event) => p.setModel(event.target.value as Model)}
+								onChange={(event) => p.setModel(event.target.value as PredictionModel)}
 								className={`${control} py-1.5 min-w-0 max-w-full flex-1 basis-40`}
 							>
-								<optgroup label="NVIDIA Cloud & Fold Server">
-									<option value="boltz2">{MODEL_LABELS.boltz2}</option>
-								</optgroup>
-								<optgroup label="Fold Server (Local)">
-									{(["boltz1", "chai1", "protenix", "openfold3", "esmfold", "alphafold3"] as const).map((engine) => (
-										<option key={engine} value={engine}>
-											{MODEL_LABELS[engine]}
+								<optgroup label="Fold-server">
+									{LOCAL_ENGINES.map((engine) => (
+										<option key={engine} value={engine} disabled={engine === "alphafold3" && !af3Allowed}>
+											{MODEL_LABELS[engine]}{engine === "alphafold3" ? " (non-commercial only)" : ""}
 											{engineMissing(engine, p.server.info?.engines) ? " (not on your server)" : ""}
 										</option>
 									))}
@@ -330,27 +325,20 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
-								disabled={p.loading || p.serverBusy || p.inputs.length === 0}
+								disabled={p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
 								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
 							</button>
 						</div>
-						{p.localOnly && (
-							<p className="text-xs text-secondary-font-color">
-								Private mode is on: sequences go only to your fold-server.{" "}
-								<button type="button" onClick={() => openSettings("fold-servers")} className="underline hover:text-font-color cursor-pointer">
-									Change
-								</button>
-							</p>
-						)}
+						{p.model === "alphafold3" && <p className="text-xs text-amber-300">{AF3_WARNING}</p>}
 					</div>
 				</aside>
 
 				<section className="flex-1 flex flex-col min-w-0 order-1 md:order-2">
 					<div
 						data-tour="viewer"
-						className={`relative ${p.structure === null && !p.loading ? "h-[28svh]" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
+						className={`relative ${p.structure === null ? "h-[28svh]" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
 					>
 						{p.structure !== null && (
 							<MoleculeViewer
@@ -368,7 +356,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								className="absolute inset-0"
 								onStopMeasure={() => p.setMeasureMode(false)}
 								status={
-									p.lastRun && !p.loading
+									p.lastRun
 										? `${MODEL_LABELS[p.lastRun.model]}, ${(p.lastRun.durationMs / 1000).toFixed(1)} s`
 										: undefined
 								}
@@ -404,30 +392,31 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 								}
 							/>
 						)}
-						{p.structure === null && !p.loading && (
+						{p.structure === null && !p.server.connection && (
+							<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-4">
+								<p className="text-xl md:text-2xl font-bold">Connect a fold-server</p>
+								<p className="text-secondary-font-color max-w-md">
+									Predictions run on a fold-server that you or your organization host. Connect one to queue jobs and see their
+									structures here.
+								</p>
+								<div className="flex flex-row flex-wrap items-center justify-center gap-2">
+									<button type="button" onClick={() => openSettings("fold-servers")} className={primaryButton}>
+										Connect a fold-server
+									</button>
+									<Link href="/docs#install" className={button}>
+										How to set one up
+									</Link>
+								</div>
+							</div>
+						)}
+						{p.structure === null && p.server.connection && (
 							<div className="absolute inset-0 flex flex-col items-center justify-center text-secondary-font-color/60 gap-1 text-center px-4">
 								<p className="text-xl md:text-2xl">The predicted structure appears here.</p>
 								<p>
 									Add chains <span className="md:hidden">below</span>
-									<span className="hidden md:inline">on the left</span>, then press Predict.
+									<span className="hidden md:inline">on the left</span>, queue them on your fold-server, then open the
+									finished job from Jobs.
 								</p>
-							</div>
-						)}
-						{p.loading && (
-							<div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-background/70">
-								<div className="w-10 h-10 rounded-full border-4 border-line/20 border-t-line motion-safe:animate-spin" />
-								<p className="text-secondary-font-color text-center px-4">
-									Folding {p.totalChains === 1 ? "1 chain" : `${p.totalChains} chains`} with {MODEL_LABELS[p.model]}
-									{p.options.msaMode === "nvidia"
-										? " and NVIDIA MSA Search"
-										: p.options.msaMode === "server"
-											? " and an MMseqs2 MSA"
-											: ""}
-									. This can take a few minutes.
-								</p>
-								<button type="button" onClick={p.cancelCloudPrediction} className={button}>
-									Cancel
-								</button>
 							</div>
 						)}
 					</div>
@@ -439,7 +428,7 @@ export function Workbench({ p, onAppTour, onLearn }: { p: Predictor; onAppTour: 
 			<UniprotDialog p={p} />
 			<JobsDialog p={p} />
 			<AdvancedDialog p={p} tab={advancedTab} setTab={setAdvancedTab} />
-			<DesignDialog p={p} tab={designTab} setTab={setDesignTab} />
+			{designEnabled && <DesignDialog p={p} tab={designTab} setTab={setDesignTab} />}
 			<BatchDialog p={p} />
 			<UpdateDialog site={p.site} />
 		</div>

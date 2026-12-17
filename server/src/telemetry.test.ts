@@ -39,16 +39,18 @@ test("withInstallId adds an id once and keeps a valid one", () => {
 test("sendHeartbeat posts the payload to the site and never throws", async () => {
 	const calls: { url: string; body: string }[] = [];
 	const ok: HeartbeatFetch = async (url, init) => {
+		expect(init.headers.Authorization).toBe("Bearer test-credential");
+		expect(init.redirect).toBe("error");
 		calls.push({ url, body: init.body });
 		return new Response(null, { status: 204 });
 	};
-	expect(await sendHeartbeat(payload, ok)).toBe(true);
+	expect(await sendHeartbeat(payload, "test-credential", ok)).toBe(true);
 	expect(calls[0].url).toBe(HEARTBEAT_URL);
 	expect(JSON.parse(calls[0].body)).toEqual(payload);
 
-	expect(await sendHeartbeat(payload, async () => new Response(null, { status: 400 }), "http://example.test")).toBe(false);
+	expect(await sendHeartbeat(payload, "test-credential", async () => new Response(null, { status: 400 }), "http://example.test")).toBe(false);
 	expect(
-		await sendHeartbeat(payload, async () => {
+		await sendHeartbeat(payload, "test-credential", async () => {
 			throw new Error("offline");
 		}),
 	).toBe(false);

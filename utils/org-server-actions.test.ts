@@ -19,15 +19,15 @@ mock.module("@clerk/nextjs/server", () => ({
 				if (failing) throw new Error("clerk down");
 				return { id: organizationId, privateMetadata: metadata };
 			},
-			replaceOrganizationMetadata: async (orgId: string, params: { privateMetadata: Record<string, unknown> }) => {
+			updateOrganizationMetadata: async (orgId: string, params: { privateMetadata: Record<string, unknown> }) => {
 				writes.push({ orgId, privateMetadata: params.privateMetadata });
-				metadata = params.privateMetadata;
+				metadata = { ...metadata, ...params.privateMetadata };
 			},
 		},
 	}),
 }));
 
-const { addOrgServer, getServerTicket, listOrgServers, removeOrgServer } = await import("./org-server-actions");
+const { authorizeJob, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } = await import("./org-server-actions");
 
 const TOKEN = "server-admin-token-0123456789";
 const stored: StoredServer = {
@@ -65,9 +65,9 @@ test("lists the organization's servers without their tokens", async () => {
 	expect(JSON.stringify(result)).not.toContain(TOKEN);
 });
 
-test("lists nothing for signed-out users or users without an organization", async () => {
+test("rejects guests and lists nothing for signed-in users without an organization", async () => {
 	session = { userId: null };
-	expect(await listOrgServers()).toEqual({ ok: true, value: { signedIn: false, orgId: null, isAdmin: false, servers: [] } });
+	expect(await listOrgServers()).toMatchObject({ ok: false, status: 401 });
 	session = { userId: "user_1", orgId: null };
 	expect(await listOrgServers()).toEqual({ ok: true, value: { signedIn: true, orgId: null, isAdmin: false, servers: [] } });
 });
@@ -79,11 +79,14 @@ test("signs member and admin tickets with the server's token", async () => {
 	expect(member.value.admin).toBe(false);
 	expect(verifyTicket(TOKEN, member.value.connection.token)).toMatchObject({ sub: "user_1", name: "Ada Lovelace", org: "org_1", role: "user" });
 	expect(member.value.expiresAt).toBeGreaterThan(Date.now());
+	expect(member.value.expiresAt).toBeLessThanOrEqual(Date.now() + 300_000);
+	expect(verifyTicket(TOKEN, member.value.connection.token, member.value.expiresAt)).toBeNull();
 
 	session.orgRole = "org:admin";
 	const admin = await getServerTicket("s1");
 	if (!admin.ok) throw new Error(admin.message);
 	expect(verifyTicket(TOKEN, admin.value.connection.token)?.role).toBe("admin");
+	expect(admin.value.expiresAt).toBeLessThanOrEqual(Date.now() + 300_000);
 });
 
 test("refuses tickets without a session, organization or matching server", async () => {
@@ -108,7 +111,8 @@ test("only admins add and remove servers, keeping other metadata", async () => {
 	expect(added.value.map((server) => server.name)).toEqual(["Lab iMac", "New"]);
 	expect(added.value[1].addedBy).toBe("Ada Lovelace");
 	expect(JSON.stringify(added.value)).not.toContain("abcdefghijklmnop");
-	expect(writes[0].privateMetadata.other).toBe(true);
+	expect(metadata.other).toBe(true);
+	expect(Object.keys(writes[0].privateMetadata)).toEqual([ORG_SERVERS_KEY]);
 
 	const replaced = await addOrgServer("iMac again", `${stored.url}/#token=fresh-token-0123456789`);
 	if (!replaced.ok) throw new Error(replaced.message);
@@ -130,4 +134,86 @@ test("checks the name, link and server limit before saving", async () => {
 		message: "An organization can have at most 20 fold servers.",
 	});
 	expect(writes).toEqual([]);
+});
+
+test("authorizes personal and organization attempts without exposing server credentials", async () => {
+	expect(await authorizeJob()).toEqual({ ok: true, value: null });
+	const instance = crypto.randomUUID();
+	const result = await authorizeJob("s1", instance);
+	if (!result.ok || !result.value) throw new Error("missing job permit");
+	const claims = verifyTicket(TOKEN, result.value.token);
+	expect(claims).toMatchObject({ sub: "user_1", org: "org_1", permit: { instance } });
+	expect(claims!.exp * 1000).toBeLessThanOrEqual(Date.now() + 60_000);
+	expect((await authorizeJob("s1", "invalid")).ok).toBe(false);
+	expect((await authorizeJob("missing", instance)).ok).toBe(false);
+});
+
+test("guests cannot use actions or API routes", async () => {
+	session = { userId: null };
+	const { GET } = await import("../app/api/version/route");
+	const { POST } = await import("../app/api/heartbeat/route");
+	const { runProteinMpnn, runRfdiffusion, runRfd4Proteina } = await import("./design-actions");
+	const req = new Request("https://example.test");
+	expect((await GET(req)).status).toBe(401);
+	expect((await POST(req)).status).toBe(401);
+	for (const result of await Promise.all([
+		authorizeJob(), listOrgServers(), addOrgServer("", ""), removeOrgServer("s1"), getServerTicket("s1"),
+		runProteinMpnn({ inputPdb: "" }), runRfdiffusion({ contigs: "" }), runRfd4Proteina({ task: "generation", inputCif: "" }),
+	])) expect(result).toMatchObject({ ok: false, status: 401 });
+});
+
+test("kill switch blocks jobs and tickets", async () => {
+	const old = process.env.WORK_KILL_SWITCH;
+	try {
+		process.env.WORK_KILL_SWITCH = "on";
+		expect(await authorizeJob()).toMatchObject({ ok: false, status: 503, message: "Work is temporarily unavailable." });
+		expect(await getServerTicket("s1")).toMatchObject({ ok: false, status: 503 });
+	} finally {
+		if (old === undefined) delete process.env.WORK_KILL_SWITCH;
+		else process.env.WORK_KILL_SWITCH = old;
+	}
+});
+
+test("heartbeat caps declared and streamed lengths before parsing", async () => {
+	session = { userId: "heartbeat" };
+	const { POST } = await import("../app/api/heartbeat/route");
+	const send = (body: string | ReadableStream, headers = {}) => POST(new Request("https://example.test", {
+		method: "POST", body, headers,
+	}));
+	expect((await send("{}", { "content-length": "5000" })).status).toBe(413);
+	expect((await send(new ReadableStream({
+		start(controller) {
+			controller.enqueue(new Uint8Array(2048));
+			controller.enqueue(new Uint8Array(1));
+			controller.close();
+		},
+	}))).status).toBe(413);
+	expect((await send("{}")).status).toBe(400);
+});
+
+test("AlphaFold 3 explains how an eligible organization can confirm non-commercial use", async () => {
+	session.userId = "licence-guidance";
+	const result = await authorizeJob("s1", crypto.randomUUID(), "alphafold3");
+	if (result.ok) throw new Error("unexpected approval");
+	expect(result.message).toContain("organization admin");
+	expect(result.message).toContain('"commercial": false');
+	expect(result.message).toContain("private metadata in Clerk");
+});
+
+test("only explicitly non-commercial organizations receive AlphaFold 3 permits", async () => {
+	session.userId = "licence-check";
+	const instance = crypto.randomUUID();
+	for (const value of [undefined, "false", true]) {
+		metadata.commercial = value;
+		expect(await authorizeJob("s1", instance, "alphafold3")).toMatchObject({ ok: false, message: expect.stringContaining("non-commercial") });
+	}
+	expect((await authorizeJob("s1", instance, "boltz2")).ok).toBe(true);
+	metadata.commercial = false;
+	expect((await authorizeJob(undefined, instance, "alphafold3")).ok).toBe(false);
+	expect((await authorizeJob("s1", undefined, "alphafold3")).ok).toBe(false);
+	const result = await authorizeJob("s1", instance, "alphafold3");
+	if (!result.ok || !result.value) throw new Error("missing approval");
+	expect(verifyTicket(TOKEN, result.value.token)).toMatchObject({ commercial: false, permit: { model: "alphafold3", instance } });
+	metadata.commercial = true;
+	expect((await authorizeJob("s1", instance, "alphafold3")).ok).toBe(false);
 });

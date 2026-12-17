@@ -37,7 +37,7 @@ function sampleRecord(id: string, name: string): LocalRunRecord {
 		models: [{ index: 0, text: "data_test", format: "cif" }],
 		provenance: {
 			model: "boltz2",
-			backend: "nvidia-cloud",
+			backend: "fold-server",
 			timestamp: "2026-01-01T00:00:00Z",
 			msaMode: "single",
 		},
@@ -154,4 +154,23 @@ test("saveRunHistory clears on an empty list and reports no storage or a failed 
 	const failing = { setItem: () => {}, removeItem: () => { throw new Error("blocked"); } };
 	expect(saveRunHistory([], failing)).toEqual([]);
 	expect(saveRunHistory([], undefined)).toEqual([]);
+});
+
+test("loads saved runs with and without the newer provenance fields", () => {
+	const storage = makeMemoryStorage();
+	const old = sampleRecord("old", "Old");
+	const current = sampleRecord("new", "New");
+	current.provenance = {
+		...current.provenance,
+		backend: "fold-server",
+		serverVersion: "0.9.0",
+		enginePackage: "boltz==2.2.1",
+		modelRevision: "boltz-community/boltz-2@abc",
+		weightsSha256: { "boltz2_conf.ckpt": "f00" },
+	};
+	appendRunHistory(appendRunHistory([], old, storage), current, storage);
+	const loaded = loadRunHistory(storage);
+	expect(loaded.map((record) => record.id)).toEqual(["new", "old"]);
+	expect(loaded[0].provenance.weightsSha256).toEqual({ "boltz2_conf.ckpt": "f00" });
+	expect(loaded[1].provenance).not.toHaveProperty("serverVersion");
 });

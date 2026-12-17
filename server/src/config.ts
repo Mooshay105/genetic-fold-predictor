@@ -2,7 +2,7 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { accessSync, constants, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
-import { verifyTicket } from "../../utils/server-ticket";
+import { TicketClaims, verifyTicket } from "../../utils/server-ticket";
 import { type Channel, parseChannel } from "./update";
 
 /** Settings saved in `config.json` in the data directory. */
@@ -31,8 +31,9 @@ export type TokenIdentity =
 			role: "admin" | "user";
 			/** Who is calling: `admin` for the admin token, otherwise the user's name. */
 			user: string;
-			/** Name recorded on jobs this caller adds, absent for the bare admin token. */
+			/** Owner ID recorded on jobs this caller adds, absent for the bare admin token. */
 			owner?: string;
+			ticket?: TicketClaims;
 	  }
 	| { ok: false };
 
@@ -74,7 +75,7 @@ export function resolveToken(given: string, adminToken: string, users?: Record<s
 	if (given === "") return { ok: false };
 	if (sameSecret(given, adminToken)) return { ok: true, role: "admin", user: "admin" };
 	const ticket = verifyTicket(adminToken, given, now);
-	if (ticket) return { ok: true, role: ticket.role, user: ticket.name, owner: ticket.name };
+	if (ticket) return { ok: true, role: ticket.role, user: ticket.name, owner: ticket.sub, ticket };
 	if (users) {
 		for (const [name, userToken] of Object.entries(users)) {
 			if (typeof userToken === "string" && userToken.length >= 16 && sameSecret(given, userToken)) {
@@ -145,4 +146,18 @@ export function canRun(command: string): boolean {
 			return false;
 		}
 	});
+}
+
+/**
+ * Validates the administrator's MSA destination without exposing it in errors.
+ * @param enabled Whether the administrator enabled server MSA.
+ * @param url Explicit HTTP(S) endpoint.
+ * @returns The configured URL, or undefined when server MSA is off.
+ */
+export function configuredMsaUrl(enabled: boolean, url?: string): string | undefined {
+	if (!enabled) return undefined;
+	if (!url || !/^https?:\/\//i.test(url) || /\s/.test(url) || !URL.canParse(url)) {
+		throw new Error("--msa-server requires an explicit HTTP(S) --msa-server-url.");
+	}
+	return url;
 }

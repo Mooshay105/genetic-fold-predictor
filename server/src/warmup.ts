@@ -49,6 +49,7 @@ export async function warmUpEngines(
 ): Promise<WarmupReport> {
 	const report: WarmupReport = { ready: [], failed: [] };
 	for (const engine of engines) {
+		if (engine === "alphafold3") continue;
 		if (signal.aborted) {
 			report.failed.push({ engine, error: "skipped" });
 			continue;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { SITEMAP_PATHS, hostRedirects, pageMetadata, redirectHosts, siteUrl } from "./site-url";
+import { APP_PATH, NO_INDEX, PUBLIC_PAGES, SITEMAP_PATHS, hostRedirects, isPublicPage, pageMetadata, publicPageMetadata, redirectHosts, robotsRules, siteUrl } from "./site-url";
 
 const NEW = "https://protein-fold-predictor.malcolmjh.com";
 const OLD = "genetic-fold-predictor.malcolmjh.com";
@@ -52,6 +52,7 @@ test("the escaped host pattern matches only the old hostname", () => {
 test("builds titles, canonical paths and link previews", () => {
 	expect(pageMetadata("/")).toEqual({
 		title: "Protein Fold Predictor",
+		description: "Predict and view the 3D structure of proteins, DNA and RNA with Boltz-2 and more models.",
 		alternates: { canonical: "/" },
 		openGraph: {
 			title: "Protein Fold Predictor",
@@ -62,5 +63,36 @@ test("builds titles, canonical paths and link previews", () => {
 		},
 	});
 	expect(pageMetadata("/docs", "Docs")).toMatchObject({ title: "Docs - Protein Fold Predictor", alternates: { canonical: "/docs" }, openGraph: { url: "/docs" } });
-	expect(SITEMAP_PATHS).toEqual(["/", "/workbench", "/docs", "/credits", "/privacy"]);
+	expect(pageMetadata("/x", "X", "About x.")).toMatchObject({ description: "About x.", openGraph: { description: "About x." } });
+});
+
+test("lists public pages for the sitemap and the static policy, never the workbench", () => {
+	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/credits", "/privacy"]);
+	expect(new Set(SITEMAP_PATHS).size).toBe(SITEMAP_PATHS.length);
+	for (const page of PUBLIC_PAGES) expect(page.description.length).toBeGreaterThan(10);
+	expect(isPublicPage("/")).toBe(true);
+	expect(isPublicPage("/docs/")).toBe(true);
+	expect(isPublicPage(APP_PATH)).toBe(false);
+	expect(isPublicPage("/workbench")).toBe(false);
+	expect(isPublicPage("/docs/x")).toBe(false);
+	expect(isPublicPage("/api/version")).toBe(false);
+	expect(NO_INDEX).toEqual({ index: false, follow: false });
+});
+
+test("publicPageMetadata uses each page's own description and rejects unknown paths", () => {
+	expect(publicPageMetadata("/privacy")).toMatchObject({
+		title: "Privacy - Protein Fold Predictor",
+		description: PUBLIC_PAGES.find((page) => page.path === "/privacy")?.description,
+		alternates: { canonical: "/privacy" },
+	});
+	expect(publicPageMetadata("/").title).toBe("Protein Fold Predictor");
+	expect(() => publicPageMetadata("/nope")).toThrow("not a public page");
+});
+
+test("robots rules keep crawlers out of the workbench and the API and name the sitemap", () => {
+	expect(robotsRules({ NEXT_PUBLIC_SITE_URL: NEW })).toEqual({
+		rules: [{ userAgent: "*", allow: "/", disallow: ["/app", "/workbench", "/api/"] }],
+		sitemap: `${NEW}/sitemap.xml`,
+		host: NEW,
+	});
 });
