@@ -400,14 +400,38 @@ describe("local Stripe sandbox", () => {
 		expect(calls.filter((call) => call.method === "POST")).toHaveLength(2);
 	});
 
+	test("uses the hosted URL from the verified session without reconstructing its path", async () => {
+		const url = "https://checkout.stripe.com/pay/opaque?test=1#fragment";
+		const session = { ...checkout, url };
+		replies.push(customer, empty, empty, session, customer, { data: [session] }, empty);
+		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url });
+		expect(await startSandboxCheckout(org)).toEqual({ ok: true, url });
+		expect(calls.filter((call) => call.method === "POST")).toHaveLength(2);
+	});
+
+	test("requires direct HTTPS on Stripe Checkout without credentials or a custom port", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		for (const url of [
+			"http://checkout.stripe.com/pay", "https://checkout.stripe.com:8443/pay",
+			"https://user:pass@checkout.stripe.com/pay", "https://checkout.stripe.com@other.example/pay",
+			"blob:https://checkout.stripe.com/pay", "https://other.stripe.com/pay",
+		]) {
+			replies.push(customer, { data: [{ ...checkout, url }] }, empty);
+			expect(await startSandboxCheckout(org)).toEqual({
+				ok: false, message: "Checkout must use https://checkout.stripe.com. The redirect was blocked.",
+			});
+		}
+		expect(calls.every((call) => call.method === "GET")).toBe(true);
+	});
+
 	test("rejects cross-organization and live data, unsafe URLs and network failures", async () => {
 		metadata.pfpStripeSandboxCustomerId = customer.id;
 		for (const reply of [
 			{ ...customer, metadata: { pfp_clerk_org: "another" } }, { ...customer, livemode: true },
-			{ ...customer, id: "cus_other" }, new Response("private diagnostic", { status: 401 }),
+			{ ...customer, id: "cus_other" },
 		]) {
 			replies.push(reply);
-			expect(await sandboxStatus(org)).toEqual({ ok: false, message: "Could not verify sandbox billing. Check the test account and try again." });
+			expect(await sandboxStatus(org)).toEqual({ ok: false, message: "Could not verify sandbox billing while verifying the Stripe customer. Check the test account and try again." });
 		}
 		for (const patch of [
 			{ url: "https://checkout.stripe.com.example.org/c/pay/cs_test_checkout1" }, { livemode: true },
@@ -420,6 +444,36 @@ describe("local Stripe sandbox", () => {
 		replies.push(customer);
 		expect((await startSandboxCheckout(org)).ok).toBe(false);
 		expect((await sandboxStatus(org)).ok).toBe(false);
+	});
+
+	test("identifies key, permission and connection failures without leaking Stripe details", async () => {
+		replies.push(new Response("private diagnostic", { status: 401 }));
+		expect(await startSandboxCheckout(org)).toEqual({
+			ok: false, message: "Stripe returned 401 while creating the customer. Check that the sandbox key is valid.",
+		});
+		expect(writes).toHaveLength(0);
+		replies.push(customer, Response.json({ error: { message: "private diagnostic", param: "private field" } }, { status: 403 }));
+		expect(await startSandboxCheckout(org)).toEqual({
+			ok: false, message: "Stripe returned 403 while checking existing checkouts. Check the restricted key’s permissions in Stripe.",
+		});
+		expect(await sandboxStatus(org)).toEqual({
+			ok: false, message: "Could not reach Stripe while checking the customer. Try again shortly.",
+		});
+		expect(writes).toHaveLength(1);
+	});
+
+	test("only shows known fields on checkout errors and reuses the key on retry", async () => {
+		for (const [param, hint] of [
+			["line_items[1][price]", "Check line_items[1][price]."],
+			["private field", "See the failed request in Stripe Workbench."],
+		]) {
+			replies.push(customer, empty, empty, Response.json({ error: { param, message: "private diagnostic" } }, { status: 400 }));
+			expect(await startSandboxCheckout(org)).toEqual({
+				ok: false, message: "Stripe returned 400 while creating Checkout. " + hint,
+			});
+		}
+		expect(calls[3].headers.get("Idempotency-Key")).toBe(calls[7].headers.get("Idempotency-Key"));
+		expect(writes).toHaveLength(1);
 	});
 
 	test("never trusts a redirect, ambiguous subscriptions or an incorrect price pair", async () => {

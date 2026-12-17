@@ -36,6 +36,41 @@ export function sandboxEnabled(env: Environment = process.env): boolean {
 		/^(sk|rk)_test_[a-zA-Z0-9]+$/.test(env.STRIPE_SANDBOX_SECRET_KEY ?? "");
 }
 
+export class SandboxRequestError extends Error {}
+
+const operations = {
+	"/customers": "creating the customer",
+	"/checkout/sessions": "creating Checkout",
+	"/billing/meter_events": "recording usage",
+	"/subscriptions": "checking subscriptions",
+};
+
+/**
+ * Describes a failed API call using only fixed labels and the HTTP status.
+ * @param path Internal endpoint, possibly containing private identifiers.
+ * @param response Rejected Stripe response, absent on transport errors.
+ * @returns A safe error without the URL, body, customer or key.
+ */
+async function requestError(path: string, response?: Response) {
+	const endpoint = path.split("?")[0];
+	const step = path.startsWith("/customers/") ? "checking the customer" :
+		path.startsWith("/checkout/sessions?") ? "checking existing checkouts" : operations[endpoint as keyof typeof operations];
+	if (!response) return new SandboxRequestError(`Could not reach Stripe while ${step}. Try again shortly.`);
+	const status = response.status;
+	const details = await response.json().catch(() => null);
+	const param = details?.error?.param;
+	const field = typeof param === "string" && [
+		"adaptive_pricing", "adaptive_pricing[enabled]", "customer", "success_url", "cancel_url", "line_items",
+		"line_items[0][price]", "line_items[1][price]", "subscription_data", "event_name", "currency",
+	].includes(param) ? " Check " + param + "." : "";
+	const reason = status === 401 ? " Check that the sandbox key is valid." :
+		status === 403 ? " Check the restricted key’s permissions in Stripe." :
+		status === 429 || status >= 500 ? " Try again shortly." :
+		details?.error?.code === "resource_missing" ? " Check that the prices and customer belong to the same sandbox." :
+		field || " See the failed request in Stripe Workbench.";
+	return new SandboxRequestError(`Stripe returned ${status} while ${step}.${reason}`);
+}
+
 /**
  * Sends a bounded Stripe v1 request. Never forward provider diagnostics or visitor headers.
  * @param path Internal API path.
@@ -55,8 +90,8 @@ async function stripe(path: string, write?: { fields: Record<string, string>; ke
 		cache: "no-store",
 		redirect: "error",
 		signal: AbortSignal.timeout(8000),
-	});
-	if (!response.ok) throw new Error("Stripe sandbox unavailable");
+	}).catch(async () => { throw await requestError(path); });
+	if (!response.ok) throw await requestError(path, response);
 	return response.json();
 }
 
@@ -94,7 +129,7 @@ export async function sandboxSubscription(orgId: string, id: string): Promise<st
 	if (sub.customer !== id || sub.metadata[OWNER] !== orgId || sub.status !== "active" || items.length !== 2 ||
 		fixed?.quantity !== 1 || fixed.price.unit_amount !== 1000 || fixed.price.recurring.usage_type !== "licensed" ||
 		metered?.price.unit_amount !== 1 || metered.price.recurring.usage_type !== "metered") {
-		throw new Error("Check the sandbox subscription");
+		throw new SandboxRequestError("Check the subscription status and both prices in the Stripe sandbox.");
 	}
 	return sub.id;
 }
@@ -116,7 +151,7 @@ export async function sandboxCheckout(orgId: string, id: string): Promise<string
 	);
 	const last = sessions.data[0];
 	if (last && (last.customer !== id || last.client_reference_id !== orgId)) throw new Error("Checkout mismatch");
-	if (await sandboxSubscription(orgId, id)) throw new Error("Already subscribed");
+	if (await sandboxSubscription(orgId, id)) throw new SandboxRequestError("This organization already has a test subscription. Refresh billing status.");
 	const session = last?.status === "open" ? last : checkout.parse(await stripe("/checkout/sessions", {
 		key: "pfp-checkout-" + id + "-" + (last?.id ?? "initial"),
 		fields: {
@@ -132,8 +167,8 @@ export async function sandboxCheckout(orgId: string, id: string): Promise<string
 		throw new Error("Invalid sandbox checkout");
 	}
 	const url = new URL(session.url);
-	if (url.origin !== "https://checkout.stripe.com" || url.username || url.password || url.pathname !== "/c/pay/" + session.id) {
-		throw new Error("Invalid checkout destination");
+	if (url.protocol !== "https:" || url.host !== "checkout.stripe.com" || url.username || url.password) {
+		throw new SandboxRequestError("Checkout must use https://checkout.stripe.com. The redirect was blocked.");
 	}
 	return url.href;
 }
