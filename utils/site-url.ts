@@ -10,8 +10,10 @@ export const LOCAL_SITE_URL = "http://localhost:3000";
 /** Path of the signed-in workbench. It is rendered per request and never indexed. */
 export const APP_PATH = "/app";
 
-/** A public page: rendered once at build time, listed in the sitemap and served with the static Content-Security-Policy. */
+/** A public page: rendered once at build time and served with the static Content-Security-Policy. */
 export type PublicPage = {
+	/** A review copy excluded from search and sitemap discovery. */
+	draft?: boolean;
 	/** Path from the site root. */
 	path: string;
 	/** Page name shown before the site name in the title; none for the home page. */
@@ -24,12 +26,17 @@ export type PublicPage = {
 export const PUBLIC_PAGES: readonly PublicPage[] = [
 	{ path: "/", description: SITE_DESCRIPTION },
 	{ path: "/docs", title: "Docs", description: "How Protein Fold Predictor works, and how to install, run, update and share your own fold-server." },
+	{ path: "/pricing", draft: true, title: "Pricing", description: "Proposed Pro and Enterprise plans for hosted predictions." },
+	{ path: "/security", draft: true, title: "Security", description: "How Protein Fold Predictor and fold-server protect sequences, results and access tokens." },
 	{ path: "/credits", title: "Credits", description: "The open-source models, libraries and services Protein Fold Predictor is built on." },
-	{ path: "/privacy", title: "Privacy", description: "What Protein Fold Predictor collects, why, and how to change your analytics choice." },
+	{ path: "/licences", draft: true, title: "Licences", description: "The licence of Protein Fold Predictor and fold-server, and where to find each model's licence." },
+	{ path: "/privacy", draft: true, title: "Privacy", description: "What Protein Fold Predictor collects, why, and how to change your analytics choice." },
+	{ path: "/terms", draft: true, title: "Terms", description: "Draft terms of use for Protein Fold Predictor." },
+	{ path: "/acceptable-use", draft: true, title: "Acceptable use", description: "Draft acceptable use policy for Protein Fold Predictor and fold-server." },
 ];
 
 /** Public page paths listed in the sitemap. */
-export const SITEMAP_PATHS = PUBLIC_PAGES.map((page) => page.path);
+export const SITEMAP_PATHS = PUBLIC_PAGES.filter((page) => !page.draft).map((page) => page.path);
 
 /** Robots setting for pages search engines should neither index nor follow, such as the workbench. */
 export const NO_INDEX = { index: false, follow: false } as const;
@@ -52,7 +59,9 @@ export function isPublicPage(pathname: string): boolean {
 export function publicPageMetadata(path: string) {
 	const page = PUBLIC_PAGES.find((item) => item.path === path);
 	if (!page) throw new Error(`${path} is not a public page.`);
-	return pageMetadata(page.path, page.title, page.description);
+	const title = page.draft ? `Draft — ${page.title}` : page.title;
+	const metadata = pageMetadata(page.path, title, page.description);
+	return page.draft ? { ...metadata, robots: NO_INDEX } : metadata;
 }
 
 /** The environment variables the site URL helpers read. */
