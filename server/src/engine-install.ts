@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs
 import { totalmem } from "node:os";
 import { join } from "node:path";
 import { canRun } from "./config";
+import { LocalEngine } from "../../utils/models";
 import { DEFAULT_ENGINE_COMMANDS, EngineCommands } from "./engines";
 import { ESMFOLD_HF_BIN, esmfoldWrapperScript } from "./esmfold-wrapper";
 import { ensureUv, uvManagedPython } from "./uv";
@@ -79,15 +80,15 @@ export const ESMFOLD_MIN_MEMORY_BYTES = 15 * 1024 ** 3;
 
 /** Open-source PyPI engines `fold-server` can install on request, each into its own venv with its own PyTorch (several GB each). */
 export const MANAGED_ENGINE_SPECS: readonly ManagedEngineSpec[] = [
-	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz"], pythons: ["3.12", "3.11", "3.10"] },
-	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab"], pythons: ["3.12", "3.11", "3.10"] },
-	{ key: "protenix", label: "Protenix", bin: "protenix", packages: ["protenix"], pythons: ["3.11"] },
-	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3"], pythons: ["3.12", "3.13"] },
+	{ key: "boltz", label: "Boltz (Boltz-2 & Boltz-1)", bin: "boltz", packages: ["boltz==2.2.1", "torch==2.6.0"], pythons: ["3.12", "3.11", "3.10"] },
+	{ key: "chai1", label: "Chai-1", bin: "chai-lab", packages: ["chai_lab==0.6.1", "torch==2.6.0"], pythons: ["3.12", "3.11", "3.10"] },
+	{ key: "protenix", label: "Protenix v1", bin: "protenix", packages: ["protenix==1.1.0", "torch==2.7.1"], pythons: ["3.11"] },
+	{ key: "openfold3", label: "OpenFold3", bin: "run_openfold", packages: ["openfold3==0.5.1", "torch==2.9.1"], pythons: ["3.12", "3.13"] },
 	{
 		key: "esmfold",
 		label: "ESMFold",
 		bin: ESMFOLD_HF_BIN,
-		packages: ["transformers", "torch"],
+		packages: ["transformers==4.57.6", "torch==2.9.1"],
 		pythons: ["3.12", "3.13", "3.11"],
 		script: esmfoldWrapperScript,
 		legacyBins: ["esm-fold"],
@@ -210,7 +211,7 @@ export async function promptForEngines(
 }
 
 /** Site page with the full AlphaFold3 setup steps. */
-export const ALPHAFOLD3_DOCS_URL = "https://genetic-fold-predictor.malcolmjh.com/docs";
+export const ALPHAFOLD3_DOCS_URL = "https://protein-fold-predictor.malcolmjh.com/docs";
 
 /**
  * Explains how to add AlphaFold3 by hand, which fold-server cannot do because its weights come only
@@ -223,6 +224,7 @@ export function alphafold3Guide(platform: string, found: boolean): string[] {
 	if (found) return [];
 	if (platform !== "linux") return ["AlphaFold3 needs Linux with an NVIDIA GPU, so it cannot run on this machine."];
 	return [
+		"AlphaFold3 is for eligible non-commercial use only. It requires a verified non-commercial organization.",
 		"AlphaFold3 is not set up. fold-server cannot install it, because only Google DeepMind hands out its weights. To add it:",
 		"  1. Request the model weights from Google DeepMind (see github.com/google-deepmind/alphafold3).",
 		"  2. Install AlphaFold3 and download its genetic databases (several hundred GB) as its README describes.",
@@ -266,6 +268,30 @@ export function managedEngineVenvDir(dataDir: string, key: ManagedEngineKey): st
  */
 export function managedEngineBin(dataDir: string, spec: ManagedEngineSpec): string {
 	return join(managedEngineVenvDir(dataDir, spec.key), "bin", spec.bin);
+}
+
+/**
+ * Maps each model to the package pin fold-server installs for it, for models whose resolved
+ * command is the managed venv's own executable. Commands from `PATH` or flags are left out,
+ * since fold-server cannot know which package version they run.
+ * @param dataDir `fold-server` data directory.
+ * @param commands Resolved engine commands, as `resolveEngineCommands` returns them.
+ * @returns The first package pin of each managed engine in use, such as `{ boltz2: "boltz==2.2.1" }`.
+ */
+export function managedEnginePackages(dataDir: string, commands: EngineCommands): Partial<Record<LocalEngine, string>> {
+	const models: Record<ManagedEngineKey, LocalEngine[]> = {
+		boltz: ["boltz2", "boltz1"],
+		chai1: ["chai1"],
+		protenix: ["protenix"],
+		openfold3: ["openfold3"],
+		esmfold: ["esmfold"],
+	};
+	const pins: Partial<Record<LocalEngine, string>> = {};
+	for (const spec of MANAGED_ENGINE_SPECS) {
+		if (commands[spec.key] !== managedEngineBin(dataDir, spec)) continue;
+		for (const model of models[spec.key]) pins[model] = spec.packages[0];
+	}
+	return pins;
 }
 
 /**

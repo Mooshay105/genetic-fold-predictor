@@ -22,8 +22,8 @@ export type HeartbeatPayload = {
 	installId: string;
 	/** fold-server version. */
 	version: string;
-	/** Update channel the server follows. */
-	channel: "stable" | "nightly";
+	/** Update channel the server follows; servers before the rename send `nightly` for `beta`. */
+	channel: "stable" | "beta" | "nightly";
 	/** Whether the server installs emergency releases by itself (false with `--no-emergency-updates`). */
 	emergencyUpdates: boolean;
 };
@@ -54,6 +54,25 @@ export function parseConsent(value: unknown): Consent | null {
 }
 
 /**
+ * Resolves analytics permission for the active visitor.
+ * @param userId Current account, or null for a guest.
+ * @param saved Current account's saved answer.
+ * @param browser Answer remembered in this browser.
+ * @param choice Most recent in-page answer and its owner.
+ * @returns The effective permission, or null when a new answer is needed.
+ */
+export function resolveConsent(
+	userId: string | null,
+	saved: Consent | null,
+	browser: Consent | null,
+	choice: { owner: string | null; value: Consent } | null,
+): Consent | null {
+	if (choice?.owner === userId) return choice.value;
+	if (userId) return saved ?? (browser === "denied" ? "denied" : null);
+	return browser;
+}
+
+/**
  * Builds the `Set-Cookie`-style string that stores a consent answer in the browser.
  * @param consent The visitor's answer.
  * @returns A value to assign to `document.cookie`.
@@ -75,7 +94,7 @@ export function parseHeartbeat(body: unknown): HeartbeatPayload | null {
 	const { installId, version, channel, emergencyUpdates } = record;
 	if (typeof installId !== "string" || !UUID.test(installId)) return null;
 	if (typeof version !== "string" || !VERSION.test(version)) return null;
-	if (channel !== "stable" && channel !== "nightly") return null;
+	if (channel !== "stable" && channel !== "beta" && channel !== "nightly") return null;
 	if (typeof emergencyUpdates !== "boolean") return null;
 	return { installId, version, channel, emergencyUpdates };
 }

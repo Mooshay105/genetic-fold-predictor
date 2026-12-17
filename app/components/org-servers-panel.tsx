@@ -4,7 +4,7 @@ import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
 import { ServerInfo, parseServerLink } from "@/utils/fold-server-api";
-import { checkServerUpdate, getServerInfo, getServerStatus, startServerUpdate } from "@/utils/fold-server-client";
+import { checkServerUpdate, getServerInfo, getServerStatus, setServerAudit, startServerUpdate } from "@/utils/fold-server-client";
 import { LOCAL_ENGINES, MODEL_LABELS } from "@/utils/models";
 import { OrgServerList, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } from "@/utils/org-server-actions";
 import { MAX_SERVER_NAME_LENGTH, OrgServer } from "@/utils/org-servers";
@@ -71,6 +71,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 				const ticket = await getServerTicket(server.id).catch(() => null);
 				if (!live) return;
 				if (!ticket?.ok) {
+					setStatus(null);
 					setMessage(ticket?.message ?? "Could not get access to the server.");
 					timer = setTimeout(poll, STATUS_POLL_MS * 6);
 					return;
@@ -109,6 +110,14 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 		setBusy(true);
 		const result = await withConnection(startServerUpdate);
 		if (result) setMessage(`Installing fold-server ${result.version}. The server restarts when it is done.`);
+		setBusy(false);
+	};
+
+	const toggleAudit = async (enabled: boolean) => {
+		if (!enabled && !window.confirm(`Stop recording refused jobs on ${server.name}? Existing entries stay until they expire.`)) return;
+		setBusy(true);
+		const result = await withConnection((connection) => setServerAudit(connection, enabled));
+		if (result && status) setStatus({ ...status, audit: result });
 		setBusy(false);
 	};
 
@@ -202,7 +211,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 											{job.name}
 											{job.error && <div className={`${s.error} text-xs`}>{job.error}</div>}
 										</td>
-										<td className="px-2 py-1">{job.owner ?? <span className={s.muted}>server</span>}</td>
+										<td className="px-2 py-1">{job.ownerName ?? job.owner ?? <span className={s.muted}>server</span>}</td>
 										<td className="px-2 py-1 whitespace-nowrap">{jobLabel(job)}</td>
 										<td className="px-2 py-1">{job.residues}</td>
 										<td className="px-2 py-1 whitespace-nowrap">{since(job.createdAt)}</td>
@@ -211,6 +220,44 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 							</tbody>
 						</table>
 					</div>
+
+					{status.audit && (
+						<details>
+							<summary className="cursor-pointer">
+								Screening refusals ({status.audit.enabled ? `${status.audit.entries.length} recent` : "not recorded"})
+							</summary>
+							<div className="flex flex-col gap-2 pt-2">
+								<label className="flex flex-row items-center gap-2">
+									<input type="checkbox" checked={status.audit.enabled} disabled={busy} onChange={(event) => toggleAudit(event.target.checked)} />
+									Record refused jobs (time, who asked, provider and outcome; never sequences). Entries are kept for {status.audit.retentionDays} days.
+								</label>
+								{status.audit.entries.length > 0 && (
+									<div className={`${s.table} overflow-x-auto`}>
+										<table className="w-full text-sm">
+											<thead>
+												<tr className="text-left">
+													<th className="px-2 py-1">When</th>
+													<th className="px-2 py-1">Who</th>
+													<th className="px-2 py-1">Outcome</th>
+													<th className="px-2 py-1">Provider</th>
+												</tr>
+											</thead>
+											<tbody>
+												{status.audit.entries.map((entry, index) => (
+													<tr key={`${entry.at}-${index}`}>
+														<td className="px-2 py-1 whitespace-nowrap">{new Date(entry.at).toLocaleString()}</td>
+														<td className="px-2 py-1 [overflow-wrap:anywhere]">{entry.requester ?? "-"}</td>
+														<td className="px-2 py-1">{entry.outcome === "unavailable" ? "Provider unavailable" : "Refused"}</td>
+														<td className="px-2 py-1">{entry.provider ?? "none configured"}</td>
+													</tr>
+												))}
+											</tbody>
+										</table>
+									</div>
+								)}
+							</div>
+						</details>
+					)}
 
 					<details>
 						<summary className="cursor-pointer">Log ({status.log.length} lines)</summary>
@@ -279,7 +326,12 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 				let warning = "";
 				try {
 					const info = await getServerInfo(parsed.connection);
-					if (info.role && info.role !== "admin") {
+					if (!info.role) {
+						setMessage("This version of fold-server predates organization access. Connect directly in Fold servers or upgrade to share it.");
+						setBusy(false);
+						return;
+					}
+					if (info.role !== "admin") {
 						setMessage("That link has a per-user token. Use the admin link that fold-server start or fold-server link prints.");
 						setBusy(false);
 						return;
@@ -345,10 +397,10 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 }
 
 export function OrgServersPanel() {
-	const { isLoaded, isSignedIn, orgId } = useAuth();
+	const { isLoaded, isSignedIn, userId, orgId, orgRole } = useAuth();
 	const [list, setList] = useState<(OrgServerList & { key: string }) | null>(null);
 	const [message, setMessage] = useState("");
-	const key = `${isSignedIn ? "in" : "out"}:${orgId ?? ""}`;
+	const key = JSON.stringify([userId, orgId, orgRole]);
 
 	useEffect(() => {
 		if (!isLoaded || !isSignedIn || !orgId) return;
@@ -366,7 +418,7 @@ export function OrgServersPanel() {
 	const current = list && list.key === key ? list : null;
 
 	const remove = async (server: OrgServer) => {
-		if (!window.confirm(`Remove ${server.name} from this organization? Members lose access to it.`)) return;
+		if (!window.confirm(`Remove ${server.name} from this organization? Members cannot renew access. Existing tickets work until they expire.`)) return;
 		const result = await removeOrgServer(server.id);
 		if (!result.ok) setMessage(result.message);
 		else if (current) setList({ ...current, servers: result.value });

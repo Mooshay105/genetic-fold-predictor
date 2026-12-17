@@ -15,12 +15,6 @@ import {
 	TemplateInput,
 } from "./types";
 
-/** Longest chain NVIDIA's hosted Boltz-2 accepts, in residues. */
-export const API_MAX_CHAIN_LENGTH = 4096;
-
-/** Most chains NVIDIA's hosted Boltz-2 accepts in one request. */
-export const API_MAX_CHAINS = 12;
-
 /** Longest job name the fold server stores. */
 export const MAX_JOB_NAME_LENGTH = 100;
 
@@ -74,6 +68,16 @@ export type JobSummary = {
 };
 
 /** A prediction job held by a fold server. */
+/** Record of the biosecurity screen that cleared a job. */
+export type JobScreening = {
+	/** Provider that cleared the job. Legacy records may lack a valid clearance. */
+	provider: string;
+	/** The provider's reference for the check. */
+	reference?: string;
+	/** When it was screened, as an ISO timestamp. */
+	at: string;
+};
+
 export type Job = {
 	/** Random job ID. */
 	id: string;
@@ -91,8 +95,16 @@ export type Job = {
 	constraints?: Constraint[];
 	/** Structural templates attached to this job. */
 	templates?: TemplateInput[];
-	/** Optional user/owner tag when multi-user tokens are configured. */
+	/** Clerk subject or local username. Legacy records may contain a display name. */
 	owner?: string;
+	/** Identity namespace. Records without one are visible only to admins. */
+	ownerScope?: "local" | `clerk:${string}`;
+	/** Display label only. Never used for authorization. */
+	ownerName?: string;
+	/** Organization scope authorized at admission for an AlphaFold 3 job. */
+	af3Approval?: string;
+	/** Biosecurity screening that cleared the job before it was queued. Missing on jobs from servers without screening. */
+	screening?: JobScreening;
 	/** Live execution progress while running. */
 	progress?: JobProgress;
 	/** Compact metrics summary once finished. */
@@ -162,6 +174,16 @@ export type ServerInfo = {
 	running: number;
 	/** Configured worker concurrency (e.g. number of GPUs). */
 	workers?: number;
+	/** Random identifier for the running process that consumes job permits. */
+	instanceId?: string;
+	retentionDays?: number;
+	/** Current servers report `provider` or `required`. Older servers may omit the field or report `unscreened`. */
+	screening?: "provider" | "unscreened" | "required";
+	/** Whether this connection carries an explicit non-commercial classification. */
+	allowAlphaFold3?: boolean;
+	maxJobMinutes?: number;
+	maxQueuedPerOwner?: number;
+	maxQueued?: number;
 	/** Configured GPU device IDs, if any. */
 	gpus?: string[];
 	/** Server-side MSA privacy posture. */
@@ -245,19 +267,6 @@ export function parseServerLink(text: string): ParsedLink {
 export function serverLink(base: string, token: string, name?: string): string {
 	const named = name?.trim() ? `&name=${encodeURIComponent(name.trim())}` : "";
 	return `${base.replace(/\/+$/, "")}/#token=${encodeURIComponent(token)}${named}`;
-}
-
-/**
- * Checks whether NVIDIA's hosted API would refuse these chains for size.
- * @param chains The chains to fold.
- * @returns True when a chain is too long or total copies exceed NVIDIA's limit.
- */
-export function exceedsApiLimits(chains: { sequence: string; type?: MoleculeType; copies?: number }[]): boolean {
-	const totalCopies = chains.reduce((sum, c) => sum + Math.max(1, c.copies ?? 1), 0);
-	return (
-		totalCopies > API_MAX_CHAINS ||
-		chains.some((chain) => chain.type !== "ligand" && chain.sequence.length > API_MAX_CHAIN_LENGTH)
-	);
 }
 
 function readModifications(value: unknown, chainId: string, seqLen: number): { ok: true; mods?: ResidueModification[] } | { ok: false; message: string } {
@@ -445,8 +454,8 @@ export function readOptions(value: unknown): { ok: true; options?: PredictionOpt
 		options.usePotentials = raw.usePotentials;
 	}
 	if (raw.msaMode !== undefined) {
-		if (raw.msaMode !== "single" && raw.msaMode !== "server" && raw.msaMode !== "nvidia") {
-			return { ok: false, message: "msaMode must be single, server, or nvidia" };
+		if (raw.msaMode !== "single" && raw.msaMode !== "server") {
+			return { ok: false, message: "msaMode must be single or server" };
 		}
 		options.msaMode = raw.msaMode;
 	}
@@ -545,30 +554,46 @@ export function readTemplates(value: unknown): { ok: true; templates?: TemplateI
 }
 
 /**
- * Decides whether a job should build alignments with an MSA server. NVIDIA MSA Search only
- * exists on the site, so a fold-server ignores `nvidia` and follows its own MSA setting.
- * @param mode The job's `msaMode`, if it set one.
- * @param serverDefault What the server does when the job does not say.
- * @returns True when an MSA server should be used.
+ * Checks whether the adapter can restrict remote MSA requests to the configured destination.
+ * @param model Engine selected for the job.
+ * @param mode MSA policy reported by the connected server, absent on older releases.
+ * @returns A reason to disable server MSA, or null when available.
  */
-export function wantsMsaServer(mode: MsaMode | undefined, serverDefault: boolean): boolean {
-	if (mode === "server") return true;
-	if (mode === "single") return false;
-	return serverDefault;
+export function serverMsaProblem(model: LocalEngine, mode?: ServerMsaMode): string | null {
+	if (mode === "none") return "Server MSA is disabled by the fold-server admin.";
+	if (mode === "public-colabfold") return "Server MSA is disabled because this fold-server uses public ColabFold.";
+	if (mode !== "local") return "Server MSA is disabled until the fold-server reports a configured MSA endpoint.";
+	if (model !== "boltz1" && model !== "boltz2" && model !== "chai1") {
+		return "Server MSA is unavailable for this model because its adapter cannot enforce the configured URL.";
+	}
+	return null;
 }
 
 /**
- * Prepares inference options to send to a fold-server, which cannot reach NVIDIA MSA Search
- * (older servers reject `nvidia`). The job then follows the server's own MSA setting, so
- * sequences only go where its admin chose.
- * @param options Options chosen in the workbench.
- * @returns The same options without an `nvidia` MSA mode.
+ * Applies the admin policy to explicit and legacy job preferences.
+ * @param mode Job preference, if present.
+ * @param enabled Whether the admin enabled a configured endpoint.
+ * @param model Selected engine, defaulting to the legacy Boltz-2 engine.
+ * @returns Whether this job may use the configured endpoint.
  */
-export function toServerOptions(options: PredictionOptions): PredictionOptions {
-	if (options.msaMode !== "nvidia") return options;
-	const rest = { ...options };
-	delete rest.msaMode;
-	return rest;
+export function wantsMsaServer(mode: MsaMode | undefined, enabled: boolean, model: LocalEngine = "boltz2"): boolean {
+	return mode !== "single" && !serverMsaProblem(model, enabled ? "local" : "none");
+}
+
+/**
+ * Guards submissions against changed server settings and retired preferences.
+ * @param options Workbench settings.
+ * @param model Target engine.
+ * @param mode MSA policy of the connected server.
+ * @returns Explicit settings safe to send to old and current servers.
+ */
+export function toServerOptions(options: PredictionOptions, model: LocalEngine, mode?: ServerMsaMode): PredictionOptions {
+	if (options.msaMode === "server") {
+		const problem = serverMsaProblem(model, mode);
+		if (problem) throw new Error(problem + " Select single sequence in Inference.");
+		return options;
+	}
+	return options.msaMode === "single" ? options : { ...options, msaMode: "single" };
 }
 
 /**
@@ -595,7 +620,7 @@ export function readName(value: unknown): string | null {
 }
 
 /** Where the fold server's setup guide lives. */
-export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/genetic-fold-predictor/tree/main/server#readme";
+export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/protein-fold-predictor/tree/main/server#readme";
 
 /**
  * Describes a job's status for display, such as "Queued, #2 in line" or "Predicting (40%)".

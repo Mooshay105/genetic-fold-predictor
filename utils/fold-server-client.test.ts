@@ -10,6 +10,7 @@ import {
 	getServerStatus,
 	listJobs,
 	serverRequest,
+	setServerAudit,
 	startServerUpdate,
 	updateJob,
 } from "./fold-server-client";
@@ -50,6 +51,28 @@ test("sends the token, and a JSON content type only when there is a body", async
 	});
 	expect(calls[1].headers).toEqual({ Authorization: "Bearer secret-token", "Content-Type": "application/json" });
 	expect(calls[1].body).toBe('{"name":"x"}');
+});
+
+test("a single-engine server without job controls still exposes its queue", async () => {
+	const info = { name: "fold-server", version: "0.2.2", engine: "boltz2", queued: 2, running: 1 };
+	stubFetch(() => Response.json(info));
+	expect(await getServerInfo(connection)).toEqual({
+		...info,
+		engines: ["boltz2"],
+		supportsCancelAndRetry: false,
+	});
+});
+
+test("worker counts indicate job controls even before engine lists were added", async () => {
+	stubFetch(() => Response.json({ engine: "boltz2", workers: 1 }));
+	expect(await getServerInfo(connection)).toMatchObject({ engines: ["boltz2"], supportsCancelAndRetry: true });
+});
+
+test("explicit engine lists take precedence even when no engines are installed", async () => {
+	for (const engines of [[], ["boltz2", "chai1"]]) {
+		stubFetch(() => Response.json({ engine: "boltz2", engines, workers: 1, role: "admin" }));
+		expect(await getServerInfo(connection)).toMatchObject({ engines, supportsCancelAndRetry: true, role: "admin" });
+	}
 });
 
 test("each helper calls the right path and method", async () => {
@@ -116,9 +139,21 @@ test("the admin helpers call the admin API", async () => {
 	await getServerStatus(connection);
 	await checkServerUpdate(connection);
 	expect(await startServerUpdate(connection)).toEqual({ version: "0.3.0" });
+	await setServerAudit(connection, false);
 	expect(calls.map((call) => `${call.method} ${call.url.slice(connection.url.length)}`)).toEqual([
 		"GET /api/admin/status",
 		"POST /api/admin/update/check",
 		"POST /api/admin/update",
+		"POST /api/admin/audit",
 	]);
+	expect(JSON.parse(calls[3].body ?? "")).toEqual({ enabled: false });
+});
+
+test("getJobStructure passes provenance from old and current servers through unchanged", async () => {
+	const old = { text: "data_a", format: "cif", provenance: { model: "boltz2", backend: "fold-server", timestamp: "2025-01-01T00:00:00Z", msaMode: "single" } };
+	const current = { ...old, provenance: { ...old.provenance, serverVersion: "0.9.0", modelRevision: "boltz-community/boltz-2@abc", weightsSha256: { "boltz2_conf.ckpt": "f00" } } };
+	for (const body of [old, current]) {
+		stubFetch(() => Response.json(body));
+		expect(await getJobStructure(connection, "a")).toEqual(body as never);
+	}
 });

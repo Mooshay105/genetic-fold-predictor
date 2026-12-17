@@ -1,3 +1,4 @@
+import { testClearance, testProvider } from "./screening-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -37,9 +38,9 @@ test("resolveToken accepts tickets signed with the admin token until they expire
 	const now = Date.UTC(2026, 11, 1);
 	const exp = now / 1000 + 60;
 	const member = signTicket(TOKEN, { sub: "user_1", name: "Ada", org: "org_1", role: "user", exp });
-	expect(resolveToken(member, TOKEN, undefined, now)).toEqual({ ok: true, role: "user", user: "Ada", owner: "Ada" });
+	expect(resolveToken(member, TOKEN, undefined, now)).toMatchObject({ ok: true, role: "user", user: "Ada", owner: "user_1" });
 	const admin = signTicket(TOKEN, { sub: "user_2", name: "Grace", org: "org_1", role: "admin", exp });
-	expect(resolveToken(admin, TOKEN, undefined, now)).toEqual({ ok: true, role: "admin", user: "Grace", owner: "Grace" });
+	expect(resolveToken(admin, TOKEN, undefined, now)).toMatchObject({ ok: true, role: "admin", user: "Grace", owner: "user_2" });
 	expect(resolveToken(member, TOKEN, undefined, now + 61_000)).toEqual({ ok: false });
 	expect(resolveToken(member, "another-token-0123456789", undefined, now)).toEqual({ ok: false });
 });
@@ -90,11 +91,11 @@ test("JobQueue runs jobs concurrently across multiple GPU worker slots", async (
 			};
 		},
 		() => {},
-		{ workers: ["0", "1"] },
+		{ requiredProvider: testProvider.name, workers: ["0", "1"] },
 	);
 
-	const j1 = store.create("job-1", [protein]);
-	const j2 = store.create("job-2", [protein]);
+	const j1 = store.create("job-1", [protein], testClearance);
+	const j2 = store.create("job-2", [protein], testClearance);
 	queue.wake();
 
 	for (let i = 0; i < 50 && gates.length < 2; i++) await Bun.sleep(10);
@@ -128,10 +129,10 @@ test("HTTP API supports multi-user owner tagging, cancel, retry, and ZIP archive
 			};
 		},
 		() => {},
-		{ workers: ["0"] },
+		{ requiredProvider: testProvider.name, workers: ["0"] },
 	);
 
-	const handle = createHandler({
+	const handle = createHandler({ screening: { provider: testProvider },
 		store,
 		queue,
 		token: TOKEN,

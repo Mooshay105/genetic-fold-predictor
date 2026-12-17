@@ -58,7 +58,6 @@ function ChainDetails({
 					<select
 						aria-label={`Ligand ${input.id} format`}
 						value={input.ligandFormat ?? "smiles"}
-						disabled={p.loading}
 						onChange={(e) => p.updateChain(index, { ligandFormat: e.target.value as LigandFormat })}
 						className={control}
 					>
@@ -66,11 +65,10 @@ function ChainDetails({
 						<option value="ccd">CCD code</option>
 					</select>
 				</label>
-				<label className="flex items-center gap-1 cursor-pointer">
+				<label className="flex items-center gap-1 cursor-pointer max-md:py-1.5">
 					<input
 						type="checkbox"
 						checked={Boolean(input.predictAffinity)}
-						disabled={p.loading}
 						onChange={(e) => p.updateChain(index, { predictAffinity: e.target.checked })}
 						className="accent-line"
 					/>
@@ -91,18 +89,16 @@ function ChainDetails({
 						max={12}
 						aria-label={`Chain ${input.id} copies`}
 						value={input.copies ?? 1}
-						disabled={p.loading}
 						onChange={(e) =>
 							p.updateChain(index, { copies: Math.max(1, Math.min(12, Number(e.target.value) || 1)) })
 						}
 						className={`${control} w-14`}
 					/>
 				</label>
-				<label className="flex items-center gap-1 cursor-pointer">
+				<label className="flex items-center gap-1 cursor-pointer max-md:py-1.5">
 					<input
 						type="checkbox"
 						checked={Boolean(input.cyclic)}
-						disabled={p.loading}
 						onChange={(e) => p.updateChain(index, { cyclic: e.target.checked })}
 						className="accent-line"
 					/>
@@ -158,7 +154,7 @@ function ChainDetails({
 					value={modCcd}
 					onChange={(e) => setModCcd(e.target.value)}
 					aria-label={`Chain ${input.id} modification CCD`}
-					className={`${control} !py-0.5`}
+					className={`${control} !py-0.5 max-w-full min-w-0`}
 				>
 					{COMMON_MODIFICATIONS.map((m) => (
 						<option key={m.ccd} value={m.ccd}>
@@ -191,7 +187,7 @@ function ChainDetails({
 							<button
 								type="button"
 								onClick={() => p.removeModification(index, m.position)}
-								className="text-secondary-font-color hover:text-font-color cursor-pointer"
+								className="text-secondary-font-color hover:text-font-color cursor-pointer max-md:px-1.5 max-md:py-1"
 								aria-label={`Remove modification at ${m.position}`}
 							>
 								×
@@ -232,7 +228,7 @@ export function ChainList({ p }: { p: Predictor }) {
 					<li key={index} className="flex flex-col gap-1">
 						<div className="flex flex-row gap-1.5 items-center">
 							<span
-								className={`w-7 h-7 shrink-0 rounded-full border border-line flex items-center justify-center font-bold text-sm ${p.loading ? "opacity-40" : ""}`}
+								className="w-7 h-7 shrink-0 rounded-full border border-line flex items-center justify-center font-bold text-sm"
 								title={`Chain ${input.id}`}
 							>
 								{input.id}
@@ -240,22 +236,19 @@ export function ChainList({ p }: { p: Predictor }) {
 							<TypeSelect
 								label={`Chain ${input.id} type`}
 								value={input.type}
-								disabled={p.loading}
 								onChange={(type) => p.updateChain(index, { type })}
 							/>
 							<input
 								aria-label={`Chain ${input.id} sequence`}
 								type="text"
 								value={input.sequence}
-								disabled={p.loading}
 								onChange={(event) => p.updateChain(index, { sequence: event.target.value })}
 								className={`${control} w-full min-w-0 font-mono text-sm ${bad.length > 0 ? "border-red-400" : ""}`}
 							/>
 							<button
 								onClick={() => p.removeChain(index)}
-								disabled={p.loading}
 								aria-label={`Remove chain ${input.id}`}
-								className="rounded-lg p-1 hover:bg-line/10 cursor-pointer disabled:opacity-40"
+								className="rounded-lg p-1 hover:bg-line/10 cursor-pointer disabled:opacity-40 max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center"
 							>
 								<CrossIcon />
 							</button>
@@ -272,9 +265,8 @@ export function ChainList({ p }: { p: Predictor }) {
 							<button
 								type="button"
 								onClick={() => setExpandedChain(isExpanded ? null : index)}
-								disabled={p.loading}
 								aria-expanded={isExpanded}
-								className="underline hover:text-font-color cursor-pointer disabled:opacity-40"
+								className="underline hover:text-font-color cursor-pointer disabled:opacity-40 max-md:py-2"
 							>
 								{isExpanded ? "Hide options" : "Options"}
 							</button>

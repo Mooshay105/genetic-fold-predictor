@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildResultBundle, crc32, createZip } from "./zip";
+import { buildResultBundle, crc32, createZip, weightLines } from "./zip";
 
 test("crc32 matches standard IEEE 802.3 check value", () => {
 	const bytes = new TextEncoder().encode("123456789");
@@ -57,4 +57,34 @@ test("buildResultBundle packages models, confidence, PAE, YAML, provenance and R
 	expect(content).toContain("input.yaml");
 	expect(content).toContain("provenance.json");
 	expect(content).toContain("README.txt");
+	expect(content).not.toContain("Weights SHA-256");
+	expect(content).not.toContain("fold-server: ");
+});
+
+test("buildResultBundle records server version, engine package and weight pins when present", () => {
+	const provenance = {
+		model: "boltz2" as const,
+		backend: "fold-server" as const,
+		timestamp: "2026-01-01T00:00:00Z",
+		msaMode: "single" as const,
+		serverVersion: "0.9.0",
+		enginePackage: "boltz==2.2.1",
+		modelRevision: "boltz-community/boltz-2@abc",
+		weightsSha256: { "boltz2_conf.ckpt": "f00", "boltz2_aff.ckpt": "ba5" },
+	};
+	const content = new TextDecoder("latin1").decode(
+		buildResultBundle({ name: "t", models: [{ index: 0, format: "cif", text: "data_t" }], provenance }),
+	);
+	expect(content).toContain("fold-server: 0.9.0");
+	expect(content).toContain("Engine package: boltz==2.2.1");
+	expect(content).toContain("Model revision: boltz-community/boltz-2@abc");
+	expect(content).toContain("Weights SHA-256 (boltz2_aff.ckpt): ba5\nWeights SHA-256 (boltz2_conf.ckpt): f00");
+	expect(content).toContain('"weightsSha256"');
+});
+
+test("weightLines ignores missing or malformed digests", () => {
+	expect(weightLines(undefined)).toEqual([]);
+	expect(weightLines(["a"])).toEqual([]);
+	expect(weightLines("abc")).toEqual([]);
+	expect(weightLines({ "b.ckpt": "2", "a.ckpt": "1", bad: 3 })).toEqual(["Weights SHA-256 (a.ckpt): 1", "Weights SHA-256 (b.ckpt): 2"]);
 });

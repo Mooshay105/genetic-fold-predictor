@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { JobChain } from "../../utils/fold-server-api";
 import { boltzArgs } from "./boltz";
+import { ESMFOLD_HF_MODEL, ESMFOLD_HF_REVISION } from "./esmfold-wrapper";
 import {
 	DEFAULT_ENGINE_COMMANDS,
 	alphafold3Args,
@@ -94,6 +95,15 @@ describe("engine formatters and argument builders", () => {
 		]);
 	});
 
+	test("engine arguments never enable remote MSA without a configured destination", () => {
+		const remote = { msaMode: "server" as const };
+		const off = { accelerator: "cpu" as const, msaServer: false };
+		expect(chaiArgs("in", "out", off, remote)).not.toContain("--use-msa-server");
+		expect(() => chaiArgs("in", "out", { ...off, msaServer: true }, remote)).toThrow("URL");
+		expect(protenixArgs("in", "out", { msaServer: true }, remote)).toContain("false");
+		expect(openfold3Args("in", "out", { msaServer: true }, remote)).toContain("--use-msa-server=False");
+	});
+
 	test("toProtenixJson and protenixArgs build Protenix JSON and CLI flags", () => {
 		const parsed = JSON.parse(
 			toProtenixJson("job1", chains, [{ type: "bond", atom1: ["A", 1, "SG"], atom2: ["D", 1, "C1"] }]),
@@ -106,14 +116,12 @@ describe("engine formatters and argument builders", () => {
 		expect(parsed[0].covalent_bonds).toHaveLength(1);
 
 		const args = protenixArgs("/in.json", "/out", { msaServer: false }, { msaMode: "server", recyclingSteps: 5, samplingSteps: 60, diffusionSamples: 2, seed: 9 });
-		expect(args).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "true", "--seeds", "9"]);
+		expect(args).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "false", "--seeds", "9"]);
 		expect(args).not.toContain("--cycle");
 		expect(protenixArgs("/in.json", "/out", { msaServer: false }, { recyclingSteps: 3, samplingSteps: 50 })).toEqual([
 			"pred", "-i", "/in.json", "-o", "/out", "--use_msa", "false",
 		]);
 		expect(protenixArgs("/in.json", "/out", { msaServer: false })).toEqual(["pred", "-i", "/in.json", "-o", "/out", "--use_msa", "false"]);
-		expect(protenixArgs("/in.json", "/out", { msaServer: true }, { msaMode: "nvidia" })).toContain("true");
-		expect(protenixArgs("/in.json", "/out", { msaServer: false }, { msaMode: "nvidia" })).toContain("false");
 	});
 
 	test("toOpenFold3Json and openfold3Args build OpenFold3 query JSON", () => {
@@ -129,7 +137,7 @@ describe("engine formatters and argument builders", () => {
 			"/q.json",
 			"--output-dir",
 			"/out",
-			"--use-msa-server=True",
+			"--use-msa-server=False",
 			"--num-diffusion-samples",
 			"3",
 		]);
@@ -239,6 +247,7 @@ describe("engine collectors and multiEngineRunner", () => {
 		);
 
 		const runner = multiEngineRunner({
+			prepareWeights: async () => dir,
 			commands: {
 				...DEFAULT_ENGINE_COMMANDS,
 				boltz: fakeBoltz,
@@ -262,9 +271,51 @@ describe("engine collectors and multiEngineRunner", () => {
 		const esm = await runner("e1", proteinOnly, new AbortController().signal, { model: "esmfold" });
 		expect(typeof esm !== "string" && esm.format).toBe("pdb");
 		expect(typeof esm !== "string" && esm.confidence?.complexPlddt).toBe(91);
+		expect(esm).not.toHaveProperty("modelRevision");
+
+		const hfEsm = writeExecutable(dir, "esmfold-hf", readFileSync(fakeEsm, "utf8").split("\n").slice(1).join("\n"));
+		const pinned = await multiEngineRunner({
+			commands: { ...DEFAULT_ENGINE_COMMANDS, esmfold: hfEsm }, accelerator: "cpu", msaServer: false, workDir: join(dir, "work"),
+		})("e3", proteinOnly, new AbortController().signal, { model: "esmfold" });
+		expect(pinned).toMatchObject({ modelRevision: `${ESMFOLD_HF_MODEL}@${ESMFOLD_HF_REVISION}` });
 
 		await expect(
 			runner("e2", [{ id: "A", type: "dna", sequence: "ACGTACGT" }], new AbortController().signal, { model: "esmfold" }),
 		).rejects.toThrow("only supports protein");
 	});
+});
+
+test("Protenix rejects v2 and unidentifiable installations before execution", async () => {
+	const dir = tempDir();
+	for (const version of ["protenix, version 2.0.0", "unknown"]) {
+		const protenix = writeExecutable(dir, "protenix", `echo "${version}"`);
+		const run = multiEngineRunner({
+			commands: { ...DEFAULT_ENGINE_COMMANDS, protenix }, workDir: dir, accelerator: "cpu", msaServer: false,
+		});
+		await expect(run("test", [chains[0]], new AbortController().signal, { model: "protenix" })).rejects.toThrow("Only Protenix v1");
+	}
+});
+
+test("Protenix accepts the v1 CLI version and records it", async () => {
+	const dir = tempDir();
+	const protenix = writeExecutable(dir, "protenix", 'if [ "$1" = "--version" ]; then echo "protenix, version 1.1.0"; exit 0; fi\necho "data_test" > "$5/model_0.cif"');
+	const run = multiEngineRunner({
+		commands: { ...DEFAULT_ENGINE_COMMANDS, protenix }, workDir: dir, accelerator: "cpu", msaServer: false,
+	});
+	const result = await run("test", [chains[0]], new AbortController().signal, { model: "protenix" });
+	expect(result).toMatchObject({ engineVersion: "protenix, version 1.1.0" });
+});
+
+test("a failed engine run keeps the end of its output in the job's error", async () => {
+	const dir = tempDir();
+	const chai = writeExecutable(dir, "fake-chai", 'if [ "$1" = "--version" ]; then echo "chai 0.6"; exit 0; fi\necho "loading weights" >&2\necho "CUDA out of memory" >&2\nexit 2');
+	const output: string[] = [];
+	const run = multiEngineRunner({
+		commands: { ...DEFAULT_ENGINE_COMMANDS, chai1: chai }, workDir: join(dir, "work"), accelerator: "cpu", msaServer: false,
+		onOutput: (id, chunk) => output.push(`${id}:${chunk}`),
+	});
+	await expect(run("fail1", [chains[0]], new AbortController().signal, { model: "chai1" })).rejects.toThrow(
+		"Chai-1 exited with code 2. loading weights\nCUDA out of memory",
+	);
+	expect(output.join("")).toContain("fail1:loading weights");
 });

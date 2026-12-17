@@ -1,6 +1,6 @@
 {
-	"name": "genetic-fold-predictor",
-	"version": "1.0.0",
+	"name": "protein-fold-predictor",
+	"version": "2.0.0",
 	"private": true,
 	"scripts": {
 		"dev": "next dev",
@@ -13,10 +13,12 @@
 	},
 	"dependencies": {
 		"@clerk/nextjs": "^7.10.11",
+		"@vercel/flags-core": "1.12.2",
 		"next": "16.3.0",
 		"posthog-js": "^1.456.4",
 		"react": "19.2.8",
-		"react-dom": "19.2.8"
+		"react-dom": "19.2.8",
+		"zod": "^4.6.7"
 	},
 	"devDependencies": {
 		"@tailwindcss/postcss": "^4.3.5",

@@ -1,16 +1,20 @@
+import { testClearance, testProvider } from "./screening-fixture";
 import { afterEach, beforeEach, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { NO_SCREENING_PROVIDER, SCREENING_FAILED, ScreeningPolicy, ScreeningProvider, ScreeningRequest } from "../../utils/biosecurity";
 import { Job, JobChain } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
-import { MAX_BODY_BYTES, createHandler } from "./http";
+import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
 import { JobQueue } from "./queue";
 import { JobStore } from "./store";
 
 const TOKEN = "test-token-0123456789";
-const ORIGIN = "https://genetic-fold-predictor.malcolmjh.com";
+const ORIGIN = "https://protein-fold-predictor.malcolmjh.com";
 const protein: JobChain = { id: "A", type: "protein", sequence: "MGREEPLNHV" };
 const dna: JobChain = { id: "B", type: "dna", sequence: "ACGT" };
 
@@ -26,16 +30,18 @@ afterEach(() => {
 
 type Pending = { id: string; resolve: (text: string) => void; reject: (error: Error) => void; signal: AbortSignal };
 
-function setup() {
+function setup(msaMode?: "none" | "local", limits = {}) {
 	const pending: Pending[] = [];
-	const store = new JobStore(dir);
+	const store = new JobStore(dir, limits);
 	const queue = new JobQueue(store, (id, _chains, signal) =>
 		new Promise((resolve, reject) => {
 			pending.push({ id, resolve, reject, signal });
 			signal.addEventListener("abort", () => reject(new Error("aborted")));
 		}),
+		undefined,
+		{ requiredProvider: testProvider.name, defaultMsaServer: msaMode === "local" },
 	);
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue, msaMode, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -80,7 +86,13 @@ test("explains a boltz script whose venv Python is gone", () => {
 });
 
 test("passes the accelerator and MSA server flags to boltz", () => {
-	const args = boltzArgs("in.yaml", "out", { command: "boltz", accelerator: "cpu", msaServer: true, workDir: dir });
+	const base = { command: "boltz", accelerator: "cpu" as const, msaServer: true, workDir: dir };
+	expect(() => boltzArgs("in.yaml", "out", base)).toThrow("URL");
+	const admin = { ...base, msaServerUrl: "https://msa.example.test" };
+	const args = boltzArgs("in.yaml", "out", admin, { msaMode: "server" });
+	expect(args[args.indexOf("--msa_server_url") + 1]).toBe(admin.msaServerUrl);
+	expect(boltzArgs("in.yaml", "out", { ...admin, msaServer: false }, { msaMode: "server" })).not.toContain("--use_msa_server");
+	expect(boltzArgs("in.yaml", "out", admin, { msaMode: "single" })).not.toContain("--use_msa_server");
 	expect(args.slice(0, 2)).toEqual(["predict", "in.yaml"]);
 	expect(args).toContain("--use_msa_server");
 	expect(args[args.indexOf("--accelerator") + 1]).toBe("cpu");
@@ -107,7 +119,7 @@ test("rejects requests without the right token", async () => {
 
 test("answers CORS preflights for allowed origins only", async () => {
 	const { store, queue } = setup();
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const allowed = await handle(new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: ORIGIN } }));
 	expect(allowed.headers.get("Access-Control-Allow-Origin")).toBe(ORIGIN);
 	const other = await handle(new Request("http://localhost:8765/api/jobs", { method: "OPTIONS", headers: { Origin: "https://evil.example" } }));
@@ -232,7 +244,7 @@ test("rejects PATCH with 409 or 404 when the job completes or disappears during 
 			if (id === goneJob.id) store.delete(id);
 		},
 	} as unknown as JobQueue;
-	const handle = createHandler({ store, queue: fakeQueue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue: fakeQueue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 
 	const doneResponse = await handle(
 		new Request(`http://localhost:8765/api/jobs/${doneJob.id}`, {
@@ -268,8 +280,10 @@ test("concurrent PATCH requests on a running job stop the intermediate run and k
 				finish: () => (signal.aborted ? reject(new Error("aborted")) : resolve("data_final")),
 			});
 		}),
+		undefined,
+		{ requiredProvider: testProvider.name },
 	);
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -318,8 +332,10 @@ test("concurrent PATCH and DELETE on a running job stop any restarted run before
 				finish: () => (signal.aborted ? reject(new Error("aborted")) : resolve("data_final")),
 			});
 		}),
+		undefined,
+		{ requiredProvider: testProvider.name },
 	);
-	const handle = createHandler({ store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -386,8 +402,8 @@ test("reports available engines and validates per-job local model", async () => 
 			format: "pdb",
 			models: [{ index: 0, text: "ATOM      1  CA  MET A   1       1.000   2.000   3.000  1.00 90.00           C  \nEND\n", format: "pdb" }],
 		};
-	});
-	const handle = createHandler({
+	}, undefined, { requiredProvider: testProvider.name });
+	const handle = createHandler({ screening: { provider: testProvider },
 		store,
 		queue,
 		token: TOKEN,
@@ -438,4 +454,264 @@ test("reports available engines and validates per-job local model", async () => 
 	expect(patched.status).toBe(400);
 	expect(patched.body.error).toContain("not installed on this server");
 	expect(structure.body.provenance.model).toBe("esmfold");
+});
+
+test("lets the site call the API from its new and old hostnames", () => {
+	expect(DEFAULT_ORIGINS).toEqual([
+		"https://protein-fold-predictor.malcolmjh.com",
+		"https://genetic-fold-predictor.malcolmjh.com",
+	]);
+});
+
+test("disabled MSA rejects new requests, edits, retries and restored jobs before execution", async () => {
+	const { store, queue, pending, call } = setup("none");
+	const options = { msaMode: "server" as const };
+	for (const model of [undefined, "boltz2"]) {
+		const response = await call("POST", "/api/jobs", { name: "x", chains: [protein], model, options });
+		expect(response.status).toBe(400);
+	}
+	expect(store.list()).toHaveLength(0);
+	const job = store.create("old", [protein], testClearance);
+	const path = "/api/jobs/" + job.id;
+	expect((await call("PATCH", path, { options })).status).toBe(400);
+	expect(store.get(job.id)?.options).toBeUndefined();
+	store.update(job.id, { options, status: "failed" });
+	expect((await call("POST", path + "/retry")).status).toBe(400);
+	expect(store.get(job.id)?.status).toBe("failed");
+	store.update(job.id, { status: "queued" });
+	queue.wake();
+	expect(store.get(job.id)?.status).toBe("failed");
+	expect(pending).toHaveLength(0);
+	await queue.close();
+});
+
+test("configured MSA ignores job destinations and checks the effective model on edits", async () => {
+	const { queue, call } = setup("local");
+	const options = { msaMode: "server", msaServerUrl: "https://other.example.test" };
+	const body = { name: "x", chains: [protein], options };
+	for (const model of ["protenix", "openfold3"]) {
+		expect((await call("POST", "/api/jobs", { ...body, model })).status).toBe(400);
+	}
+	const created = await call("POST", "/api/jobs", body);
+	expect(created.status).toBe(201);
+	expect(created.body.options).toEqual({ msaMode: "server" });
+	const path = "/api/jobs/" + created.body.id;
+	expect((await call("PATCH", path, { model: "protenix" })).status).toBe(400);
+	expect((await call("POST", "/api/jobs", { ...body, model: "chai1" })).status).toBe(201);
+	await queue.close();
+});
+
+test("requests without server MSA queue when MSA is disabled, and the retired nvidia mode is refused", async () => {
+	const { queue, call } = setup();
+	for (const options of [undefined, { msaMode: "single" }]) {
+		expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options })).status).toBe(201);
+	}
+	expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options: { msaMode: "nvidia" } })).status).toBe(400);
+	await queue.close();
+});
+
+test("reports and enforces waiting limits for creates, edits and retries", async () => {
+	const limits = { maxQueued: 2, maxQueuedPerOwner: 1 };
+	const { store, queue, call } = setup("none", limits);
+	expect((await call("GET", "/api/info")).body).toMatchObject({ ...limits, maxJobMinutes: 120 });
+	const body = { name: "job", chains: [protein] };
+	const running = (await call("POST", "/api/jobs", body)).body;
+	const waiting = (await call("POST", "/api/jobs", body)).body;
+	const rejected = await call("POST", "/api/jobs", body);
+	expect(rejected.status).toBe(429);
+	expect(rejected.body.error).toContain("per-owner");
+	expect((await call("PATCH", "/api/jobs/" + waiting.id, body)).status).toBe(200);
+	expect((await call("PATCH", "/api/jobs/" + running.id, body)).status).toBe(429);
+	expect(queue.isRunning(running.id)).toBe(true);
+	expect((await call("POST", "/api/jobs", body, "second-owner-test-token")).status).toBe(201);
+	expect((await call("POST", "/api/jobs", body)).body.error).toContain("server queue");
+	const failed = store.create("failed", [protein]);
+	store.update(failed.id, { status: "failed" });
+	expect((await call("POST", "/api/jobs/" + failed.id + "/retry")).status).toBe(429);
+	expect((await call("PATCH", "/api/jobs/" + failed.id, body)).status).toBe(429);
+	expect(store.get(failed.id)?.status).toBe("failed");
+	await queue.close();
+});
+
+test("the kill switch pauses existing work and blocks admission while keeping status available", async () => {
+	const previous = process.env.WORK_KILL_SWITCH;
+	const { call, queue, pending, store } = setup();
+	try {
+		process.env.WORK_KILL_SWITCH = "1";
+		const waiting = store.create("paused", [protein]);
+		queue.wake();
+		expect(pending).toHaveLength(0);
+		expect(store.get(waiting.id)?.status).toBe("queued");
+		expect((await call("POST", "/api/jobs", { name: "new", chains: [protein] })).status).toBe(503);
+		expect((await call("GET", "/api/info")).status).toBe(200);
+	} finally {
+		if (previous === undefined) delete process.env.WORK_KILL_SWITCH;
+		else process.env.WORK_KILL_SWITCH = previous;
+		await queue.close();
+	}
+});
+
+function screenedHandler(screening?: ScreeningPolicy) {
+	const store = new JobStore(mkdtempSync(join(dir, "screened-")));
+	const queue = new JobQueue(store, (_id, _chains, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))), undefined, { requiredProvider: screening?.provider?.name });
+	const handle = createHandler({ ...(screening ? { screening } : {}), store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const call = async (method: string, path: string, body?: unknown) => {
+		const response = await handle(
+			new Request(`http://localhost:8765${path}`, {
+				method,
+				headers: { Authorization: `Bearer ${TOKEN}`, Origin: ORIGIN },
+				body: body === undefined ? undefined : JSON.stringify(body),
+			}),
+		);
+		return { status: response.status, body: await response.json() };
+	};
+	return { store, queue, call };
+}
+
+test("legacy environment settings cannot authorize CLI submissions or retries", () => {
+	const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
+	const file = join(dir, "test.fasta");
+	writeFileSync(file, ">test\n" + protein.sequence + "\n");
+	const store = new JobStore(dir);
+	const job = store.create("old", [protein]);
+	store.update(job.id, { status: "failed" });
+	for (const args of [["submit", file], ["retry", job.id]]) {
+		const result = spawnSync(process.execPath, [cli, ...args, "--data-dir", dir], {
+			cwd: dir,
+			encoding: "utf8",
+			env: { HOME: dir, FOLD_SERVER_ALLOW_UNSCREENED: "1", BIOSECURITY_ALLOW_UNSCREENED: "1" },
+		});
+		expect(result.status).toBe(1);
+		expect(result.stderr).toContain(NO_SCREENING_PROVIDER);
+	}
+	const saved = new JobStore(dir, { readOnly: true });
+	expect(saved.list()).toHaveLength(1);
+	expect(saved.get(job.id)?.status).toBe("failed");
+});
+
+test("no provider blocks submission, retry and chain edits even with a legacy opt-out", async () => {
+	const legacy = { allowUnscreened: true, timeoutMs: 10 };
+	for (const policy of [undefined, legacy]) {
+		const { store, queue, call } = screenedHandler(policy);
+		const unavailable = { status: 503, body: { error: NO_SCREENING_PROVIDER } };
+		expect(await call("POST", "/api/jobs", { name: "x", chains: [protein] })).toEqual(unavailable);
+		expect(store.list()).toEqual([]);
+		expect((await call("GET", "/api/info")).body.screening).toBe("required");
+		const job = store.create("old", [protein]);
+		const path = "/api/jobs/" + job.id;
+		expect(await call("PATCH", path, { chains: [dna] })).toEqual(unavailable);
+		expect(store.get(job.id)?.chains).toEqual([protein]);
+		store.update(job.id, { status: "failed" });
+		expect(await call("POST", path + "/retry")).toEqual(unavailable);
+		expect(store.get(job.id)?.status).toBe("failed");
+		await queue.close();
+	}
+});
+
+test("an explicit screening outage returns 503 without exposing provider details or queueing work", async () => {
+	const { store, queue, call } = screenedHandler({
+		provider: {
+			name: "example",
+			screen: async () => ({ allowed: false, unavailable: true, reason: "private diagnostic" }),
+		},
+	});
+	const response = await call("POST", "/api/jobs", { name: "x", chains: [protein] });
+	expect(response).toEqual({ status: 503, body: { error: SCREENING_FAILED } });
+	expect(store.list()).toEqual([]);
+	await queue.close();
+});
+
+test("sends sequences to the provider, records its reference, and screens retries again", async () => {
+	const seen: ScreeningRequest[] = [];
+	let allow = true;
+	const provider: ScreeningProvider = {
+		name: "example",
+		screen: async (request) => {
+			seen.push(request);
+			return allow ? { allowed: true, provider: "example", reference: `ref-${seen.length}` } : { allowed: false, reason: "Sequence of concern." };
+		},
+	};
+	const { store, queue, call } = screenedHandler({ provider });
+	const created = await call("POST", "/api/jobs", { name: "x", chains: [protein, dna] });
+	expect(created.status).toBe(201);
+	expect(created.body.screening).toMatchObject({ provider: "example", reference: "ref-1" });
+	expect(seen[0]).toEqual({
+		kind: "fold",
+		sequences: [
+			{ id: "A", type: "protein", sequence: "MGREEPLNHV" },
+			{ id: "B", type: "dna", sequence: "ACGT" },
+		],
+	});
+	expect((await call("GET", "/api/info")).body.screening).toBe("provider");
+
+	await call("POST", `/api/jobs/${created.body.id}/cancel`);
+	allow = false;
+	const retried = await call("POST", `/api/jobs/${created.body.id}/retry`);
+	expect(retried).toEqual({ status: 403, body: { error: "Sequence of concern." } });
+	expect(store.get(created.body.id)?.status).toBe("cancelled");
+	const refused = await call("POST", "/api/jobs", { name: "y", chains: [protein] });
+	expect(refused.status).toBe(403);
+	expect(store.list()).toHaveLength(1);
+	await queue.close();
+});
+
+test("screens edited chains, requeued jobs and queued jobs without a record, and leaves a refused job unchanged", async () => {
+	let allow = true;
+	let calls = 0;
+	const provider: ScreeningProvider = {
+		name: "example",
+		screen: async () => {
+			calls += 1;
+			return allow ? { allowed: true, provider: "example", reference: `ref-${calls}` } : { allowed: false, reason: "Sequence of concern." };
+		},
+	};
+	const { store, queue, call } = screenedHandler({ provider });
+	const running = (await call("POST", "/api/jobs", { name: "first", chains: [dna] })).body.id;
+	const id = (await call("POST", "/api/jobs", { name: "x", chains: [dna] })).body.id;
+	expect(store.get(id)?.status).toBe("queued");
+
+	expect((await call("PATCH", `/api/jobs/${id}`, { name: "renamed" })).body.screening).toMatchObject({ reference: "ref-2" });
+	expect(calls).toBe(2);
+
+	allow = false;
+	expect(await call("PATCH", `/api/jobs/${id}`, { chains: [protein] })).toEqual({ status: 403, body: { error: "Sequence of concern." } });
+	expect(store.get(id)).toMatchObject({ status: "queued", name: "renamed", chains: [dna], screening: { reference: "ref-2" } });
+
+	allow = true;
+	store.update(id, { screening: undefined });
+	expect((await call("PATCH", `/api/jobs/${id}`, { name: "legacy" })).body.screening).toMatchObject({ reference: "ref-4" });
+
+	allow = false;
+	await call("POST", `/api/jobs/${running}/cancel`);
+	expect(await call("PATCH", `/api/jobs/${running}`, {})).toEqual({ status: 403, body: { error: "Sequence of concern." } });
+	expect(store.get(running)?.status).toBe("cancelled");
+	allow = true;
+	const requeued = await call("PATCH", `/api/jobs/${running}`, {});
+	expect(requeued.status).toBe(200);
+	expect(requeued.body.screening).toMatchObject({ reference: "ref-6" });
+
+	await queue.close();
+});
+
+test("a retry cannot apply an outdated screening decision to changed inputs", async () => {
+	const started = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<void>();
+	const { store, queue, call } = screenedHandler({ provider: {
+		name: "example",
+		screen: async () => {
+			started.resolve();
+			await resume.promise;
+			return { allowed: true, provider: "example" };
+		},
+	} });
+	const job = store.create("original", [dna]);
+	store.update(job.id, { status: "failed" });
+	const pending = call("POST", `/api/jobs/${job.id}/retry`);
+	await started.promise;
+	store.update(job.id, { chains: [protein] });
+	resume.resolve();
+	expect((await pending).status).toBe(409);
+	expect(store.get(job.id)).toMatchObject({ status: "failed", chains: [protein] });
+	expect(store.get(job.id)?.screening).toBeUndefined();
+	await queue.close();
 });

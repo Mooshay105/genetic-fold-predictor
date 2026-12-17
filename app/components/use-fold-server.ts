@@ -2,55 +2,31 @@
 
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Job, ServerConnection, ServerInfo, parseServerLink } from "@/utils/fold-server-api";
+import { Job, ServerConnection, parseServerLink } from "@/utils/fold-server-api";
 import { getServerInfo, listJobs } from "@/utils/fold-server-client";
 import { TicketConnection, getServerTicket, listOrgServers } from "@/utils/org-server-actions";
 import { OrgServer } from "@/utils/org-servers";
+import { SERVER_SELECTION_KEY, serverSelection } from "@/utils/server-selection";
 
-const STORAGE_KEY = "fold-server";
 const POLL_MS = 15_000;
-const TICKET_MARGIN_MS = 5 * 60_000;
+const TICKET_MARGIN_MS = 60_000;
 const TICKET_RETRY_MS = 60_000;
 
-type Saved = ServerConnection | { serverId: string } | { disconnected: true };
-
 const listeners = new Set<() => void>();
-let fallback: Saved | null = null;
-let cache: { raw: string | null; value: Saved | null } = { raw: null, value: null };
+const selection = serverSelection(() => localStorage);
+const readSaved = selection.read;
 
-function readSaved(): Saved | null {
-	let raw: string | null;
-	try {
-		raw = localStorage.getItem(STORAGE_KEY);
-	} catch {
-		return fallback;
-	}
-	if (raw !== cache.raw) {
-		let value: Saved | null = null;
-		try {
-			const saved = JSON.parse(raw ?? "null");
-			if (saved && typeof saved.url === "string" && typeof saved.token === "string") value = { url: saved.url, token: saved.token };
-			else if (saved && typeof saved.serverId === "string") value = { serverId: saved.serverId };
-			else if (saved && saved.disconnected === true) value = { disconnected: true };
-		} catch {}
-		cache = { raw, value };
-	}
-	return cache.value;
-}
-
-function writeSaved(saved: Saved | null) {
-	fallback = saved;
-	try {
-		if (saved) localStorage.setItem(STORAGE_KEY, JSON.stringify(saved));
-		else localStorage.removeItem(STORAGE_KEY);
-	} catch {}
+function writeSaved(saved: ReturnType<typeof readSaved>) {
+	selection.write(saved);
 	for (const listener of listeners) listener();
 }
 
 function subscribe(listener: () => void) {
 	listeners.add(listener);
 	const onStorage = (event: StorageEvent) => {
-		if (event.key === STORAGE_KEY) listener();
+		if (event.key !== SERVER_SELECTION_KEY && event.key !== null) return;
+		selection.invalidate();
+		listener();
 	};
 	window.addEventListener("storage", onStorage);
 	return () => {
@@ -65,12 +41,15 @@ function describeError(error: unknown): string {
 
 export function useFoldServer() {
 	const saved = useSyncExternalStore(subscribe, readSaved, () => null);
-	const { isLoaded, isSignedIn, orgId } = useAuth();
-	const orgKey = isLoaded && isSignedIn && orgId ? orgId : null;
+	const { isLoaded, isSignedIn, userId, orgId, orgRole } = useAuth();
+	const orgKey = isLoaded && isSignedIn && orgId ? JSON.stringify([userId, orgId, orgRole]) : null;
 	const [org, setOrg] = useState<{ key: string; servers: OrgServer[]; isAdmin: boolean } | null>(null);
 	const [ticket, setTicket] = useState<(TicketConnection & { serverId: string; orgKey: string }) | null>(null);
-	const [info, setInfo] = useState<ServerInfo | null>(null);
-	const [jobs, setJobs] = useState<Job[]>([]);
+	const [snapshot, setSnapshot] = useState<{
+		connection: ServerConnection;
+		info: Awaited<ReturnType<typeof getServerInfo>>;
+		jobs: Job[];
+	} | null>(null);
 	const [status, setStatus] = useState("");
 	const [checking, setChecking] = useState(false);
 
@@ -78,8 +57,8 @@ export function useFoldServer() {
 	const orgServerId = saved && "serverId" in saved && orgKey ? saved.serverId : null;
 	const orgServer = orgServers.find((server) => server.id === orgServerId) ?? null;
 	const connection: ServerConnection | null =
-		saved && "url" in saved
-			? saved
+		saved && "connection" in saved && saved.userId === userId
+			? saved.connection
 			: ticket && ticket.serverId === orgServerId && ticket.orgKey === orgKey
 				? ticket.connection
 				: null;
@@ -87,7 +66,10 @@ export function useFoldServer() {
 
 	useEffect(() => {
 		connectionRef.current = connection;
-	}, [connection]);
+		if (isLoaded && saved && "connection" in saved && saved.userId !== userId && readSaved() === saved) {
+			writeSaved({ disconnected: true });
+		}
+	}, [connection, isLoaded, saved, userId]);
 
 	useEffect(() => {
 		if (!orgKey) return;
@@ -138,13 +120,12 @@ export function useFoldServer() {
 		if (!current) return;
 		try {
 			const [nextInfo, nextJobs] = await Promise.all([getServerInfo(current), listJobs(current)]);
-			if (connectionRef.current?.url !== current.url) return;
-			setInfo(nextInfo);
-			setJobs(nextJobs);
+			if (connectionRef.current !== current) return;
+			setSnapshot({ connection: current, info: nextInfo, jobs: nextJobs });
 			setStatus("");
 		} catch (error) {
-			if (connectionRef.current?.url !== current.url) return;
-			setInfo(null);
+			if (connectionRef.current !== current) return;
+			setSnapshot(null);
 			setStatus(describeError(error));
 		}
 	}, []);
@@ -162,6 +143,7 @@ export function useFoldServer() {
 	}, [connection, refresh]);
 
 	const connect = useCallback(async (link: string) => {
+		if (!userId) return false;
 		const parsed = parseServerLink(link);
 		if (!parsed.ok) {
 			setStatus(parsed.message);
@@ -174,9 +156,8 @@ export function useFoldServer() {
 				getServerInfo(parsed.connection),
 				listJobs(parsed.connection),
 			]);
-			setInfo(nextInfo);
-			setJobs(nextJobs);
-			writeSaved(parsed.connection);
+			setSnapshot({ connection: parsed.connection, info: nextInfo, jobs: nextJobs });
+			writeSaved({ connection: parsed.connection, userId });
 			return true;
 		} catch (error) {
 			setStatus(describeError(error));
@@ -184,32 +165,35 @@ export function useFoldServer() {
 		} finally {
 			setChecking(false);
 		}
-	}, []);
+	}, [userId]);
 
 	const selectOrgServer = useCallback((serverId: string) => {
-		setInfo(null);
-		setJobs([]);
+		setSnapshot(null);
 		setStatus("");
 		writeSaved({ serverId });
 	}, []);
 
 	const disconnect = useCallback(() => {
 		writeSaved(orgKey ? { disconnected: true } : null);
-		setInfo(null);
-		setJobs([]);
+		setSnapshot(null);
 		setStatus("");
 	}, [orgKey]);
 
+	const active = snapshot && snapshot.connection.url === connection?.url && snapshot.connection.token === connection.token
+		? snapshot
+		: null;
+
 	return {
 		connection,
-		info,
-		jobs,
+		info: active?.info ?? null,
+		jobs: active?.jobs ?? [],
 		status,
 		checking,
 		connect,
 		disconnect,
 		refresh,
 		signedIn: isLoaded && !!isSignedIn,
+		orgServerId,
 		orgServers,
 		orgServer,
 		selectOrgServer,

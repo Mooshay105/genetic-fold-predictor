@@ -1,8 +1,14 @@
-import { JobStructure, JobSummary, wantsMsaServer } from "../../utils/fold-server-api";
+import { validScreeningProviderName } from "../../utils/biosecurity";
+import { AF3_WARNING, LocalEngine } from "../../utils/models";
+import { workDisabled } from "../../utils/features";
+import { JobStructure, JobSummary, serverMsaProblem, wantsMsaServer } from "../../utils/fold-server-api";
 import { ConfidenceMetrics, RunProvenance } from "../../utils/types";
 import { BoltzRunResult, Runner } from "./boltz";
 import { errorText } from "./log";
 import { JobStore } from "./store";
+
+/** Error for a job that was queued without a screening record, such as one queued before screening existed. */
+export const UNSCREENED_JOB = "This job lacks clearance under the current screening policy. Retry it to screen it and queue it again.";
 
 /** How long to wait before trying to start a job again after its status could not be saved, in milliseconds. */
 const START_RETRY_MS = 30_000;
@@ -15,6 +21,13 @@ export type JobQueueOptions = {
 	workers?: (string | undefined)[];
 	/** Default server MSA mode recorded in provenance. */
 	defaultMsaServer?: boolean;
+	/** fold-server version recorded in provenance. */
+	serverVersion?: string;
+	/** Package pin of each model's managed engine install, recorded in provenance. */
+	enginePackages?: Partial<Record<LocalEngine, string>>;
+	/** Only a clearance from this provider permits dispatch. Missing providers block all jobs. */
+	requiredProvider?: string;
+	maxJobMinutes?: number;
 };
 
 type RunningJob = {
@@ -53,6 +66,10 @@ export class JobQueue {
 	private readonly retryMs: number;
 	private readonly workers: (string | undefined)[];
 	private readonly defaultMsaServer: boolean;
+	private readonly serverVersion: string | undefined;
+	private readonly enginePackages: Partial<Record<LocalEngine, string>>;
+	private readonly requiredProvider?: string;
+	readonly maxJobMinutes: number;
 
 	constructor(
 		private readonly store: JobStore,
@@ -60,6 +77,10 @@ export class JobQueue {
 		private readonly log: (message: string) => void = () => {},
 		retryOrOptions: number | JobQueueOptions = START_RETRY_MS,
 	) {
+		this.maxJobMinutes = typeof retryOrOptions === "number" ? 120 : retryOrOptions.maxJobMinutes ?? 120;
+		this.serverVersion = typeof retryOrOptions === "number" ? undefined : retryOrOptions.serverVersion;
+		this.enginePackages = typeof retryOrOptions === "number" ? {} : retryOrOptions.enginePackages ?? {};
+		this.requiredProvider = typeof retryOrOptions === "number" ? undefined : retryOrOptions.requiredProvider;
 		if (typeof retryOrOptions === "number") {
 			this.retryMs = retryOrOptions;
 			this.workers = [undefined];
@@ -77,7 +98,7 @@ export class JobQueue {
 	}
 
 	wake() {
-		if (this.closed) return;
+		if (this.closed || workDisabled()) return;
 		while (this.occupiedSlots.size < this.workers.length) {
 			const slot = this.workers.findIndex((_, idx) => !this.occupiedSlots.has(idx));
 			if (slot === -1) break;
@@ -86,6 +107,21 @@ export class JobQueue {
 			const startedAt = new Date().toISOString();
 			const controller = new AbortController();
 			try {
+				if (job.model === "alphafold3" && (!job.ownerScope?.startsWith("clerk:") || job.af3Approval !== job.ownerScope)) {
+					this.store.update(job.id, { status: "failed", error: AF3_WARNING, finishedAt: new Date().toISOString() });
+					continue;
+				}
+				if (!validScreeningProviderName(this.requiredProvider) || job.screening?.provider !== this.requiredProvider || !Number.isFinite(Date.parse(job.screening.at))) {
+					this.store.update(job.id, { status: "failed", error: UNSCREENED_JOB, finishedAt: new Date().toISOString() });
+					continue;
+				}
+				if (job.options?.msaMode === "server") {
+					const error = serverMsaProblem(job.model ?? "boltz2", this.defaultMsaServer ? "local" : "none");
+					if (error) {
+						this.store.update(job.id, { status: "failed", error, finishedAt: new Date().toISOString() });
+						continue;
+					}
+				}
 				this.store.update(job.id, {
 					status: "running",
 					startedAt,
@@ -93,17 +129,32 @@ export class JobQueue {
 					finishedAt: undefined,
 					progress: undefined,
 				});
-			} catch (error) {
-				this.log(`job ${job.id} failed to start: ${errorText(error)}; trying again in ${Math.round(this.retryMs / 1000)} s`);
+			} catch {
+				this.log(`job ${job.id} failed to start; trying again in ${Math.round(this.retryMs / 1000)} s`);
 				setTimeout(() => this.wake(), this.retryMs).unref?.();
 				return;
 			}
 			const gpuDevice = this.workers[slot];
 			const gpuTag = gpuDevice !== undefined ? ` on GPU ${gpuDevice}` : "";
-			this.log(`job ${job.id} (${job.name}) started${gpuTag}`);
+			this.log(`job ${job.id} started${gpuTag}`);
 			this.occupiedSlots.add(slot);
 
 			const startedMs = Date.now();
+			const timeout = setTimeout(() => {
+				if (controller.signal.aborted) return;
+				controller.abort();
+				try {
+					this.store.update(job.id, {
+						status: "failed",
+						error: "Job exceeded the configured time limit of " + this.maxJobMinutes + " minutes.",
+						finishedAt: new Date().toISOString(),
+						progress: undefined,
+					});
+				} catch {
+					this.log("Could not save timed-out job " + job.id);
+				}
+			}, this.maxJobMinutes * 60_000);
+			timeout.unref();
 			const done = this.runner(job.id, job.chains, controller.signal, {
 				model: job.model,
 				options: job.options,
@@ -123,11 +174,15 @@ export class JobQueue {
 						const jobModel = job.model ?? "boltz2";
 						const format = runResult.format ?? runResult.models[0]?.format ?? "cif";
 						const hasCustomMsa = job.chains.some((c) => c.type === "protein" && Boolean(c.customMsa));
-						const usedServerMsa = wantsMsaServer(job.options?.msaMode, this.defaultMsaServer);
+						const usedServerMsa = wantsMsaServer(job.options?.msaMode, this.defaultMsaServer, jobModel);
 						const provenance: RunProvenance = {
 							model: jobModel,
 							backend: "fold-server",
 							...(runResult.engineVersion ? { engineVersion: runResult.engineVersion } : {}),
+							...(this.serverVersion ? { serverVersion: this.serverVersion } : {}),
+							...(this.enginePackages[jobModel] ? { enginePackage: this.enginePackages[jobModel] } : {}),
+							...(runResult.modelRevision ? { modelRevision: runResult.modelRevision } : {}),
+							...(runResult.weightsSha256 ? { weightsSha256: runResult.weightsSha256 } : {}),
 							timestamp: finishedAt,
 							durationMs: Date.now() - startedMs,
 							msaMode: usedServerMsa ? "server" : hasCustomMsa ? "custom" : "single",
@@ -163,15 +218,16 @@ export class JobQueue {
 							error: message,
 							progress: undefined,
 						});
-					} catch (updateError) {
-						this.log(`job ${job.id} failed to save error: ${errorText(updateError)}`);
+					} catch {
+						this.log(`job ${job.id} failed to save error`);
 					}
-					this.log(`job ${job.id} failed: ${message}`);
+					this.log(`job ${job.id} failed`);
 				});
 
 			const entry: RunningJob = { id: job.id, slot, gpuDevice, controller, done };
 			this.active.set(job.id, entry);
 			done.finally(() => {
+				clearTimeout(timeout);
 				this.active.delete(job.id);
 				this.occupiedSlots.delete(slot);
 				this.wake();

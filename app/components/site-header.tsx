@@ -35,17 +35,17 @@ export function AccountControls({ signedOutSettings = true }: { signedOutSetting
 	return (
 		<>
 			{signedOutSettings && (
-				<button type="button" onClick={() => openSettings()} className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer">
+				<button type="button" onClick={() => openSettings()} className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer inline-flex items-center max-md:min-h-10">
 					Settings
 				</button>
 			)}
 			<SignInButton mode="modal">
-				<button type="button" className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer">
+				<button type="button" className="rounded-lg px-2.5 py-1 hover:bg-line/10 cursor-pointer inline-flex items-center max-md:min-h-10">
 					Sign in
 				</button>
 			</SignInButton>
 			<SignUpButton mode="modal">
-				<button type="button" className={button}>
+				<button type="button" className={`${button} hidden sm:inline-block`}>
 					Create account
 				</button>
 			</SignUpButton>
@@ -63,12 +63,12 @@ export function SiteHeader({
 	home?: string;
 }) {
 	return (
-		<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 border-b-2 border-line">
-			<Link href={home} className="flex flex-row items-center gap-2 font-bold text-lg mr-2" aria-label="Genetic Fold Predictor home">
+		<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-1 px-3 py-2 pt-[max(0.5rem,env(safe-area-inset-top))] border-b-2 border-line">
+			<Link href={home} className="flex flex-row items-center gap-2 font-bold text-lg mr-2" aria-label="Protein Fold Predictor home">
 				<Logo />
-				<span className="hidden sm:inline">Genetic Fold Predictor</span>
+				<span className="hidden sm:inline">Protein Fold Predictor</span>
 			</Link>
-			{children}
+			{children && <div className="order-last w-full -mx-1 md:order-none md:w-auto md:mx-0">{children}</div>}
 			<div className="ml-auto flex flex-row flex-wrap items-center gap-2">
 				{actions}
 				<AccountControls />

@@ -14,6 +14,7 @@ import {
 	findManagedEngine,
 	isOutOfSpace,
 	managedEngineBin,
+	managedEnginePackages,
 	managedEnginePresent,
 	managedEngineVenvDir,
 	missingManagedEngines,
@@ -68,7 +69,7 @@ describe("engine-install", () => {
 			run: async (command, args) => {
 				calls.push({ command, args });
 				if (args[0] === "-c") return { code: 0, output: command === "python3.11" ? "3.11\n" : "3.12\n" };
-				if (args.includes("openfold3")) {
+				if (args.includes("openfold3==0.5.1")) {
 					return { code: 1, output: "ERROR: no matching distribution\n" };
 				}
 				return { code: 0, output: "Successfully installed" };
@@ -81,9 +82,9 @@ describe("engine-install", () => {
 		expect(report.failed[0].key).toBe("openfold3");
 		expect(report.failed[0].error).toContain("no matching distribution");
 		expect(calls.some((c) => c.command === "python3" && c.args[0] === "-m" && c.args[1] === "venv")).toBe(true);
-		expect(calls.some((c) => c.args.includes("chai_lab"))).toBe(true);
-		expect(calls.some((c) => c.args.includes("protenix"))).toBe(true);
-		expect(calls.some((c) => c.args.includes("openfold3"))).toBe(true);
+		expect(calls.some((c) => c.args.includes("chai_lab==0.6.1"))).toBe(true);
+		expect(calls.some((c) => c.args.includes("protenix==1.1.0"))).toBe(true);
+		expect(calls.some((c) => c.args.includes("openfold3==0.5.1"))).toBe(true);
 		expect(logs.length).toBeGreaterThan(0);
 	});
 
@@ -140,7 +141,7 @@ describe("engine-install", () => {
 		const esm = findManagedEngine("esmfold")!;
 		expect(findManagedEngine("esm")).toBe(esm);
 		expect(esm.bin).toBe("esmfold-hf");
-		expect(esm.packages).toEqual(["transformers", "torch"]);
+		expect(esm.packages).toEqual(["transformers==4.57.6", "torch==2.9.1"]);
 		expect(esm.pythons.every((v) => Number(v.split(".")[1]) >= 11)).toBe(true);
 		expect(findManagedEngine("alphafold3")).toBeUndefined();
 	});
@@ -194,7 +195,7 @@ describe("engine-install", () => {
 			},
 		});
 		expect(report.installed).toEqual(["esmfold"]);
-		expect(calls.some((c) => c.includes("transformers") && c.includes("torch"))).toBe(true);
+		expect(calls.some((c) => c.includes("transformers==4.57.6") && c.includes("torch==2.9.1"))).toBe(true);
 		const bin = join(venv, "bin", "esmfold-hf");
 		const script = readFileSync(bin, "utf8");
 		expect(script.startsWith(`#!${join(venv, "bin", "python")}\n`)).toBe(true);
@@ -489,4 +490,29 @@ describe("engine-install", () => {
 		await choosePython(boltz, { python: "/opt/py314", run, probe: () => true, managed });
 		expect(fetched).toBe(1);
 	});
+});
+
+test("managed engine packages are exact pins and both images match the Boltz environment", () => {
+	for (const spec of MANAGED_ENGINE_SPECS) {
+		for (const pkg of spec.packages) expect(pkg).toMatch(/^[a-z0-9_]+==[0-9]+[.][0-9]+[.][0-9]+$/);
+		expect(spec.packages.some((pkg) => pkg.startsWith("torch=="))).toBe(true);
+	}
+	const boltz = MANAGED_ENGINE_SPECS.find((spec) => spec.key === "boltz")!;
+	for (const recipe of ["Dockerfile", "fold-server.def"]) {
+		expect(readFileSync(join(import.meta.dir, "..", recipe), "utf8")).toContain(boltz.packages.join(" "));
+	}
+});
+
+test("managedEnginePackages records pins only for engines run from their managed venv", () => {
+	const dataDir = "/data";
+	const spec = (key: string) => MANAGED_ENGINE_SPECS.find((item) => item.key === key)!;
+	const commands = resolveEngineCommands(dataDir, {}, (command) => command.startsWith("/data/engines/boltz/") || command === "chai-lab");
+	expect(managedEnginePackages(dataDir, commands)).toEqual({
+		boltz2: spec("boltz").packages[0],
+		boltz1: spec("boltz").packages[0],
+	});
+	expect(managedEnginePackages(dataDir, { ...commands, esmfold: managedEngineBin(dataDir, spec("esmfold")) })).toMatchObject({
+		esmfold: spec("esmfold").packages[0],
+	});
+	expect(managedEnginePackages(dataDir, resolveEngineCommands(dataDir, {}, () => false))).toEqual({});
 });

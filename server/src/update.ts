@@ -3,7 +3,7 @@ import { chmodSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 
 /** GitHub repository that publishes fold-server releases. */
-export const RELEASE_REPO = "Mooshay105/genetic-fold-predictor";
+export const RELEASE_REPO = "Mooshay105/protein-fold-predictor";
 
 /** Where the list of recent releases comes from, newest first; `FOLD_SERVER_RELEASES_API` overrides it for testing. */
 export const RELEASES_API = `https://api.github.com/repos/${RELEASE_REPO}/releases?per_page=100`;
@@ -19,13 +19,26 @@ const DOWNLOAD_TIMEOUT_MS = 10 * 60 * 1000;
 
 /**
  * Which builds a server follows. `stable` gets full releases built from the
- * `prod` branch, such as `0.2.14`. `nightly` also gets the prereleases built
- * from `main`, such as `0.2.14-n2`, the second nightly build on the way to `0.2.14`.
+ * `prod` branch, such as `0.2.14`. `beta` also gets the prereleases built
+ * from `main`, such as `0.2.14-beta.2`, the second beta on the way to `0.2.14`.
+ * Older servers called the beta channel `nightly`; `parseChannel` still
+ * accepts that name.
  */
-export type Channel = "stable" | "nightly";
+export type Channel = "stable" | "beta";
 
 /** Every channel, for validating `--channel`. */
-export const CHANNELS: Channel[] = ["stable", "nightly"];
+export const CHANNELS: Channel[] = ["stable", "beta"];
+
+/**
+ * Reads a channel name from `--channel` or `config.json`, accepting old names
+ * such as `nightly`.
+ * @param name The name.
+ * @returns The channel, or null when the name is not a channel.
+ */
+export function parseChannel(name: unknown): Channel | null {
+	if (name === "nightly") return "beta";
+	return typeof name === "string" && (CHANNELS as string[]).includes(name) ? (name as Channel) : null;
+}
 
 /** Line in a release's notes that ends the update notice; the install instructions follow it. */
 export const NOTICE_END = "<!-- fold-server: end of update notice -->";
@@ -103,12 +116,14 @@ export function assetName(platform: string, arch: string): string | null {
 }
 
 /**
- * Reads the nightly build number from a version such as `0.2.14-n2`.
+ * Reads the beta number from a version such as `0.2.14-beta.2`, or from the
+ * older form `0.2.14-n2` that releases before the rename used. Both forms
+ * share one count, so `0.2.14-beta.3` follows `0.2.14-n2`.
  * @param version The version.
- * @returns The build number, or null for a full release.
+ * @returns The beta number, or null for a full release.
  */
-export function nightlyNumber(version: string): number | null {
-	const match = version.match(/-n(\d+)$/);
+export function betaNumber(version: string): number | null {
+	const match = version.match(/-(?:beta\.|n)(\d+)$/);
 	return match ? Number(match[1]) : null;
 }
 
@@ -116,15 +131,15 @@ export function nightlyNumber(version: string): number | null {
  * Tells which channel a version belongs to, which is the channel a server
  * running it follows.
  * @param version The version.
- * @returns `nightly` for a nightly build such as `0.2.14-n2`, otherwise `stable`.
+ * @returns `beta` for a beta such as `0.2.14-beta.2` (or an older `0.2.14-n2`), otherwise `stable`.
  */
 export function channelOf(version: string): Channel {
-	return nightlyNumber(version) === null ? "stable" : "nightly";
+	return betaNumber(version) === null ? "stable" : "beta";
 }
 
 /**
- * Compares two dotted version numbers. A nightly build `x.y.z-nK` comes
- * before the full release `x.y.z` and after `x.y.z-n(K-1)`; any other
+ * Compares two dotted version numbers. A beta `x.y.z-beta.K` (or `x.y.z-nK`)
+ * comes before the full release `x.y.z` and after beta `K-1`; any other
  * suffix after a `-` or `+` is ignored.
  * @param a The first version.
  * @param b The second version.
@@ -138,7 +153,7 @@ export function compareVersions(a: string, b: string): number {
 		const diff = (left[i] ?? 0) - (right[i] ?? 0);
 		if (diff !== 0) return diff;
 	}
-	return (nightlyNumber(a) ?? Infinity) - (nightlyNumber(b) ?? Infinity) || 0;
+	return (betaNumber(a) ?? Infinity) - (betaNumber(b) ?? Infinity) || 0;
 }
 
 /**
@@ -241,8 +256,8 @@ function pageUrl(api: string, page: number): string {
 
 /**
  * Looks through recent releases on a channel for ones newer than the running
- * version. The stable channel skips nightly builds (GitHub prereleases); the
- * nightly channel takes both. An emergency release counts even when a normal
+ * version. The stable channel skips betas (GitHub prereleases); the beta
+ * channel takes both. An emergency release counts even when a normal
  * release has come out after it, so a server that missed it still updates.
  * Pages are read until one reaches the running version, up to `MAX_RELEASE_PAGES`.
  * @param current The running version.

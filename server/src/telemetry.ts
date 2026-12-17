@@ -3,7 +3,7 @@ import type { HeartbeatPayload } from "../../utils/analytics";
 import type { SavedConfig } from "./config";
 
 /** Where the heartbeat goes: the site, which passes it on to its analytics. */
-export const HEARTBEAT_URL = "https://genetic-fold-predictor.malcolmjh.com/api/heartbeat";
+export const HEARTBEAT_URL = "https://protein-fold-predictor.malcolmjh.com/api/heartbeat";
 
 /** How often a running server sends the heartbeat after the one at startup: once a day. */
 export const HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;
@@ -12,7 +12,7 @@ export const HEARTBEAT_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const OFF_VALUES = ["0", "false", "off", "no"];
 
 /** The fetch shape the heartbeat needs, so tests can pass a stub. */
-export type HeartbeatFetch = (url: string, init: { method: string; headers: Record<string, string>; body: string; signal: AbortSignal }) => Promise<Response>;
+export type HeartbeatFetch = (url: string, init: { method: string; headers: Record<string, string>; redirect: "error"; body: string; signal: AbortSignal }) => Promise<Response>;
 
 /**
  * Applies `--no-telemetry` or `--telemetry` to the saved config.
@@ -56,15 +56,17 @@ export function withInstallId(config: SavedConfig, makeId: () => string = random
 /**
  * Sends one heartbeat. It never throws and gives up after five seconds.
  * @param payload What to send.
+ * @param apiKey Dedicated Clerk user API key for the heartbeat endpoint.
  * @param fetcher The fetch function.
  * @param url Where to send it.
  * @returns Whether the site accepted it.
  */
-export async function sendHeartbeat(payload: HeartbeatPayload, fetcher: HeartbeatFetch = fetch, url = HEARTBEAT_URL): Promise<boolean> {
+export async function sendHeartbeat(payload: HeartbeatPayload, apiKey: string, fetcher: HeartbeatFetch = fetch, url = HEARTBEAT_URL): Promise<boolean> {
 	try {
 		const response = await fetcher(url, {
 			method: "POST",
-			headers: { "Content-Type": "application/json" },
+			redirect: "error",
+			headers: { "Content-Type": "application/json", Authorization: "Bearer " + apiKey },
 			body: JSON.stringify(payload),
 			signal: AbortSignal.timeout(5000),
 		});

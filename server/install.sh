@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="Mooshay105/genetic-fold-predictor"
+REPO="Mooshay105/protein-fold-predictor"
 BASE_URL="${FOLD_SERVER_BASE_URL:-https://github.com/$REPO/releases/latest/download}"
 INSTALL_DIR="${FOLD_SERVER_INSTALL_DIR:-$HOME/.local/bin}"
 SERVICE=0
@@ -9,7 +9,7 @@ NO_ENGINES=0
 
 usage() {
 	cat <<EOF
-Installs or updates fold-server, the self-hosted folding queue for Genetic Fold Predictor.
+Installs or updates fold-server, the self-hosted folding queue for Protein Fold Predictor.
 
 Usage: install.sh [--service] [--dir <folder>] [--no-engines]
 
@@ -165,7 +165,7 @@ if [ "$SERVICE" = 1 ]; then
 		mkdir -p "$unit_dir"
 		cat > "$unit" <<EOF
 [Unit]
-Description=fold-server, the Boltz-2 queue for Genetic Fold Predictor
+Description=fold-server, the Boltz-2 queue for Protein Fold Predictor
 After=network-online.target
 
 [Service]

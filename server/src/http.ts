@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+import { workDisabled } from "../../utils/features";
 import {
 	Job,
 	ServerInfo,
@@ -8,8 +10,11 @@ import {
 	readName,
 	readOptions,
 	readTemplates,
+	serverMsaProblem,
 } from "../../utils/fold-server-api";
-import { LocalEngine, MODEL_LABELS, engineInstallHint, validateChainsForModel } from "../../utils/models";
+import { ScreeningPolicy, refusalStatus, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
+import { AuditLog } from "./audit";
+import { AF3_WARNING, LocalEngine, MODEL_LABELS, engineInstallHint, validateChainsForModel } from "../../utils/models";
 import { buildResultBundle } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
 import { errorText } from "./log";
@@ -17,10 +22,13 @@ import { JobQueue } from "./queue";
 import { AdminOptions } from "./status";
 import { JobPatch, JobStore } from "./store";
 
-/** Origins allowed to call the API from a browser unless `--origin` adds more. */
+/**
+ * Origins allowed to call the API from a browser unless `--origin` adds more.
+ * The site's old hostname stays until it only redirects to the new one.
+ */
 export const DEFAULT_ORIGINS = [
+	"https://protein-fold-predictor.malcolmjh.com",
 	"https://genetic-fold-predictor.malcolmjh.com",
-	"http://localhost:3000",
 ];
 
 /** Largest request body the API reads, in bytes (10 MB to allow custom MSAs and templates). */
@@ -38,6 +46,7 @@ export type HandlerOptions = {
 	users?: Record<string, string>;
 	/** Browser origins allowed by CORS. */
 	origins: string[];
+	dev?: boolean;
 	/** Server version reported by `/api/info`. */
 	version: string;
 	/** Configured MSA privacy posture reported by `/api/info`. */
@@ -48,6 +57,10 @@ export type HandlerOptions = {
 	engines?: LocalEngine[];
 	/** Status and updates for `/api/admin/*`, which only admins may call; without it those routes are not found. */
 	admin?: AdminOptions;
+	/** Biosecurity screening run before a job is queued or requeued. Without it every job is refused. */
+	screening?: ScreeningPolicy;
+	/** Log of refused jobs (metadata only), shown and toggled through the admin API. */
+	audit?: AuditLog;
 };
 
 class HttpError extends Error {
@@ -84,6 +97,76 @@ function json(status: number, body: unknown): Response {
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
 	const { store, queue, token, users, origins, version, msaMode, gpus, engines, admin } = options;
 
+	const instanceId = randomUUID();
+	const consumed = new Map<string, number>();
+
+	function admit(
+		identity: TokenIdentity & { ok: true },
+		job: Pick<Job, "owner" | "ownerScope">,
+		model: LocalEngine,
+		alreadyQueued = false,
+	) {
+		const ticket = identity.ticket;
+		if (model === "alphafold3" && (
+			ticket?.commercial !== false || ticket.permit?.model !== model || job.ownerScope !== "clerk:" + ticket.org
+		)) throw new HttpError(403, AF3_WARNING);
+		if (ticket?.permit?.model && ticket.permit.model !== model) {
+			throw new HttpError(403, "The job authorization is for another model.");
+		}
+		if (workDisabled()) {
+			throw new HttpError(503, "New work is disabled.");
+		}
+		if (!alreadyQueued) {
+			const problem = store.queueProblem(job.owner, job.ownerScope);
+			if (problem) throw new HttpError(429, problem);
+		}
+		if (!ticket) return;
+		const { permit, exp } = ticket;
+		const now = Date.now();
+		for (const [id, expiry] of consumed) {
+			if (expiry <= now) consumed.delete(id);
+		}
+		if (!permit || permit.instance !== instanceId || exp * 1000 <= now || consumed.has(permit.id)) {
+			throw new HttpError(403, "A fresh job authorization is required. Refresh the workbench and try again.");
+		}
+		consumed.set(permit.id, exp * 1000);
+	}
+
+	function checkScreenedJob(job: Job) {
+		const current = store.get(job.id);
+		if (!current || current.status !== job.status || current.updatedAt !== job.updatedAt || current.chains !== job.chains || current.model !== job.model) {
+			throw new HttpError(409, "This job changed during screening. Refresh and try again.");
+		}
+	}
+
+	async function screen(chains: Job["chains"], identity: TokenIdentity & { ok: true }, jobId?: string): Promise<NonNullable<Job["screening"]>> {
+		const decision = await screenJob(
+			{ kind: "fold", sequences: screeningSequences(chains), ...(identity.owner ? { requester: identity.owner } : {}) },
+			options.screening ?? {},
+		);
+		if (!decision.allowed) {
+			try {
+				options.audit?.record({
+					at: new Date().toISOString(),
+					kind: "fold",
+					outcome: decision.unavailable ? "unavailable" : "refused",
+					provider: decision.provider,
+					requester: identity.owner ?? identity.user,
+					scope: identity.ticket ? `clerk:${identity.ticket.org}` : "local",
+					jobId,
+				});
+			} catch {}
+			throw new HttpError(refusalStatus(decision), decision.reason);
+		}
+		return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
+	}
+
+	function checkMsa(model: LocalEngine, options: Job["options"]) {
+		if (options?.msaMode !== "server") return;
+		const problem = serverMsaProblem(model, msaMode);
+		if (problem) throw new HttpError(400, problem);
+	}
+
 	function requireEngine(model: LocalEngine) {
 		if (engines && !engines.includes(model)) {
 			throw new HttpError(
@@ -93,17 +176,19 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		}
 	}
 
-	function findJob(id: string): Job {
-		const job = store.get(id);
-		if (!job) throw new HttpError(404, "job not found");
-		return job;
-	}
-
 	async function adminRoute(request: Request, path: string[], identity: TokenIdentity & { ok: true }): Promise<Response> {
 		if (!admin) throw new HttpError(404, "not found");
 		if (identity.role !== "admin") throw new HttpError(403, "only server admins can do this");
 		const method = request.method;
-		if (path.length === 1 && path[0] === "status" && method === "GET") return json(200, admin.status());
+		if (path.length === 1 && path[0] === "status" && method === "GET") {
+			return json(200, { ...admin.status(), ...(options.audit ? { audit: options.audit.summary() } : {}) });
+		}
+		if (path.length === 1 && path[0] === "audit" && method === "POST" && options.audit) {
+			const body = await readBody(request);
+			if (typeof body.enabled !== "boolean") throw new HttpError(400, "enabled must be true or false");
+			options.audit.setEnabled(body.enabled);
+			return json(200, options.audit.summary());
+		}
 		try {
 			if (path.length === 2 && path[0] === "update" && path[1] === "check" && method === "POST") {
 				return json(200, await admin.checkUpdate());
@@ -126,16 +211,33 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				...(engines ? { engines } : {}),
 				...store.counts(),
 				workers: queue.workerCount(),
+				instanceId,
+				allowAlphaFold3: identity.ticket?.commercial === false,
+				screening: screeningMode(options.screening ?? {}),
+				retentionDays: store.retentionDays,
+				maxQueued: store.maxQueued,
+				maxQueuedPerOwner: store.maxQueuedPerOwner,
+				maxJobMinutes: queue.maxJobMinutes,
 				...(gpus && gpus.length > 0 ? { gpus } : {}),
 				...(msaMode ? { msaMode } : {}),
-				...(identity.owner ? { user: identity.owner } : {}),
+				...(identity.owner ? { user: identity.user } : {}),
 				role: identity.role,
 			};
 			return json(200, info);
 		}
 		if (path[0] !== "jobs") throw new HttpError(404, "not found");
 
-		if (path.length === 1 && method === "GET") return json(200, { jobs: store.list() });
+		const ownerScope: Job["ownerScope"] = identity.ticket ? `clerk:${identity.ticket.org}` : "local";
+		const canAccess = (job: Job) =>
+			identity.role === "admin" || (!!identity.owner && job.owner === identity.owner && job.ownerScope === ownerScope);
+
+		function findJob(id: string): Job {
+			const job = store.get(id);
+			if (!job || !canAccess(job)) throw new HttpError(404, "job not found");
+			return job;
+		}
+
+		if (path.length === 1 && method === "GET") return json(200, { jobs: store.list().filter(canAccess) });
 		if (path.length === 1 && method === "POST") {
 			const body = await readBody(request);
 			const name = readName(body.name);
@@ -149,25 +251,34 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			requireEngine(jobModel.model ?? "boltz2");
 			const jobOptions = readOptions(body.options);
 			if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
+			checkMsa(jobModel.model ?? "boltz2", jobOptions.options);
 			const constraints = readConstraints(body.constraints);
 			if (!constraints.ok) throw new HttpError(400, constraints.message);
 			const templates = readTemplates(body.templates);
 			if (!templates.ok) throw new HttpError(400, templates.message);
 
+			const ownership = identity.owner
+				? { owner: identity.owner, ownerScope, ...(identity.ticket ? { ownerName: identity.ticket.name } : {}) }
+				: {};
+			const screening = await screen(chains.chains, identity);
+			admit(identity, ownership, jobModel.model ?? "boltz2");
 			const job = store.create(name, chains.chains, {
+				screening,
 				...(jobModel.model ? { model: jobModel.model } : {}),
 				options: jobOptions.options,
 				constraints: constraints.constraints,
 				templates: templates.templates,
-				...(identity.owner ? { owner: identity.owner } : {}),
+				...ownership,
+				...(jobModel.model === "alphafold3" ? { af3Approval: ownerScope } : {}),
 			});
 			queue.wake();
-			return json(201, store.get(job.id));
+			return json(201, findJob(job.id));
 		}
 
 		const id = path[1];
 		if (path.length === 2 && method === "GET") return json(200, findJob(id));
 		if (path.length === 2 && method === "PATCH") {
+			findJob(id);
 			const body = await readBody(request);
 			const patch: JobPatch = {};
 			if (body.name !== undefined) {
@@ -203,6 +314,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			const nextModel = patch.model ?? job.model ?? "boltz2";
+			checkMsa(nextModel, patch.options ?? job.options);
 			const nextChains = patch.chains ?? job.chains;
 			const modelProblem = validateChainsForModel(nextModel, nextChains);
 			if (modelProblem) throw new HttpError(400, modelProblem);
@@ -214,19 +326,33 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				patch.constraints !== undefined ||
 				patch.templates !== undefined;
 			const requeue = job.status !== "queued" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
-			if (requeue) {
-				while (queue.isRunning(id)) await queue.stop(id);
-				const current = findJob(id);
-				if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
-				Object.assign(patch, {
-					status: "queued",
-					startedAt: undefined,
-					finishedAt: undefined,
-					error: undefined,
-					progress: undefined,
-				});
+			if (patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening)) {
+				patch.screening = await screen(nextChains, identity, job.id);
+				checkScreenedJob(job);
 			}
-			store.update(id, patch);
+			admit(identity, job, nextModel, !requeue);
+			patch.af3Approval = nextModel === "alphafold3" ? job.ownerScope : undefined;
+			if (requeue) {
+				store.reserveRequeue(id);
+				try {
+					while (queue.isRunning(id)) await queue.stop(id);
+					const current = findJob(id);
+					if ((!patch.chains && current.chains !== job.chains) || current.model !== job.model) throw new HttpError(409, "Job inputs changed. Refresh and try again.");
+					if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
+					store.update(id, {
+						...patch,
+						status: "queued",
+						startedAt: undefined,
+						finishedAt: undefined,
+						error: undefined,
+						progress: undefined,
+					});
+				} finally {
+					store.releaseRequeue(id);
+				}
+			} else {
+				store.update(id, patch);
+			}
 			queue.wake();
 			return json(200, findJob(id));
 		}
@@ -255,7 +381,14 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			if (job.status === "running" || job.status === "queued") return json(200, job);
+			if (queue.isRunning(id)) throw new HttpError(409, "the previous attempt is stopping");
+			checkMsa(job.model ?? "boltz2", job.options);
+			const screening = await screen(job.chains, identity, job.id);
+			checkScreenedJob(job);
+			admit(identity, job, job.model ?? "boltz2");
 			store.update(id, {
+				screening,
+				af3Approval: job.model === "alphafold3" ? job.ownerScope : undefined,
 				status: "queued",
 				startedAt: undefined,
 				finishedAt: undefined,
@@ -301,7 +434,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 
 	return async (request) => {
 		const origin = request.headers.get("Origin");
-		const allowed = origin !== null && origins.includes(origin);
+		const allowed = origin === "http://localhost:3000" ? options.dev === true : origin !== null && origins.includes(origin);
 		const cors: Record<string, string> =
 			allowed && origin
 				? {
@@ -313,6 +446,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 					}
 				: { Vary: "Origin" };
 		const withCors = (response: Response) => {
+			response.headers.set("Cache-Control", "private, no-store");
 			for (const [key, value] of Object.entries(cors)) response.headers.set(key, value);
 			return response;
 		};
@@ -329,7 +463,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		const path = url.pathname.split("/").filter(Boolean);
 		if (path.length === 0) {
 			return withCors(
-				new Response("fold-server is running. Add its link to your organization in Genetic Fold Predictor's settings.\n", {
+				new Response("fold-server is running. Add its link to your organization in Protein Fold Predictor's settings.\n", {
 					headers: { "Content-Type": "text/plain" },
 				}),
 			);
@@ -345,7 +479,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			return withCors(await route(request, path.slice(1), identity));
 		} catch (error) {
 			if (error instanceof HttpError) return withCors(json(error.status, { error: error.message }));
-			console.error(error);
+			console.error("Unexpected fold-server request failure.");
 			return withCors(json(500, { error: "internal error" }));
 		}
 	};

@@ -6,19 +6,25 @@ import { LocalEngine } from "../../utils/models";
 import { Constraint, PredictionOptions, TemplateInput } from "../../utils/types";
 
 /** Fields a job store can change on a job. */
-export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position">>;
+export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position" | "owner" | "ownerScope" | "ownerName">>;
 
 /** Extra optional inputs when creating a job. */
-export type CreateJobExtras = {
+export type CreateJobExtras = Pick<Job, "owner" | "ownerScope" | "ownerName" | "af3Approval" | "screening"> & {
 	model?: LocalEngine;
 	options?: PredictionOptions;
 	constraints?: Constraint[];
 	templates?: TemplateInput[];
-	owner?: string;
 };
+
+/** Job statuses that retention may delete. */
+const FINISHED_STATUSES: ReadonlySet<Job["status"]> = new Set(["done", "failed", "cancelled"]);
 
 /** Options for opening a job store. */
 export type JobStoreOptions = {
+	/** Days a finished job and its files are kept before `purgeExpired` deletes them (disabled by default). */
+	retentionDays?: number;
+	maxQueued?: number;
+	maxQueuedPerOwner?: number;
 	/** Read jobs as stored on disk without rewriting running jobs or saving. */
 	readOnly?: boolean;
 };
@@ -33,6 +39,10 @@ export class JobStore {
 	private readonly file: string;
 	private readonly results: string;
 	private readonly readOnly: boolean;
+	readonly retentionDays?: number;
+	readonly maxQueued: number;
+	readonly maxQueuedPerOwner: number;
+	private reservations = new Map<string, number>();
 
 	constructor(
 		private readonly dir: string,
@@ -41,6 +51,10 @@ export class JobStore {
 		this.file = join(dir, "jobs.json");
 		this.results = join(dir, "results");
 		this.readOnly = options.readOnly ?? false;
+		this.retentionDays = options.retentionDays;
+		if (this.retentionDays !== undefined && (!Number.isSafeInteger(this.retentionDays) || this.retentionDays < 1)) throw new Error("Invalid retention period.");
+		this.maxQueued = options.maxQueued ?? 100;
+		this.maxQueuedPerOwner = options.maxQueuedPerOwner ?? 10;
 		if (!this.readOnly) {
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			mkdirSync(this.results, { recursive: true, mode: 0o700 });
@@ -53,6 +67,29 @@ export class JobStore {
 		for (const job of saved) {
 			this.jobs.set(job.id, !this.readOnly && job.status === "running" ? { ...job, status: "queued", progress: undefined } : job);
 		}
+	}
+
+	queueProblem(owner?: string, ownerScope?: Job["ownerScope"]): string | null {
+		let total = 0;
+		let owned = 0;
+		for (const job of this.jobs.values()) {
+			if (job.status !== "queued" && !this.reservations.has(job.id)) continue;
+			total++;
+			if (job.owner === owner && job.ownerScope === ownerScope) owned++;
+		}
+		if (total >= this.maxQueued) return "The server queue is full.";
+		if (owned >= this.maxQueuedPerOwner) return "The per-owner queue limit has been reached.";
+		return null;
+	}
+
+	reserveRequeue(id: string) {
+		this.reservations.set(id, (this.reservations.get(id) ?? 0) + 1);
+	}
+
+	releaseRequeue(id: string) {
+		const remaining = (this.reservations.get(id) ?? 1) - 1;
+		if (remaining > 0) this.reservations.set(id, remaining);
+		else this.reservations.delete(id);
 	}
 
 	list(): Job[] {
@@ -78,6 +115,10 @@ export class JobStore {
 			...(extras.constraints ? { constraints: extras.constraints } : {}),
 			...(extras.templates ? { templates: extras.templates } : {}),
 			...(extras.owner ? { owner: extras.owner } : {}),
+			...(extras.ownerScope ? { ownerScope: extras.ownerScope } : {}),
+			...(extras.ownerName ? { ownerName: extras.ownerName } : {}),
+			...(extras.af3Approval ? { af3Approval: extras.af3Approval } : {}),
+			...(extras.screening ? { screening: extras.screening } : {}),
 			createdAt: now,
 			updatedAt: now,
 		};
@@ -113,9 +154,46 @@ export class JobStore {
 		if (!job) return false;
 		this.jobs.delete(id);
 		this.commit(id, job);
+		this.removeFiles(id);
+		return true;
+	}
+
+	purgeExpired(now = Date.now()): number {
+		this.assertWritable();
+		if (this.retentionDays === undefined) return 0;
+		const cutoff = now - this.retentionDays * 86_400_000;
+		const expired = [...this.jobs.values()].filter(
+			(job) =>
+				FINISHED_STATUSES.has(job.status) &&
+				!this.reservations.has(job.id) &&
+				Date.parse(job.finishedAt ?? job.updatedAt) <= cutoff,
+		);
+		if (expired.length === 0) return 0;
+		for (const job of expired) this.jobs.delete(job.id);
+		try {
+			this.save();
+		} catch (error) {
+			for (const job of expired) this.jobs.set(job.id, job);
+			throw error;
+		}
+		const failed = expired.filter((job) => {
+			try {
+				this.removeFiles(job.id);
+				return false;
+			} catch {
+				return true;
+			}
+		});
+		if (failed.length > 0) throw new Error(`Could not remove the files of ${failed.length} expired ${failed.length === 1 ? "job" : "jobs"}.`);
+		return expired.length;
+	}
+
+	private removeFiles(id: string) {
+		if (!/^[a-zA-Z0-9_-]+$/.test(id)) throw new Error("Invalid stored job ID.");
 		rmSync(this.resultPath(id), { force: true });
 		rmSync(this.bundlePath(id), { force: true });
-		return true;
+		rmSync(`${this.bundlePath(id)}.tmp`, { force: true });
+		rmSync(join(this.dir, "work", id), { recursive: true, force: true });
 	}
 
 	nextQueued(): Job | undefined {

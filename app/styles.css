@@ -9,15 +9,15 @@
 }
 
 :root {
-	--app-font: "Comic Neue", cursive;
+	--app-font: var(--font-comic), cursive;
 }
 
 :root[data-font="legible"] {
-	--app-font: "Atkinson Hyperlegible", system-ui, sans-serif;
+	--app-font: var(--font-legible), system-ui, sans-serif;
 }
 
 :root[data-font="roboto"] {
-	--app-font: Roboto, system-ui, sans-serif;
+	--app-font: var(--font-roboto), system-ui, sans-serif;
 }
 
 :root[data-font="system"] {
@@ -33,5 +33,11 @@ body {
 	:focus-visible {
 		outline: 2px solid var(--color-line);
 		outline-offset: 2px;
+	}
+}
+
+@media (max-width: 47.99rem) {
+	:is(input:not([type="checkbox"], [type="radio"], [type="range"]), select, textarea):not(.text-lg, .text-xl, .text-2xl) {
+		font-size: 16px;
 	}
 }

@@ -4,8 +4,8 @@ import { Channel, EMERGENCY_NOTE, Emergency, NOTICE_END, emergencyNote, mostUrge
 /** Prefix of every fold-server release tag. */
 export const TAG_PREFIX = "fold-server-v";
 
-/** Branch that nightly builds are released from. */
-export const NIGHTLY_BRANCH = "main";
+/** Branch that betas are released from. */
+export const BETA_BRANCH = "main";
 
 /** Branch that full releases are released from. */
 export const STABLE_BRANCH = "prod";
@@ -20,7 +20,7 @@ export type TagRef = {
 
 /** What the release workflow should do for a commit. */
 export type ReleasePlan = {
-	/** Version to build with, such as `0.2.14` or `0.2.14-n2`. */
+	/** Version to build with, such as `0.2.14` or `0.2.14-beta.2`. */
 	version: string;
 	/** Channel the build is for. */
 	channel: Channel;
@@ -38,12 +38,15 @@ export type PullRequest = {
 	body: string;
 	/** Label names. */
 	labels: string[];
+	/** The commit the pull request's branch pointed at, when GitHub gives it. */
+	headSha?: string;
 };
 
 /** A pull request as GitHub's API (or the `pull_request` event) gives it. */
 type PullRequestJson = {
 	body?: string | null;
 	base?: { ref?: string };
+	head?: { sha?: string };
 	labels?: { name?: string }[];
 };
 
@@ -70,13 +73,13 @@ export function parseTagLines(text: string): TagRef[] {
 
 /**
  * Tells which channel a branch builds for: full releases from `prod`, and
- * nightly builds from `main` and everything else (pull requests into `main`
- * are dry runs of the nightly build).
+ * betas from `main` and everything else (pull requests into `main` are dry
+ * runs of the beta).
  * @param branch The branch pushed to, or the base branch of a pull request.
  * @returns The channel.
  */
 export function channelForBranch(branch: string): Channel {
-	return branch === STABLE_BRANCH ? "stable" : "nightly";
+	return branch === STABLE_BRANCH ? "stable" : "beta";
 }
 
 function escape(text: string): string {
@@ -87,9 +90,11 @@ function escape(text: string): string {
  * Picks the version of a build. The next full version is one more than the
  * highest released patch for the `major.minor` in `package.json`, starting at
  * 0, so versions never skip. A full release from `prod` gets that version,
- * such as `0.2.14`. A nightly build from `main` gets `<next full version>-n<k>`,
- * where `k` is one more than the last nightly on the way to that version, such
- * as `0.2.14-n2`; after `0.2.14` ships, nightlies go on with `0.2.15-n1`.
+ * such as `0.2.14`. A beta from `main` gets `<next full version>-beta.<k>`,
+ * where `k` is one more than the last beta on the way to that version, such
+ * as `0.2.14-beta.2`; after `0.2.14` ships, betas go on with `0.2.15-beta.1`.
+ * Betas tagged in the older form `<version>-n<k>` count towards `k`, and a
+ * commit released in that form is not released again.
  * A commit that already has a release on its channel keeps that version and is
  * not published again, and neither is a commit that is no longer the tip of
  * its branch (a re-run of an old commit would otherwise become the latest
@@ -103,7 +108,7 @@ function escape(text: string): string {
  */
 export function planRelease(packageVersion: string, tags: TagRef[], commit: string, branch: string, branchTip: string): ReleasePlan {
 	const channel = channelForBranch(branch);
-	const shape = channel === "stable" ? /^\d+\.\d+\.\d+$/ : /^\d+\.\d+\.\d+-n\d+$/;
+	const shape = channel === "stable" ? /^\d+\.\d+\.\d+$/ : /^\d+\.\d+\.\d+-(?:beta\.|n)\d+$/;
 	const prefix = `refs/tags/${TAG_PREFIX}`;
 	const versions = tags.filter((tag) => tag.ref.startsWith(prefix)).map((tag) => ({ sha: tag.sha, version: tag.ref.slice(prefix.length) }));
 	const existing = versions.find((tag) => tag.sha === commit && shape.test(tag.version));
@@ -120,10 +125,10 @@ export function planRelease(packageVersion: string, tags: TagRef[], commit: stri
 	};
 	const [major = "0", minor = "0"] = packageVersion.split(".");
 	const full = `${major}.${minor}.${highest(new RegExp(`^${escape(`${major}.${minor}.`)}(\\d+)$`), -1) + 1}`;
-	const version = channel === "stable" ? full : `${full}-n${highest(new RegExp(`^${escape(full)}-n(\\d+)$`), 0) + 1}`;
+	const version = channel === "stable" ? full : `${full}-beta.${highest(new RegExp(`^${escape(full)}-(?:beta\\.|n)(\\d+)$`), 0) + 1}`;
 	const skipReason =
-		branch !== NIGHTLY_BRANCH && branch !== STABLE_BRANCH
-			? `${branch} is not ${NIGHTLY_BRANCH} or ${STABLE_BRANCH}, so nothing is released from it`
+		branch !== BETA_BRANCH && branch !== STABLE_BRANCH
+			? `${branch} is not ${BETA_BRANCH} or ${STABLE_BRANCH}, so nothing is released from it`
 			: commit !== branchTip
 				? `${commit} is not the tip of ${branch} (${branchTip}), so publishing it would replace a newer release`
 				: "";
@@ -136,17 +141,19 @@ export function planRelease(packageVersion: string, tags: TagRef[], commit: stri
  * branch being released, or else the first.
  * @param text The JSON array, or an empty string when there is none.
  * @param branch The branch being released.
- * @returns The pull request's description and labels, or null when the commit has none.
+ * @returns The pull request's description, labels and head commit, or null when the commit has none.
  */
 export function pullRequestFor(text: string, branch: string): PullRequest | null {
 	const list: unknown = text.trim() ? JSON.parse(text) : [];
 	const pulls = (Array.isArray(list) ? list : []).filter((pull): pull is PullRequestJson => typeof pull === "object" && pull !== null);
 	const pull = pulls.find((candidate) => candidate.base?.ref === branch) ?? pulls[0];
 	if (!pull) return null;
-	return {
+	const found: PullRequest = {
 		body: typeof pull.body === "string" ? pull.body : "",
 		labels: (pull.labels ?? []).map((label) => label.name ?? "").filter(Boolean),
 	};
+	if (typeof pull.head?.sha === "string" && pull.head.sha) found.headSha = pull.head.sha;
+	return found;
 }
 
 /** Pull request labels that mark a merge as an emergency update, by level. */
@@ -216,11 +223,13 @@ export function releaseNotes(commit: string, repo: string, emergency: Emergency,
 					"Or press Update on the status page (http://localhost:8766).",
 				]
 			: [
-					"This is a nightly build from `main`. Servers on the nightly channel offer it on the status page; to join the channel, run:",
+					"This is a beta built from `main`. Servers on the beta channel offer it in Settings > Fold servers; to join the channel, run:",
 					"",
 					"```sh",
-					"fold-server update --channel nightly",
+					"fold-server update --channel beta",
 					"```",
+					"",
+					"A fold-server older than the first beta does not know that name yet; use `--channel nightly` there.",
 				];
 	const parts = [emergencyNote(emergency), notice, NOTICE_END, `Built from ${commit}.`, install.join("\n")].filter(Boolean);
 	return `${parts.join("\n\n")}\n`;

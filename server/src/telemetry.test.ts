@@ -7,6 +7,10 @@ const config: SavedConfig = { token: "t".repeat(32) };
 const installId = "0f8fad5b-d9cb-469f-a165-70867728950e";
 const payload: HeartbeatPayload = { installId, version: "0.3.4", channel: "stable", emergencyUpdates: true };
 
+test("sends heartbeats to the renamed site", () => {
+	expect(HEARTBEAT_URL).toBe("https://protein-fold-predictor.malcolmjh.com/api/heartbeat");
+});
+
 test("applyTelemetryFlags remembers --no-telemetry and clears it with --telemetry", () => {
 	expect(applyTelemetryFlags(config, false, false)).toBeNull();
 	const off = applyTelemetryFlags(config, true, false);
@@ -35,16 +39,18 @@ test("withInstallId adds an id once and keeps a valid one", () => {
 test("sendHeartbeat posts the payload to the site and never throws", async () => {
 	const calls: { url: string; body: string }[] = [];
 	const ok: HeartbeatFetch = async (url, init) => {
+		expect(init.headers.Authorization).toBe("Bearer test-credential");
+		expect(init.redirect).toBe("error");
 		calls.push({ url, body: init.body });
 		return new Response(null, { status: 204 });
 	};
-	expect(await sendHeartbeat(payload, ok)).toBe(true);
+	expect(await sendHeartbeat(payload, "test-credential", ok)).toBe(true);
 	expect(calls[0].url).toBe(HEARTBEAT_URL);
 	expect(JSON.parse(calls[0].body)).toEqual(payload);
 
-	expect(await sendHeartbeat(payload, async () => new Response(null, { status: 400 }), "http://example.test")).toBe(false);
+	expect(await sendHeartbeat(payload, "test-credential", async () => new Response(null, { status: 400 }), "http://example.test")).toBe(false);
 	expect(
-		await sendHeartbeat(payload, async () => {
+		await sendHeartbeat(payload, "test-credential", async () => {
 			throw new Error("offline");
 		}),
 	).toBe(false);

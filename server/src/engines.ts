@@ -8,13 +8,16 @@ import { Constraint, PredictionOptions, StructureModel } from "../../utils/types
 import {
 	BoltzOptions,
 	BoltzRunResult,
+	LOG_TAIL,
 	Runner,
 	boltzRunner,
 	limitMemory,
+	outputTail,
 	parseBoltzProgress,
 	shebangInterpreter,
 } from "./boltz";
 import { canRun } from "./config";
+import { ESMFOLD_HF_BIN, ESMFOLD_HF_MODEL, ESMFOLD_HF_REVISION } from "./esmfold-wrapper";
 import { parseNpz } from "./npz";
 
 /** Configured CLI executable name or path for each local fold-server engine. */
@@ -58,16 +61,15 @@ export const DEFAULT_ENGINE_COMMANDS: EngineCommands = {
 };
 
 const INSTALL_HINTS: Record<LocalEngine, string> = {
-	boltz2: 'Install Boltz with "pip install boltz" or pass --boltz.',
-	boltz1: 'Install Boltz with "pip install boltz" or pass --boltz.',
-	chai1: 'Install Chai-1 with "pip install chai_lab" or pass --chai.',
-	protenix: 'Install Protenix with "pip install protenix" or pass --protenix.',
+	boltz2: 'Install Boltz with "pip install boltz==2.2.1 torch==2.6.0" or pass --boltz.',
+	boltz1: 'Install Boltz with "pip install boltz==2.2.1 torch==2.6.0" or pass --boltz.',
+	chai1: 'Install Chai-1 with "pip install chai_lab==0.6.1 torch==2.6.0" or pass --chai.',
+	protenix: 'Install Protenix with "pip install protenix==1.1.0 torch==2.7.1" or pass --protenix.',
 	openfold3: 'Install OpenFold3 (run_openfold) or pass --openfold3.',
 	esmfold: 'Install ESMFold with "fold-server engines install esmfold" or pass --esmfold.',
 	alphafold3: "Install AlphaFold3 with your approved weights or pass --alphafold3.",
 };
 
-const LOG_TAIL = 2000;
 const ABORT_KILL_MS = 5_000;
 
 /**
@@ -185,7 +187,7 @@ export function chaiArgs(
 	options: Pick<MultiEngineOptions, "accelerator" | "msaServer" | "msaServerUrl">,
 	jobOptions?: PredictionOptions,
 ): string[] {
-	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
+	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer, "chai1");
 	const args = [
 		"fold",
 		"--num-trunk-recycles",
@@ -203,10 +205,8 @@ export function chaiArgs(
 		args.push("--device", "cpu");
 	}
 	if (useMsa) {
-		args.push("--use-msa-server");
-		if (options.msaServerUrl) {
-			args.push("--msa-server-url", options.msaServerUrl);
-		}
+		if (!options.msaServerUrl) throw new Error("Server MSA requires an admin-configured URL.");
+		args.push("--use-msa-server", "--msa-server-url", options.msaServerUrl);
 	}
 	args.push(fastaPath, outDir);
 	return args;
@@ -298,7 +298,7 @@ export function protenixArgs(
 	options: Pick<MultiEngineOptions, "msaServer">,
 	jobOptions?: PredictionOptions,
 ): string[] {
-	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
+	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer, "protenix");
 	const args = ["pred", "-i", jsonPath, "-o", outDir, "--use_msa", useMsa ? "true" : "false"];
 	if (jobOptions?.seed !== undefined) {
 		args.push("--seeds", String(jobOptions.seed));
@@ -368,7 +368,7 @@ export function openfold3Args(
 	options: Pick<MultiEngineOptions, "msaServer">,
 	jobOptions?: PredictionOptions,
 ): string[] {
-	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer);
+	const useMsa = wantsMsaServer(jobOptions?.msaMode, options.msaServer, "openfold3");
 	const args = ["predict", "--query-json", jsonPath, "--output-dir", outDir];
 	args.push(`--use-msa-server=${useMsa ? "True" : "False"}`);
 	if (jobOptions?.diffusionSamples !== undefined) {
@@ -650,6 +650,13 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 		}
 
 		const command = commandForEngine(engine, options.commands);
+		if (engine === "protenix") {
+			const version = detectVersion(command);
+			if (!version || !/^(?:protenix,? (?:version )?)?v?1\.\d+\.\d+$/i.test(version)) {
+				return Promise.reject(new Error("Only Protenix v1 is permitted. Cannot verify a v1 installation."));
+			}
+			versionCache.set(command, version);
+		}
 		return new Promise<BoltzRunResult>((resolve, reject) => {
 			const dir = join(options.workDir, id);
 			const outDir = join(dir, "out");
@@ -665,7 +672,7 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 				}
 			}
 
-			const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
+			const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer, engine);
 
 			let cliArgs: string[];
 			if (engine === "chai1") {
@@ -738,7 +745,6 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 				settled = true;
 				if (forceKill) clearTimeout(forceKill);
 				signal.removeEventListener("abort", kill);
-				options.onExit?.(id);
 				rmSync(dir, { recursive: true, force: true });
 				if (error) reject(error);
 				else resolve(result!);
@@ -769,8 +775,7 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 								: collectEngineOutputs(outDir)
 							: [];
 					if (models.length === 0) {
-						const tail = log.trim().split(/\r\n|\n|\r/).slice(-5).join("\n");
-						return finish(new Error(`${MODEL_LABELS[engine]} exited with code ${code}. ${tail}`.trim()));
+						return finish(new Error(`${MODEL_LABELS[engine]} exited with code ${code}. ${outputTail(log)}`.trim()));
 					}
 					if (!versionCache.has(command)) {
 						versionCache.set(command, detectVersion(command));
@@ -783,6 +788,9 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 						models,
 						...(top.confidence ? { confidence: top.confidence } : {}),
 						...(version ? { engineVersion: version } : {}),
+						...(engine === "esmfold" && basename(command) === ESMFOLD_HF_BIN
+							? { modelRevision: `${ESMFOLD_HF_MODEL}@${ESMFOLD_HF_REVISION}` }
+							: {}),
 					});
 				} catch (error) {
 					finish(error instanceof Error ? error : new Error(String(error)));

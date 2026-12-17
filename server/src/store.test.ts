@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -146,4 +146,103 @@ test("undoes a change in memory when saving it fails, and keeps results until a 
 	saving.save = realSave;
 	expect(store.delete(job.id)).toBe(true);
 	expect(store.readResult(job.id)).toBeUndefined();
+});
+
+const DAY = 86_400_000;
+
+function finishedJob(store: JobStore, name: string, status: "done" | "failed" | "cancelled", finishedAt: number) {
+	const job = store.create(name, chains);
+	store.update(job.id, { status, finishedAt: new Date(finishedAt).toISOString() });
+	store.writeBundle(job.id, { text: `data_${name}`, format: "cif" });
+	return job;
+}
+
+test("purgeExpired deletes finished jobs at or past the cutoff with their files and skips newer and active jobs", () => {
+	const now = Date.parse("2026-06-01T00:00:00.000Z");
+	const store = new JobStore(dir, { retentionDays: 2 });
+	const boundary = finishedJob(store, "boundary", "done", now - 2 * DAY);
+	const old = finishedJob(store, "old", "failed", now - 10 * DAY);
+	const cancelled = finishedJob(store, "cancelled", "cancelled", now - 3 * DAY);
+	const fresh = finishedJob(store, "fresh", "done", now - 2 * DAY + 1);
+	const queued = store.create("queued", chains);
+	const running = store.create("running", chains);
+	store.update(running.id, { status: "running" });
+	const reserved = finishedJob(store, "reserved", "done", now - 10 * DAY);
+	store.reserveRequeue(reserved.id);
+	const work = join(dir, "work", old.id);
+	mkdirSync(work, { recursive: true });
+	writeFileSync(join(work, "input.yaml"), "x");
+	writeFileSync(join(dir, "results", `${old.id}.bundle.json.tmp`), "x");
+
+	expect(store.purgeExpired(now)).toBe(3);
+
+	for (const job of [boundary, old, cancelled]) {
+		expect(store.get(job.id)).toBeUndefined();
+		expect(existsSync(join(dir, "results", `${job.id}.cif`))).toBe(false);
+		expect(existsSync(join(dir, "results", `${job.id}.bundle.json`))).toBe(false);
+	}
+	expect(existsSync(work)).toBe(false);
+	expect(existsSync(join(dir, "results", `${old.id}.bundle.json.tmp`))).toBe(false);
+	for (const job of [fresh, queued, running, reserved]) expect(store.get(job.id)).toBeDefined();
+	expect(store.readResult(fresh.id)).toBe("data_fresh");
+	expect(new JobStore(dir).list().map((job) => job.id).sort()).toEqual([fresh.id, queued.id, running.id, reserved.id].sort());
+	expect(store.purgeExpired(now)).toBe(0);
+});
+
+test("purgeExpired falls back to updatedAt when finishedAt is missing", () => {
+	const store = new JobStore(dir, { retentionDays: 1 });
+	const job = store.create("legacy", chains);
+	store.update(job.id, { status: "done" });
+	const updatedAt = Date.parse(store.get(job.id)!.updatedAt);
+	expect(store.purgeExpired(updatedAt + DAY - 1)).toBe(0);
+	expect(store.purgeExpired(updatedAt + DAY)).toBe(1);
+});
+
+test("purgeExpired keeps records and files when saving fails", () => {
+	const now = Date.parse("2026-06-01T00:00:00.000Z");
+	const store = new JobStore(dir, { retentionDays: 1 });
+	const job = finishedJob(store, "old", "done", now - 5 * DAY);
+	const saving = store as unknown as { save: () => void };
+	const realSave = saving.save.bind(store);
+	saving.save = () => {
+		throw new Error("disk full");
+	};
+
+	expect(() => store.purgeExpired(now)).toThrow("disk full");
+	expect(store.get(job.id)).toBeDefined();
+	expect(store.readResult(job.id)).toBe("data_old");
+	expect(existsSync(join(dir, "results", `${job.id}.bundle.json`))).toBe(true);
+
+	saving.save = realSave;
+	expect(store.purgeExpired(now)).toBe(1);
+	expect(store.readResult(job.id)).toBeUndefined();
+});
+
+test("purgeExpired reports files it could not remove after the records are saved", () => {
+	const now = Date.parse("2026-06-01T00:00:00.000Z");
+	const store = new JobStore(dir, { retentionDays: 1 });
+	const job = finishedJob(store, "old", "done", now - 5 * DAY);
+	const removing = store as unknown as { removeFiles: (id: string) => void };
+	removing.removeFiles = () => {
+		throw new Error("permission denied");
+	};
+
+	expect(() => store.purgeExpired(now)).toThrow("Could not remove the files of 1 expired job.");
+	expect(store.get(job.id)).toBeUndefined();
+	expect(new JobStore(dir).get(job.id)).toBeUndefined();
+});
+
+test("upgrading without a retention setting preserves old results", () => {
+	const job = finishedJob(new JobStore(dir), "old", "done", Date.now() - 365 * DAY);
+	const reopened = new JobStore(dir);
+	expect(reopened.retentionDays).toBeUndefined();
+	expect(reopened.purgeExpired()).toBe(0);
+	expect(reopened.get(job.id)?.status).toBe("done");
+	expect(reopened.readResult(job.id)).toBeDefined();
+});
+
+test("rejects an invalid retention period and refuses to purge read-only stores", () => {
+	expect(() => new JobStore(dir, { retentionDays: 0 })).toThrow("Invalid retention period.");
+	expect(() => new JobStore(dir, { retentionDays: 1.5 })).toThrow("Invalid retention period.");
+	expect(() => new JobStore(dir, { readOnly: true }).purgeExpired()).toThrow("read-only");
 });

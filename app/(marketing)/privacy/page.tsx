@@ -1,10 +1,9 @@
 import type { Metadata } from "next";
-import { ConsentChoice } from "../components/analytics";
-import { PageShell } from "../components/page-shell";
+import { publicPageMetadata } from "@/utils/site-url";
+import { ConsentChoice } from "@/app/components/analytics";
+import { PageShell } from "@/app/components/page-shell";
 
-export const metadata: Metadata = {
-	title: "Privacy - Genetic Fold Predictor",
-};
+export const metadata: Metadata = publicPageMetadata("/privacy");
 
 /** Date the policy below last changed. */
 const UPDATED = "2 December 2026";
@@ -13,7 +12,7 @@ const UPDATED = "2 December 2026";
 const CONTACT_EMAIL = "malcolm@malcolmjh.com";
 
 /** The repository's issue tracker, the other way to get in touch. */
-const ISSUES_URL = "https://github.com/Mooshay105/genetic-fold-predictor/issues";
+const ISSUES_URL = "https://github.com/Mooshay105/protein-fold-predictor/issues";
 
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
 	return (
@@ -30,21 +29,20 @@ export default function Privacy() {
 			<div className="flex flex-col gap-3 pb-6 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Privacy</h1>
 				<p className="text-lg text-secondary-font-color max-w-[40rem]">
-					What Genetic Fold Predictor collects, why, and how to turn it off. Last updated {UPDATED}.
+					What Protein Fold Predictor collects, why, and how to turn it off. Last updated {UPDATED}.
 				</p>
 			</div>
 
 			<Section title="Your analytics choice">
 				<p>
-					You can change this at any time here or in Settings, Preferences. It is saved in a cookie in this browser and, if
-					you are signed in, on your account.
+					You can change this at any time here or in Settings, Preferences. Guests save their choice in a browser cookie. Signed-in users save it on their account, and a decline is also kept in the cookie so it still applies after you sign out.
 				</p>
 				<ConsentChoice />
 			</Section>
 
 			<Section title="Who runs the site">
 				<p>
-					Malcolm Hauser runs Genetic Fold Predictor and is responsible for the data described here. Email{" "}
+					Malcolm Hauser runs Protein Fold Predictor and is responsible for the data described here. Email{" "}
 					<a href={`mailto:${CONTACT_EMAIL}`} className="underline">
 						{CONTACT_EMAIL}
 					</a>{" "}
@@ -68,7 +66,7 @@ export default function Privacy() {
 						sends the page address, your browser and device type, and the country PostHog works out from your IP address.
 					</li>
 					<li>
-						<strong>Before you choose, or if you decline:</strong> nothing is stored in your browser. Page views are sent
+						<strong>Before you choose, or if you decline:</strong> PostHog does not store a tracking ID in your browser. Page views are sent
 						without an id, and PostHog works out a daily anonymous count on its servers.
 					</li>
 				</ul>
@@ -80,33 +78,40 @@ export default function Privacy() {
 
 			<Section title="fold-server heartbeat">
 				<p>
-					fold-server, the program you can run on your own computer, sends a short message to this site when it starts and
-					once a day: a random install id, its version, its update channel, and whether emergency updates are on. It sends
-					no hostname, jobs, sequences, users or tokens. The site passes it to PostHog. Turn it off by starting fold-server
+					The optional heartbeat requires a Clerk user API key. At startup and once a day, fold-server
+					authenticates with the site and sends a random installation ID, version, update channel and emergency update
+					setting. Only those four fields go to PostHog. You can disable it
 					with <code>--no-telemetry</code> (it is remembered) or by setting <code>FOLD_SERVER_TELEMETRY=0</code>.
 				</p>
 			</Section>
 
 			<Section title="Accounts (Clerk)">
 				<p>
-					Signing in is optional. If you make an account, Clerk stores your email, name, sign-in details and your
+					The workbench requires sign-in. Clerk stores your email, name, sign-in details and your
 					settings (font, guidance level, analytics choice, organization fold-servers) and sets the cookies it needs to keep
 					you signed in.
 				</p>
 			</Section>
 
+			<Section title="Organization servers">
+				<p>
+					Organization fold-servers receive your Clerk ID and display name.
+				</p>
+			</Section>
+
 			<Section title="Predictions">
 				<p>
-					When you press Predict, your sequences go to NVIDIA&apos;s hosted models and, for alignments, to the ColabFold
-					MSA server, or straight from your browser to a fold-server you chose. UniProt and the RCSB Protein Data Bank are
-					searched from your browser when you use them. We do not keep your sequences or results; your recent runs are kept
-					only in your browser&apos;s local storage.
+					When you queue a job, your sequences go straight from your browser to the fold-server you chose. That server is
+					run by you or your organization, and its admin decides whether it sends sequences to an MSA server to build
+					alignments. UniProt and the RCSB Protein Data Bank are searched from your browser when you use them. This site does
+					not receive or keep your sequences or results; runs saved by earlier versions of the site stay only in your
+					browser&apos;s local storage.
 				</p>
 			</Section>
 
 			<Section title="Other cookies and storage">
 				<p>
-					The site sets a <code>font</code> cookie for your chosen typeface and an <code>analytics_consent</code> cookie for
+					The site sets a <code>font</code> cookie for your chosen typeface and, for guests or after a decline, an <code>analytics_consent</code> cookie for
 					your choice above. Both are needed for the site to work as you asked and are not used for tracking.
 				</p>
 			</Section>

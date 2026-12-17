@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { canRun, dataDir, loadConfig, newToken, saveConfig } from "./config";
+import { canRun, configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
 
 let dir: string;
 const realXdg = process.env.XDG_DATA_HOME;
@@ -48,12 +48,22 @@ test("replaces a missing, corrupt or too short token", () => {
 	expect(loadConfig(dir).token).not.toBe("short");
 });
 
+test("reads a channel saved by an older server as nightly as beta, and drops unknown ones", () => {
+	const config = loadConfig(dir);
+	writeFileSync(join(dir, "config.json"), JSON.stringify({ ...config, channel: "nightly" }));
+	expect(loadConfig(dir).channel).toBe("beta");
+	expect(loadConfig(dir, true).channel).toBe("beta");
+	writeFileSync(join(dir, "config.json"), JSON.stringify({ ...config, channel: "weekly" }));
+	expect(loadConfig(dir).channel).toBeUndefined();
+	expect(loadConfig(dir).token).toBe(config.token);
+});
+
 test("remembers the public URL, also across a token rotation", () => {
 	const config = loadConfig(dir);
 	saveConfig(dir, {
 		...config,
 		publicUrl: "https://imac.example.ts.net",
-		channel: "nightly",
+		channel: "beta",
 		name: "iMac",
 		installId: "0f8fad5b-d9cb-469f-a165-70867728950e",
 		telemetry: false,
@@ -62,7 +72,7 @@ test("remembers the public URL, also across a token rotation", () => {
 	const rotated = loadConfig(dir, true);
 	expect(rotated.token).not.toBe(config.token);
 	expect(rotated.publicUrl).toBe("https://imac.example.ts.net");
-	expect(rotated.channel).toBe("nightly");
+	expect(rotated.channel).toBe("beta");
 	expect(rotated.name).toBe("iMac");
 	expect(rotated.installId).toBe("0f8fad5b-d9cb-469f-a165-70867728950e");
 	expect(rotated.telemetry).toBe(false);
@@ -81,4 +91,14 @@ test("finds executables by path or on PATH, and only if they can run", () => {
 	expect(canRun("notes.txt")).toBe(false);
 	process.env.PATH = "";
 	expect(canRun("mytool")).toBe(false);
+});
+
+test("server MSA requires both admin opt-in and a valid explicit destination", () => {
+	const url = "https://msa.example.test/private";
+	expect(configuredMsaUrl(false, url)).toBeUndefined();
+	expect(configuredMsaUrl(false)).toBeUndefined();
+	expect(configuredMsaUrl(true, url)).toBe(url);
+	for (const invalid of [undefined, "", " ", "file:///tmp", "https://", "invalid"]) {
+		expect(() => configuredMsaUrl(true, invalid)).toThrow("--msa-server-url");
+	}
 });

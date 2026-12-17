@@ -26,6 +26,9 @@ export function SequenceStrip({
 		chains.some((c) => c.chain === selectedChain) ? selectedChain : (chains[0]?.chain ?? "");
 	const chainResidues = residues.filter((r) => r.chain === activeChain);
 	const hidden = new Set(hiddenChains);
+	const highlightedResidue = highlight
+		? residues.find((r) => r.chain === highlight.chain && r.resSeq === highlight.resi)
+		: undefined;
 
 	if (chains.length === 0) {
 		return <p className="text-xs text-secondary-font-color">No residues parsed from structure.</p>;
@@ -45,7 +48,7 @@ export function SequenceStrip({
 							<button
 								type="button"
 								onClick={() => setSelectedChain(c.chain)}
-								className="px-2 py-0.5 hover:bg-line/10 cursor-pointer"
+								className="px-2 py-0.5 max-md:min-h-9 max-md:px-2.5 hover:bg-line/10 cursor-pointer"
 							>
 								Chain {c.chain} ({c.isLigand ? "ligand" : `${c.length} res`}) · {c.meanPlddt.toFixed(0)}
 							</button>
@@ -53,7 +56,7 @@ export function SequenceStrip({
 								type="button"
 								onClick={() => onToggleChain(c.chain)}
 								title={isHidden ? `Show chain ${c.chain}` : `Hide chain ${c.chain}`}
-								className={`px-1.5 py-0.5 border-l border-line/30 hover:bg-line/10 cursor-pointer ${isHidden ? "opacity-40 line-through" : ""}`}
+								className={`px-1.5 py-0.5 max-md:min-h-9 max-md:px-2.5 border-l border-line/30 hover:bg-line/10 cursor-pointer ${isHidden ? "opacity-40 line-through" : ""}`}
 							>
 								{isHidden ? "Off" : "On"}
 							</button>
@@ -61,6 +64,13 @@ export function SequenceStrip({
 					);
 				})}
 			</div>
+
+			{highlightedResidue && (
+				<p className="text-xs font-mono text-secondary-font-color">
+					Selected: {highlightedResidue.chain}:{highlightedResidue.resName} {highlightedResidue.resSeq} · pLDDT{" "}
+					{highlightedResidue.plddt.toFixed(1)}
+				</p>
+			)}
 
 			<div className="flex flex-row flex-wrap gap-0.5 max-h-28 overflow-y-auto p-1 rounded border border-line/30 font-mono text-[11px]">
 				{chainResidues.map((res) => {
@@ -72,7 +82,7 @@ export function SequenceStrip({
 							onClick={() => onSelectResidue({ chain: res.chain, resi: res.resSeq })}
 							title={`${res.chain}:${res.resName} ${res.resSeq} · pLDDT ${res.plddt.toFixed(1)}`}
 							style={{ backgroundColor: plddtColor(res.plddt), color: res.plddt >= 70 && res.plddt < 90 ? "#0f172a" : res.plddt >= 50 && res.plddt < 70 ? "#111827" : "#ffffff" }}
-							className={`w-5 h-5 rounded-xs flex items-center justify-center cursor-pointer ${isHighlighted ? "ring-2 ring-pink-500 font-bold" : "opacity-90 hover:opacity-100"}`}
+							className={`w-5 h-5 max-md:w-7 max-md:h-7 rounded-xs flex items-center justify-center cursor-pointer ${isHighlighted ? "ring-2 ring-pink-500 font-bold" : "opacity-90 hover:opacity-100"}`}
 						>
 							{res.isHet ? res.resName.slice(0, 2) : res.letter}
 						</button>

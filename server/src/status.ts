@@ -4,6 +4,7 @@ import type { JobProgress } from "../../utils/types";
 import type { EngineAvailability } from "./engines";
 import type { LogLine } from "./log";
 import type { SystemStats } from "./system";
+import type { AuditSummary } from "./audit";
 import type { Channel, Emergency, UpdateCheck } from "./update";
 
 /** One job as the admin status shows it, without its sequences. */
@@ -24,6 +25,8 @@ export type StatusJob = {
 	residues: number;
 	/** Optional owner tag (multi-user mode). */
 	owner?: string;
+	/** Display label separate from the owner ID. */
+	ownerName?: string;
 	/** Live progress stage when running. */
 	progress?: JobProgress;
 	/** Compact confidence summary when done. */
@@ -85,6 +88,8 @@ export type ServerStatus = {
 	emergencyUpdates: boolean;
 	/** The update in progress or last tried, or null when none has been started. */
 	update: UpdateStatus | null;
+	/** The screening refusal log, absent on servers older than the log. */
+	audit?: AuditSummary;
 };
 
 /** Where an update has got to. */
@@ -122,6 +127,7 @@ export function toStatusJob(job: Job): StatusJob {
 		chains: job.chains.length,
 		residues: jobResidues(job),
 		...(job.owner ? { owner: job.owner } : {}),
+		...(job.ownerName ? { ownerName: job.ownerName } : {}),
 		...(job.progress ? { progress: job.progress } : {}),
 		...(job.summary ? { summary: job.summary } : {}),
 		createdAt: job.createdAt,

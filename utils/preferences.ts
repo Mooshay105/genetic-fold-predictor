@@ -7,15 +7,15 @@ export const DEFAULT_FONT: Font = "comic";
 /** Name of the cookie that remembers the chosen typeface, so the server renders it without a flash. */
 export const FONT_COOKIE = "font";
 
-/** Name, description and CSS font stack of each typeface, in the order the settings list them. Keep the stacks in step with `app/styles.css`. */
+/** Name, description and CSS font stack of each typeface, in the order the settings list them. Keep the stacks in step with `app/styles.css`; the `--font-*` variables come from `next/font` in `app/fonts.ts`. */
 export const FONTS: Record<Font, { label: string; description: string; stack: string }> = {
-	comic: { label: "Comic Neue", description: "The friendly default.", stack: '"Comic Neue", cursive' },
+	comic: { label: "Comic Neue", description: "The friendly default.", stack: "var(--font-comic), cursive" },
 	legible: {
 		label: "Atkinson Hyperlegible",
 		description: "Designed for low vision; every letter is easy to tell apart.",
-		stack: '"Atkinson Hyperlegible", system-ui, sans-serif',
+		stack: "var(--font-legible), system-ui, sans-serif",
 	},
-	roboto: { label: "Roboto", description: "A plain, compact sans-serif.", stack: "Roboto, system-ui, sans-serif" },
+	roboto: { label: "Roboto", description: "A plain, compact sans-serif.", stack: "var(--font-roboto), system-ui, sans-serif" },
 	system: {
 		label: "System",
 		description: "Whatever your device uses for its own interface.",

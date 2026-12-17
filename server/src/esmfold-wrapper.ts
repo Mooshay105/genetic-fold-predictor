@@ -1,6 +1,9 @@
 /** Hugging Face model id the `esmfold-hf` command loads, as given in the transformers ESM docs. */
 export const ESMFOLD_HF_MODEL = "facebook/esmfold_v1";
 
+/** Immutable revision of the MIT-licensed model and configuration. */
+export const ESMFOLD_HF_REVISION = "75a3841ee059df2bf4d56688166c8fb459ddd97a";
+
 /** Name of the command fold-server writes into the ESMFold venv. */
 export const ESMFOLD_HF_BIN = "esmfold-hf";
 
@@ -80,7 +83,7 @@ def main():
     from transformers.models.esm.openfold_utils import OFProtein, atom14_to_atom37, residue_constants, to_pdb
 
     device = "cuda" if torch.cuda.is_available() and not args.cpu_only else "cpu"
-    model = EsmForProteinFolding.from_pretrained(MODEL_ID).eval()
+    model = EsmForProteinFolding.from_pretrained(MODEL_ID, revision="${ESMFOLD_HF_REVISION}").eval()
     if device == "cpu":
         model.esm.float()
     model = model.to(device)

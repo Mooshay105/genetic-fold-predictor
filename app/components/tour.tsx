@@ -67,7 +67,7 @@ export function WelcomeDialog({
 
 	return (
 		<dialog ref={modalRef} aria-labelledby="welcome-title" className={`${dialogClass} w-[min(34rem,calc(100vw-2rem))]`}>
-			<div className="flex flex-col gap-4 p-5">
+			<div className="flex flex-col gap-4 p-5 overflow-y-auto max-h-[calc(100dvh-1rem)]">
 				{askCourse ? (
 					<>
 						<div>
@@ -77,7 +77,7 @@ export function WelcomeDialog({
 							<p className="text-secondary-font-color">Both end with a tour of the app. You can take the other one later from Help.</p>
 						</div>
 						<CourseChoices onChoose={(course) => onChoose("learner", course)} />
-						<button type="button" onClick={() => setAskCourse(false)} className="self-start underline text-secondary-font-color hover:text-font-color cursor-pointer">
+						<button type="button" onClick={() => setAskCourse(false)} className="self-start underline text-secondary-font-color hover:text-font-color cursor-pointer max-md:py-2">
 							Back
 						</button>
 					</>
@@ -111,7 +111,7 @@ export function CourseDialog({ onChoose, onClose }: { onChoose: (course: Course)
 			aria-labelledby="course-title"
 			className={`${dialogClass} w-[min(34rem,calc(100vw-2rem))]`}
 		>
-			<div className="flex flex-col gap-4 p-5">
+			<div className="flex flex-col gap-4 p-5 overflow-y-auto max-h-[calc(100dvh-1rem)]">
 				<div>
 					<h2 id="course-title" className="text-2xl font-bold">
 						Learn protein folding
@@ -137,7 +137,12 @@ const CARD_WIDTH = 384;
 function placeCard(target: Box | null, card: { width: number; height: number }) {
 	const vw = window.innerWidth;
 	const vh = window.innerHeight;
-	if (vw < 640) return { left: 12, top: vh - card.height - 12 };
+	if (vw < 640) {
+		if (target && target.top + target.height / 2 > vh / 2) {
+			return { left: 12, top: 12 };
+		}
+		return { left: 12, top: Math.max(12, vh - card.height - 12) };
+	}
 	const clampTop = (top: number) => Math.min(Math.max(12, top), vh - card.height - 12);
 	const clampLeft = (left: number) => Math.min(Math.max(12, left), vw - card.width - 12);
 	if (!target) return { left: (vw - card.width) / 2, top: clampTop((vh - card.height) / 2) };
@@ -193,7 +198,7 @@ export function TourCard({
 			frame = requestAnimationFrame(measure);
 		};
 		const element = step.target ? document.querySelector<HTMLElement>(`[data-tour="${step.target}"]`) : null;
-		element?.scrollIntoView({ block: "nearest" });
+		element?.scrollIntoView({ block: window.innerWidth < 640 ? "center" : "nearest" });
 		measure();
 		const observer = new ResizeObserver(schedule);
 		if (element) observer.observe(element);
@@ -213,7 +218,7 @@ export function TourCard({
 
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent) => {
-			if (event.key === "Escape") onClose();
+			if (!event.defaultPrevented && event.key === "Escape" && !document.querySelector("[role=menu], dialog[open], .cl-modalBackdrop, [aria-modal=true]")) onClose();
 		};
 		document.addEventListener("keydown", onKey);
 		return () => document.removeEventListener("keydown", onKey);
@@ -240,7 +245,7 @@ export function TourCard({
 				aria-labelledby="tour-title"
 				aria-live="polite"
 				style={layout ? { left: layout.card.left, top: layout.card.top } : { visibility: "hidden" }}
-				className="fixed z-50 w-[min(24rem,calc(100vw-24px))] rounded-2xl border-2 border-line bg-raised p-4 flex flex-col gap-2 shadow-[0_16px_40px_rgba(0,0,0,0.7)] motion-safe:transition-[top,left] motion-safe:duration-300 ease-out"
+				className="fixed z-50 w-[min(24rem,calc(100vw-24px))] max-h-[calc(100dvh-1.5rem)] overflow-y-auto rounded-2xl border-2 border-line bg-raised p-4 flex flex-col gap-2 shadow-[0_16px_40px_rgba(0,0,0,0.7)] motion-safe:transition-[top,left] motion-safe:duration-300 ease-out"
 			>
 				<div className="flex flex-row items-baseline justify-between gap-2">
 					<h2 id="tour-title" className="text-lg font-bold">
@@ -260,7 +265,7 @@ export function TourCard({
 					</button>
 				)}
 				<div className="flex flex-row items-center gap-2 pt-1">
-					<button type="button" onClick={onClose} className="underline text-secondary-font-color hover:text-font-color cursor-pointer">
+					<button type="button" onClick={onClose} className="underline text-secondary-font-color hover:text-font-color cursor-pointer max-md:py-2">
 						End tour
 					</button>
 					<div className="ml-auto flex flex-row gap-2">

@@ -1,19 +1,22 @@
 # fold-server
 
-A self-hosted folding queue for [Genetic Fold Predictor](https://genetic-fold-predictor.malcolmjh.com)
-that runs **Boltz-2**, **Boltz-1**, **Chai-1**, **Protenix**, **OpenFold3**, **ESMFold**, and local **AlphaFold3** on your own machine.
+A self-hosted folding queue for [Protein Fold Predictor](https://protein-fold-predictor.malcolmjh.com)
+that runs **Boltz-2**, **Boltz-1**, **Chai-1**, **Protenix v1**, **OpenFold3** and **ESMFold** on your own machine.
 
-When a prediction is too big for NVIDIA's hosted API (more than 12 chains, a
-chain over 4096 residues, or a job that will not finish in time), uses a
-local-only engine, or must stay private, the site sends it to your fold-server
-instead. Jobs wait in a queue and run across your configured GPU/CPU workers. On
+Every prediction on the site runs on a fold-server: the browser sends the job
+straight to yours, and the site itself never runs models. Jobs wait in a queue and run across your configured GPU/CPU workers. On
 the site, **Jobs** lists your jobs, and you can edit any job until it has been
 predicted. Editing a running job restarts it with the new chains.
+
+> **Before installing or updating** — This release requires screening on every server.
+> There is no working provider yet. New jobs, retries and chain edits are blocked.
+> Queued jobs without valid clearance will fail. Let existing work finish before updating.
+> Previously completed results remain subject to your retention settings.
 
 ## Install
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh
 ```
 
 That one command is all a new server needs. It downloads the latest full release for
@@ -32,7 +35,7 @@ Then, if it has a terminal to ask on, it asks three things:
 3. **Whether to run it in the background** (Linux with systemd): yes creates a systemd user
    service that starts with the computer.
 
-Each new model then folds one tiny protein (`fold-server engines warmup`), which makes it
+Each new managed model then folds one tiny protein (`fold-server engines warmup`), which makes it
 download its weights now rather than on your first real job. Expect roughly 10 GB per
 model and, on a CPU, several minutes per warm-up; Ctrl-C skips the rest. Without an NVIDIA
 GPU (`nvidia-smi`), the script adds `--cpu` for you. At the end it prints the link to add
@@ -44,13 +47,13 @@ only the models you do not have yet.
 Pass `--no-engines` to skip the question and manage your own environments:
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh | sh -s -- --no-engines
 ```
 
 To create the systemd user service without being asked, for example with your own server options in `FOLD_SERVER_ARGS`, pass `--service`:
 
 ```sh
-curl -fsSL https://github.com/Mooshay105/genetic-fold-predictor/releases/latest/download/install.sh \
+curl -fsSL https://github.com/Mooshay105/protein-fold-predictor/releases/latest/download/install.sh \
   | FOLD_SERVER_ARGS="--public-url https://gpu.example.ts.net" sh -s -- --service
 ```
 
@@ -68,18 +71,39 @@ ones take hours.
 | ------ | ----------------- | ----------------- | ----- |
 | **Boltz-2 & Boltz-1** | `boltz` (`boltz`) | Yes, on request | Proteins, DNA, RNA, ligands, affinity (Boltz-2), constraints, templates |
 | **Chai-1** | `chai_lab` (`chai-lab`) | Yes, on request | Proteins, DNA, RNA, ligands (SMILES only) |
-| **Protenix** | `protenix` (`protenix`) | Yes, on request | Open AlphaFold3 reproduction (proteins, DNA, RNA, ligands) |
+| **Protenix v1** | `protenix` (`protenix`) | Yes, on request | v1 only. Unrecognized versions are refused. |
 | **OpenFold3** | `openfold3` (`run_openfold`) | Yes, on request | Open AlphaFold3-style complex prediction; downloads its weights to `~/.openfold3` on its first job (or `fold-server engines warmup openfold3`) |
 | **ESMFold** | `transformers` (`esmfold-hf`) | Yes, on request, with 16 GB of RAM | Fast protein folding without MSA, run through Hugging Face `transformers` (`facebook/esmfold_v1`, about 8 GB of weights). fold-server writes the `esmfold-hf` script into the venv; it takes `esm-fold`'s flags and joins chains with ESM's poly-G linker. Offered only on machines with at least 15 GiB of RAM, but `fold-server engines install esmfold` installs it anywhere. An older `esm-fold` install is still used |
-| **AlphaFold3** | your own wrapper | No | Needs Linux, an NVIDIA GPU and approved DeepMind weights; `fold-server engines alphafold3` prints the steps, as does `engines install` when it finishes. AlphaFold3 has no installed command: write a script that runs `python run_alphafold.py --model_dir=... --db_dir=... "$@"` and pass it as `--alphafold3 <script>`; fold-server adds `--json_path` and `--output_dir` |
+| **AlphaFold 3** | your own wrapper | No | Eligible non-commercial use only. You must supply approved DeepMind weights. |
 
-Manage engines at any time:
+### Model licences and access
+
+[Model licences and version pins](MODEL-LICENCES.md) lists the managed packages and sources.
+Boltz runs locally. Fold-server verifies the MIT checkpoints against pinned SHA-256 digests before
+each run. Missing files come from fixed Hugging Face revisions into `~/.boltz` or the absolute
+`BOLTZ_CACHE` directory. A mismatch blocks the run without replacing the file.
+
+**AlphaFold 3 weights and outputs are limited to eligible non-commercial use.** Fold-server
+never downloads these weights and excludes this engine from installation and warmup.
+A trusted operator must check the [DeepMind terms](https://github.com/google-deepmind/alphafold3/blob/main/WEIGHTS_TERMS_OF_USE.md)
+and record the boolean `commercial` in the Clerk organization's private metadata.
+Set it to `true` for commercial organizations. Only an explicit `false` permits AlphaFold 3.
+A missing or invalid field blocks it. An eligible organization still needs its own approved weights
+and a locally configured runner. Use an updated site and fold-server together.
+
+The site checks Clerk when issuing each one-use, model-specific permit. The server checks the
+signature, organization and permit for submissions, edits and retries. Direct tokens and offline
+CLI submissions lack organization verification. Previously approved jobs retain their admission
+after a restart. Cancel queued work if eligibility changes. Protect the admin secret because
+it signs permits.
+
+### Managing engines
 
 ```sh
 fold-server engines list                 # show which engines are detected
 fold-server engines install              # asks which missing engines to install (needs a terminal)
 fold-server engines install chai1 boltz  # install the named engines without asking
-fold-server engines warmup               # fold a tiny protein with each installed engine so it downloads its weights
+fold-server engines warmup               # fold a tiny protein with each installed managed engine
 fold-server engines warmup boltz --cpu   # the same for named engines, on the CPU
 fold-server engines alphafold3           # print how to set up AlphaFold3 by hand
 ```
@@ -95,31 +119,34 @@ downloads uv (version pinned in `server/src/uv.ts`, checked against its SHA-256)
 fetch a supported Python into `<dataDir>/tools/python`, instead of letting pip build old
 packages from source. Pass `--python <path>` to choose the interpreter yourself. pip's temporary files go in `<dataDir>/engines/.tmp` rather than `/tmp`,
 which is often a small RAM disk with a per-user quota. If one engine fails to install, the
-others still do. Weights are fetched by each engine itself on its first job, into its own
-cache (`~/.boltz`, Chai-1's download folder, `~/.openfold3`, the Hugging Face cache for ESMFold, ...); `fold-server engines warmup`
-runs that first job for you. The Protenix, Chai-1 and OpenFold3 command lines follow their published
+others still do. Managed engines can fetch weights on first use or during warmup. The Protenix, Chai-1 and OpenFold3 command lines follow their published
 documentation but have not been run against every version, so if a job fails, the
 job's error shows the engine's own output.
 
 ## Releases and channels
 
 Changes go into a branch and, after review, a pull request into `main`. Every
-merge to `main` publishes a **nightly** build, a GitHub prerelease numbered
-`<next version>-n<k>`: for example `1.0.0-n1`, `1.0.0-n2` and so on. When `main`
+merge to `main` publishes a **beta**, a GitHub prerelease numbered
+`<next version>-beta.<k>`: for example `1.0.0-beta.1`, `1.0.0-beta.2` and so on. When `main`
 is ready, a pull request from `main` into `prod` publishes the **full** release
-`1.0.0`, and nightlies go on with `1.0.1-n1`. A new major or minor version
+`1.0.0`, and betas go on with `1.0.1-beta.1`. Betas were once called nightly
+builds and numbered `<next version>-n<k>`; the count carries on from those, so
+`1.0.1-n5` is followed by `1.0.1-beta.6`. A new major or minor version
 starts at patch 0. Each release's notes start with
 the description of the pull request it came from, which the site's Settings >
 Fold servers page shows organization admins as the update notice, so write the
 `main` to `prod` description for the people updating.
 
 A server follows one channel. `stable` (the default) gets only full releases;
-`nightly` also gets nightly builds, whichever is newer:
+`beta` also gets betas, whichever is newer:
 
 ```sh
-fold-server update --channel nightly   # switch to nightly builds and install the newest
+fold-server update --channel beta      # switch to betas and install the newest
 fold-server update --channel stable    # go back; installs the newest full release
 ```
+
+A fold-server older than the first beta does not know the name `beta` yet; use
+`--channel nightly` there, which newer versions read as `beta`.
 
 The channel is saved in `config.json`, so a running server keeps following
 it; `start --channel <name>` also sets it. Settings > Fold servers shows the channel.
@@ -158,7 +185,7 @@ still says when an update is out.
 To ship an emergency release, merge the fix with an `emergency-1` or
 `emergency-2` label on its pull request, or with an `Emergency: 1` or
 `Emergency: 2` line in the squash commit message. Into `main`, that makes an
-emergency nightly; to reach stable servers, give the `main` to `prod` pull
+emergency beta; to reach stable servers, give the `main` to `prod` pull
 request the label too. The release workflow then starts the release notes
 with `Emergency update: level <n>.`, which is what servers look for.
 
@@ -177,15 +204,77 @@ admin access token, so treat it like a password. `fold-server token --rotate`
 makes a new one and invalidates old links (add the new link to your
 organization again afterwards).
 
+### Queue limits
+
+The authenticated `/api/info` response reports `maxJobMinutes` (120), `maxQueuedPerOwner` (10)
+and `maxQueued` (100). Use `--max-job-minutes`, `--max-queued-per-owner` and `--max-queued`
+to change them. Limits are positive integers. Runtime is per attempt. On timeout, the
+server aborts the runner, marks the attempt failed and waits for the worker to exit.
+
+Queue caps apply to waiting jobs, including retries. Running jobs do not count against
+waiting slots. Admin-token and local CLI jobs share the unowned bucket. Existing jobs
+survive a restart even if a lower limit is configured. Pass the same queue flags when
+using offline `submit` or `retry`. Set `WORK_KILL_SWITCH=1` before starting the server to
+pause queued work and refuse new jobs. Clear it and restart to resume.
+
+### Data retention
+
+Automatic deletion is off by default. With `--retention-days <n>`, fold-server deletes
+finished jobs (done, failed or cancelled) after the specified number of days, counted from
+when the job finished (or, for older records without a finish time, when it last changed).
+It removes the job record, its structure, its reproducibility bundle and any leftover work
+folder. Queued and running jobs are never removed. The cleanup runs when the server starts
+and then every hour. Choose a period of 1 to 36500 days. The
+authenticated `/api/info` response reports it as `retentionDays`. Export or download any
+bundle you want to keep before it expires (`fold-server export <id>`).
+
+When a job fails, its error message keeps the last few lines of the engine's output so you
+can see why. Only the job's owner and the server's admins can read it, and retention
+deletes it with the job. The server log records only job IDs and statuses, never job
+names, sequences, structures or engine output. `fold-server engines warmup` folds a fixed
+public test protein and prints the engine's output and errors as they come, on purpose, to
+help debug installs and show weight downloads.
+
+### Job screening
+
+Every server requires screening, including personal and offline servers. No provider
+is built in yet. Until one is connected, the server refuses submissions, chain edits
+and retries. Previous environment settings cannot disable screening.
+
+The authenticated `/api/info` response reports `screening` as `required` when no
+provider is configured and `provider` when one is configured. A missing or unavailable
+provider returns HTTP 503. A policy refusal returns HTTP 403. Neither queues work.
+
+Queued jobs need a valid clearance from the active provider. Jobs with missing,
+skipped or mismatched screening records fail before execution. Retry them after a
+provider is available to get a new decision.
+
+fold-server keeps a log of refused jobs in `audit.jsonl` in the data directory. Each entry
+holds only the time, the job kind, the outcome (`refused` or `unavailable`), the provider, who
+asked (a Clerk user ID, a per-user token name, or `cli`), the owner scope and, for edits and
+retries, the job ID. It never holds sequences, job names or the provider's message. Entries
+expire after 30 days by default, or after the configured `--retention-days` period. Admins see the log in
+Settings > Fold servers and can turn it off there; the choice is saved in `config.json`.
+
+### Disk encryption
+
+fold-server does not encrypt its data itself. Sequences, results and tokens sit in plain
+files in the data directory (`jobs.json`, `results/`, `config.json`), which fold-server
+creates with mode `0700` so other local users cannot read them. To protect the data if a
+disk or machine is lost, run fold-server on an encrypted disk: full-disk encryption (LUKS
+on Linux, FileVault on macOS), or point `--data-dir` at an encrypted volume. Encrypt swap
+too, since `--max-memory` lets a large job spill into it, and include the data directory in
+any backup encryption you use.
+
 ### Heartbeat
 
-When it starts and once a day, the server sends one small message to the site
-(`/api/heartbeat`), which passes it on to the site's analytics: a random
-install id kept in `config.json`, the fold-server version, the update channel
-and whether emergency updates are on. It sends nothing else: no hostname,
-jobs, sequences, users or tokens. Start the server with `--no-telemetry` to
-stop it (remembered; `--telemetry` turns it back on), or set
-`FOLD_SERVER_TELEMETRY=0`. See https://genetic-fold-predictor.malcolmjh.com/privacy.
+The heartbeat is off without `FOLD_SERVER_HEARTBEAT_API_KEY`. If the site supports Clerk
+user API keys, use a dedicated key for this site. Never use a Clerk backend secret,
+a Turso credential or the fold-server admin token. The key authenticates requests to
+`/api/heartbeat` at startup and once a day. The site caps the body at 2 KiB and forwards
+only the random install ID, version, update channel and emergency update setting to
+analytics. To disable the heartbeat, remove the key, use `--no-telemetry` (remembered
+until `--telemetry`), or set `FOLD_SERVER_TELEMETRY=0`.
 
 ### Sharing it with an organization
 
@@ -193,13 +282,15 @@ Sign in on the site, create or join an organization, and as an organization
 admin open **Settings > Fold servers** and add the server with a name and its
 link. Everyone in the organization then gets the server automatically without
 pasting anything: the site keeps the token and gives each member a ticket that
-lasts an hour, signed with the server's token. The server records the member's
-name on every job they add. Organization admins get admin tickets, so Settings >
+lasts five minutes, signed with the server's token. The server records the member's
+Clerk user ID and organization for ownership and queue limits. Updated servers also require a one-use
+ticket for each job creation, edit or retry. It expires within 60 seconds and becomes
+invalid on restart. Organization admins get admin tickets, so Settings >
 Fold servers shows them each server's version, installed engines, update notices
 and **Update and restart** button, CPU, RAM and swap use, every job with who
 added it, and the recent log. Members can use the server but not manage it.
 
-You can still paste the link under **Your fold-server** in Settings > Fold servers yourself, with or without an account.
+You can still paste the link under **Your fold-server** in Settings > Fold servers after signing in.
 
 ### Using it from another device
 
@@ -226,7 +317,7 @@ devices. Allow it in the site's permissions.
 | `fold-server link`                     | Print the link again                                              |
 | `fold-server engines list`             | Show detected and missing local folding engines                   |
 | `fold-server engines install [names]`  | Install the named engines into isolated venvs, or ask which       |
-| `fold-server engines warmup [names]`   | Fold a tiny protein with each engine so it downloads its weights  |
+| `fold-server engines warmup [names]`   | Fold a tiny protein with each managed engine  |
 | `fold-server name [<name>]`            | Show or set the display name the printed link carries             |
 | `fold-server jobs`                     | List jobs, status, owner, and confidence metrics in the terminal  |
 | `fold-server submit <file>`            | Queue a `.fasta`/`.fa` or Boltz `.yaml` file (`--model <engine>`) |
@@ -244,11 +335,13 @@ devices. Allow it in the site's permissions.
 | `--port`                 | `8765`                         | Port for the API the site talks to                                                        |
 | `--host`                 | `127.0.0.1`                    | Address for the API                                                                       |
 | `--no-emergency-updates` | off                            | Do not install emergency releases by themselves                                           |
-| `--no-telemetry`         | off                            | Stop the anonymous daily heartbeat; remembered, `--telemetry` turns it back on (see Heartbeat) |
+| `--no-telemetry`         | off                            | Stop the authenticated daily heartbeat; remembered, `--telemetry` turns it back on (see Heartbeat) |
 | `--no-engines`           | off                            | Do not ask about installing engines during `update`                                       |
-| `--channel`              | channel of the running version | `stable` or `nightly`; remembered (see Releases and channels)                             |
+| `--channel`              | channel of the running version | `stable` or `beta` (`nightly` still works); remembered (see Releases and channels)        |
 | `--public-url`           |                                | https URL a tunnel gives the server, used in the link and remembered                      |
 | `--origin`               |                                | Extra site origin allowed by CORS (repeatable)                                            |
+| `--dev`                  | off                            | Also allow browser requests from `http://localhost:3000` (local site development only)    |
+| `--retention-days`       | off                            | Delete finished jobs and their files after this many days (see Data retention)            |
 | `--data-dir`             | `~/.local/share/fold-server`   | Where jobs, results, tokens, and managed engine venvs are kept                            |
 | `--boltz`                | auto (`boltz`)                 | The `boltz` command for Boltz-2 and Boltz-1                                               |
 | `--chai`                 | auto (`chai-lab`)              | The `chai-lab` command for Chai-1                                                         |
@@ -261,11 +354,13 @@ devices. Allow it in the site's permissions.
 | `--gpus`                 |                                | Comma-separated CUDA GPU IDs (e.g. `0,1,2,3`), spawning one worker per GPU                |
 | `--workers`              | `1`                            | Concurrent worker slots when `--gpus` is not specified                                    |
 | `--max-memory`           | `75%`                          | RAM one job may hold before the rest goes to swap (`6G`, `75%`, or `off`). Linux          |
-| `--msa-server`           | off                            | Build MSAs with the public ColabFold server (sends sequences to a third party)            |
-| `--msa-server-url`       |                                | Private self-hosted ColabFold/MMseqs2 MSA server URL (enables MSAs without leaving LAN)   |
+| `--msa-server`           | off                            | Enable server MSA for Boltz and Chai-1. Requires `--msa-server-url`.            |
+| `--msa-server-url`       |                                | Admin-selected HTTP(S) endpoint. Ignored unless `--msa-server` is enabled.   |
 | `--msa-pairing-strategy` |                                | Boltz MSA pairing strategy (`greedy` or `complete`)                                       |
 
-Chains can be protein, DNA, RNA, or ligands (SMILES/CCD with optional Boltz-2 binding affinity, cyclic polymers, PTMs, pocket/bond constraints, custom `.a3m`/`.csv` MSAs, and `.cif`/`.pdb` templates). Without `--msa-server` or `--msa-server-url`, protein chains without a custom MSA run in single-sequence mode.
+Chains can be protein, DNA, RNA, or ligands (SMILES/CCD with optional Boltz-2 binding affinity, cyclic polymers, PTMs, pocket/bond constraints, custom `.a3m`/`.csv` MSAs, and `.cif`/`.pdb` templates). Without `--msa-server`, jobs cannot request server MSA. If an existing service uses that flag alone, remove it or set an explicit `--msa-server-url` before upgrading. Startup now fails without a URL when server MSA is enabled. There is no public fallback.
+
+Only Boltz and Chai-1 adapters pass the configured URL. Other adapters reject explicit server MSA requests and keep remote MSA off for legacy jobs. A job cannot supply its own URL. The API reports `local` for an admin-configured endpoint without disclosing its address. This label does not guarantee the endpoint is on your network. Check the destination and network policy before enabling it.
 
 On Linux, each job runs in its own systemd user scope with its RAM capped at
 `--max-memory`. A job that needs more is not stopped: the memory over the cap is
@@ -305,12 +400,23 @@ client.download_archive(done["id"], "kinase-atp.zip")
 
 ## HTTP API
 
-Every `/api` request needs `Authorization: Bearer <token>` (admin token or a user token created with `fold-server user add`).
+Every `/api` request needs `Authorization: Bearer <token>` (admin token, local user token or organization ticket).
+
+Admins can manage all jobs. Other callers can only list, read, edit, cancel, retry,
+delete or download their own jobs. A missing or inaccessible job returns HTTP 404.
+Organization tickets must match both the Clerk user ID and organization. The display
+name is only a label. Local usernames are separate accounts. Reissuing a local token
+for the same username retains access to that account's jobs.
+
+Upgrade the server to enforce these checks. Records created before ownership scopes
+were stored are admin-only because older records can contain arbitrary display names.
+Local CLI jobs and jobs submitted with the bare admin token are also admin-only.
+Tickets issued before the upgrade remain valid until their original expiry.
 
 | Method   | Path                        | Does                                                                                     |
 | -------- | --------------------------- | ---------------------------------------------------------------------------------------- |
 | `GET`    | `/api/info`                 | Version, installed `engines`, queue size, worker/GPU count, MSA posture, current user    |
-| `GET`    | `/api/jobs`                 | All jobs, newest first (with `model`, live `progress`, `owner`, and confidence `summary`)|
+| `GET`    | `/api/jobs`                 | Accessible jobs, newest first (with `model`, live `progress`, `owner`, and confidence `summary`)|
 | `POST`   | `/api/jobs`                 | Queue `{ name, chains, model?, options?, constraints?, templates? }`                     |
 | `GET`    | `/api/jobs/:id`             | One job                                                                                  |
 | `PATCH`  | `/api/jobs/:id`             | Edit `{ name?, chains?, model?, options?, constraints?, templates? }`; `409` once done   |
@@ -330,9 +436,9 @@ runners, so they never start real folding models.
 To run from a checkout, use `bun src/cli.ts start` (self-update is off there).
 `bun run build` writes `dist/fold-server` for this machine. Releases come from
 `.github/workflows/release.yml`, which builds every platform with the version
-`<major>.<minor>.<n>` on `prod` and `<major>.<minor>.<n>-n<k>` on `main`:
+`<major>.<minor>.<n>` on `prod` and `<major>.<minor>.<n>-beta.<k>` on `main`:
 major and minor from `package.json`, `n` one more than the last full release,
-and `k` one more than the last nightly for that `n` (see `src/release.ts`), so
+and `k` one more than the last beta for that `n` (see `src/release.ts`), so
 versions never skip. After a full release, the workflow points `prod` back at
 the `main` commit it was promoted from (only when their files are identical),
 because squash merges would otherwise make the next promotion conflict. x64

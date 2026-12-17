@@ -9,6 +9,8 @@ import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { describeJob, jobResidues } from "@/utils/fold-server-api";
 
 export function JobsDialog({ p }: { p: Predictor }) {
+	const [deleteError, setDeleteError] = useState(false);
+	if (!p.serverOpen && deleteError) setDeleteError(false);
 	const [tab, setTab] = useState<"server" | "history">("server");
 	const [modalRef, onBackdropClick] = useModal(p.serverOpen, () => p.setServerOpen(false));
 	const { server } = p;
@@ -25,19 +27,19 @@ export function JobsDialog({ p }: { p: Predictor }) {
 			onClick={onBackdropClick}
 			className={`${dialogClass} w-[min(48rem,calc(100vw-2rem))]`}
 		>
-			<div className="flex flex-col max-h-[85vh] p-3 gap-3">
+			<div className="flex flex-col max-h-[85vh] max-md:max-h-[calc(100dvh-1rem)] p-3 gap-3">
 				<div className="flex flex-row justify-between items-center gap-2">
 					<h2 className="text-xl font-bold">Jobs and history</h2>
 					<button
 						onClick={() => p.setServerOpen(false)}
 						aria-label="Close"
-						className="rounded p-1 hover:bg-line/10 cursor-pointer"
+						className="rounded p-1 hover:bg-line/10 cursor-pointer max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center"
 					>
 						<CrossIcon />
 					</button>
 				</div>
 
-				<div className="flex flex-row gap-2 border-b border-line/30 pb-2 text-sm">
+				<div className="flex flex-row flex-wrap gap-2 border-b border-line/30 pb-2 text-sm">
 					<button
 						type="button"
 						onClick={() => setTab("server")}
@@ -50,17 +52,17 @@ export function JobsDialog({ p }: { p: Predictor }) {
 						onClick={() => setTab("history")}
 						className={`${button} ${tab === "history" ? "!bg-line !text-background font-bold" : ""}`}
 					>
-						Cloud runs in this browser ({p.history.length})
+						Earlier runs in this browser ({p.history.length})
 					</button>
 				</div>
 
-				{tab === "server" && (
+				{p.serverOpen && tab === "server" && (
 					<>
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
 								<p className="text-secondary-font-color max-w-md">
-									No fold-server is connected. A fold-server runs jobs that are too big for NVIDIA&apos;s hosted model, or that must
-									stay private, on a computer you control.
+									No fold-server is connected. Every prediction runs on a fold-server, on a computer you or your organization
+									control.
 								</p>
 								<button type="button" className={button} onClick={() => openSettings("fold-servers")}>
 									Connect one in Settings
@@ -98,7 +100,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 						)}
 
 						{server.connection !== null && (
-							<ul className="overflow-y-auto flex flex-col gap-1 pr-1">
+							<ul className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
 								{server.jobs.length === 0 && (
 									<li className="text-secondary-font-color px-2 py-6 text-center">
 										No jobs yet. Queue current chains or start a batch screen.
@@ -111,7 +113,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 												{job.name}
 												{job.owner ? (
 													<span className="ml-2 text-xs font-normal text-secondary-font-color">
-														by {job.owner}
+														by {job.ownerName ?? job.owner}
 													</span>
 												) : null}
 											</span>
@@ -135,18 +137,18 @@ export function JobsDialog({ p }: { p: Predictor }) {
 													Open
 												</button>
 											)}
-											{(job.status === "queued" || job.status === "running") && (
+											{server.info?.supportsCancelAndRetry && (job.status === "queued" || job.status === "running") && (
 												<button onClick={() => p.cancelServerJob(job)} disabled={busy} className={button}>
 													Cancel
 												</button>
 											)}
-											{(job.status === "failed" || job.status === "cancelled") && (
+											{server.info?.supportsCancelAndRetry && (job.status === "failed" || job.status === "cancelled") && (
 												<button onClick={() => p.retryServerJob(job)} disabled={busy} className={button}>
 													Retry
 												</button>
 											)}
 											{job.status !== "done" && job.status !== "running" && (
-												<button onClick={() => p.editJob(job)} disabled={busy || p.loading} className={button}>
+												<button onClick={() => p.editJob(job)} disabled={busy} className={button}>
 													Edit
 												</button>
 											)}
@@ -166,11 +168,14 @@ export function JobsDialog({ p }: { p: Predictor }) {
 					</>
 				)}
 
-				{tab === "history" && (
-					<ul className="overflow-y-auto flex flex-col gap-1 pr-1">
+				{deleteError && tab === "history" && (
+					<p role="alert" className="text-red-400">Could not delete this entry from browser history.</p>
+				)}
+				{p.serverOpen && tab === "history" && (
+					<ul className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
 						{p.history.length === 0 && (
 							<li className="text-secondary-font-color px-2 py-6 text-center">
-								No local browser runs yet. Completed cloud predictions are automatically saved here.
+								No earlier runs are saved in this browser. Finished fold-server jobs stay on the server under Fold-server jobs.
 							</li>
 						)}
 						{p.history.map((rec) => (
@@ -202,7 +207,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 										Align
 									</button>
 								)}
-								<button onClick={() => p.removeHistoryRun(rec.id)} className={button}>
+								<button onClick={() => setDeleteError(!p.removeHistoryRun(rec.id))} className={button}>
 									Delete
 								</button>
 							</li>

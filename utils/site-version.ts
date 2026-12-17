@@ -1,5 +1,5 @@
 /** GitHub API list of recent releases, newest first; every push to `main` gets a release tagged with its commit. */
-export const SITE_RELEASES_API = "https://api.github.com/repos/Mooshay105/genetic-fold-predictor/releases?per_page=100";
+export const SITE_RELEASES_API = "https://api.github.com/repos/Mooshay105/protein-fold-predictor/releases?per_page=100";
 
 /** Prefix of every release tag; the rest of the tag is the version. */
 const TAG_PREFIX = "fold-server-v";
@@ -34,10 +34,10 @@ export function isCommitSha(value: unknown): value is string {
 }
 
 /**
- * Finds the version released from a commit. A full release wins over a nightly one.
+ * Finds the version released from a commit. A full release wins over a beta.
  * @param releases The GitHub release list.
  * @param commit Full commit SHA.
- * @returns The version, such as `0.3.5` or `0.3.5-n2`, or null when no release was built from that commit.
+ * @returns The version, such as `0.3.5` or `0.3.5-beta.2`, or null when no release was built from that commit.
  */
 export function versionForCommit(releases: unknown, commit: string): string | null {
 	if (!Array.isArray(releases) || !isCommitSha(commit)) return null;
@@ -65,7 +65,7 @@ export async function fetchVersionForCommit(commit: string, fetcher: VersionFetc
 	if (!isCommitSha(commit)) return null;
 	try {
 		const response = await fetcher(SITE_RELEASES_API, {
-			headers: { Accept: "application/vnd.github+json", "User-Agent": "genetic-fold-predictor" },
+			headers: { Accept: "application/vnd.github+json", "User-Agent": "protein-fold-predictor" },
 			next: { revalidate: 300 },
 		});
 		if (!response.ok) return null;
