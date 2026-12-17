@@ -402,7 +402,8 @@ export function OrgServersPanel() {
 							<h3 className="font-bold">Hosted predictions preview</h3>
 							<p className={s.muted}>
 								{"message" in current.hostedPlan ? current.hostedPlan.message :
-									`${current.hostedPlan.plan === "pro" ? "Pro" : "Enterprise"} includes ${current.hostedPlan.limit} predictions per rolling seven days for this organization.`}
+									current.hostedPlan.plan === "pro" ? "Pro has a monthly organization fee plus usage charges, with no weekly prediction limit." :
+									`Enterprise includes ${current.hostedPlan.limit} predictions per rolling seven days for this organization.`}
 							</p>
 							<p className={s.muted}>Hosted predictions and checkout are not yet available.</p>
 						</section>

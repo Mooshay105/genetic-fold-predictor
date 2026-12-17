@@ -219,7 +219,7 @@ test("only explicitly non-commercial organizations receive AlphaFold 3 permits",
 });
 
 test("hosted allowances use only the current organization and fail closed", async () => {
-	const { currentHostedPlan, reservePlanSlot } = await import("./hosted-plan");
+	const { currentHostedPlan, reserveEnterpriseSlot } = await import("./hosted-plan");
 	const permit = { orgId: "org_1", permitId: "one" };
 	const reserve = mock(async () => true);
 	session = { userId: null };
@@ -228,24 +228,31 @@ test("hosted allowances use only the current organization and fail closed", asyn
 	expect((await currentHostedPlan()).plan).toBe("select-org");
 	session.orgId = permit.orgId;
 	Object.assign(session, { has: ({ plan }: { plan: string }) => plan === "user:pro" });
-	expect(await reservePlanSlot(permit, reserve)).toMatchObject({ ok: false, message: expect.stringContaining("Choose a plan") });
+	expect(await reserveEnterpriseSlot(permit, reserve)).toMatchObject({ ok: false, message: expect.stringContaining("Choose a plan") });
 	expect((await authorizeJob("s1", crypto.randomUUID())).ok).toBe(true);
 	Object.assign(session, { has: ({ plan }: { plan: string }) => plan === "org:pro" });
-	expect(await reservePlanSlot({ ...permit, orgId: "another" }, reserve)).toMatchObject({ ok: false });
+	expect((await currentHostedPlan()).plan).toBe("none");
+	const active = mock(async (orgId: string) => ({ orgId, active: true }));
+	expect(await currentHostedPlan(active)).toEqual({ plan: "pro", orgId: "org_1" });
+	expect(active).toHaveBeenCalledWith("org_1");
+	expect((await currentHostedPlan(async () => ({ orgId: "another", active: true }))).plan).toBe("unavailable");
+	expect((await currentHostedPlan(async (orgId) => ({ orgId, active: false }))).plan).toBe("none");
+	expect((await currentHostedPlan(async () => { throw new Error("billing down"); })).plan).toBe("unavailable");
+	expect(await reserveEnterpriseSlot(permit, reserve, active)).toMatchObject({ ok: false, message: expect.stringContaining("Metered Pro") });
 	expect(reserve).not.toHaveBeenCalled();
-	expect(await reservePlanSlot(permit, reserve)).toEqual({ ok: true });
-	expect(reserve).toHaveBeenCalledWith(permit, 20);
 	metadata.hostedPlan = "enterprise";
 	for (const value of [undefined, "5", 0, -1, 1.5, Infinity]) {
 		metadata.hostedWeeklyLimit = value;
 		expect((await currentHostedPlan()).plan).toBe("unavailable");
 	}
 	metadata.hostedWeeklyLimit = 72;
+	expect(await reserveEnterpriseSlot({ ...permit, orgId: "another" }, reserve)).toMatchObject({ ok: false });
+	expect(reserve).not.toHaveBeenCalled();
 	expect(await currentHostedPlan()).toEqual({ plan: "enterprise", orgId: "org_1", limit: 72 });
-	expect(await reservePlanSlot(permit, reserve)).toEqual({ ok: true });
+	expect(await reserveEnterpriseSlot(permit, reserve)).toEqual({ ok: true });
 	expect(reserve).toHaveBeenCalledWith(permit, 72);
-	expect(await reservePlanSlot(permit, async () => false)).toMatchObject({ ok: false });
-	expect(await reservePlanSlot(permit, async () => { throw new Error("private"); })).toEqual({
+	expect(await reserveEnterpriseSlot(permit, async () => false)).toMatchObject({ ok: false });
+	expect(await reserveEnterpriseSlot(permit, async () => { throw new Error("private"); })).toEqual({
 		ok: false, message: "We can’t check usage right now. Please try again later or contact support.",
 	});
 	failing = true;
