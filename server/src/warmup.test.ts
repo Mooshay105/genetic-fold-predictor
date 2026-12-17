@@ -18,7 +18,7 @@ describe("warmup", () => {
 			return "data_ok";
 		};
 		const logs: string[] = [];
-		const report = await warmUpEngines(["boltz2", "protenix", "chai1"], runner, (line) => logs.push(line));
+		const report = await warmUpEngines(["alphafold3", "boltz2", "protenix", "chai1"], runner, (line) => logs.push(line));
 		expect(report.ready).toEqual(["boltz2", "chai1"]);
 		expect(report.failed).toEqual([{ engine: "protenix", error: "Protenix exited with code 1. CUDA missing" }]);
 		expect(calls.map((c) => c.id)).toEqual(["warmup-boltz2", "warmup-protenix", "warmup-chai1"]);

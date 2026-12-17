@@ -238,18 +238,16 @@ export function AdvancedDialog({
 							className={inputCls}
 						>
 							<option value="single">Single sequence (fast, private; custom per-chain MSAs still used)</option>
-							<option value="nvidia">NVIDIA BioNeMo MSA Search (fast cloud MMseqs2 via NVIDIA API)</option>
-							<option value="server">MMseqs2 MSA server (ColabFold / local fold-server MSA)</option>
+							<option value="server" disabled={!!p.msaProblem}>MMseqs2 MSA server (the fold-server&apos;s own MSA setting)</option>
 						</select>
 						<span className="text-xs text-secondary-font-color">
-							Note: NVIDIA MSA Search only works for NVIDIA Cloud runs; a fold-server job ignores it and uses the server&apos;s own MSA setting. It sends protein sequences to NVIDIA&apos;s API, and Cloud MMseqs2 sends them to api.colabfold.com. Enable Private / Local-only mode + a self-hosted{" "}
-							<code>fold-server --msa-server-url</code> to keep proprietary sequences on-premise.
+							{p.msaProblem ?? "The fold-server sends sequences to the endpoint its admin configured. Check with the admin before sharing sensitive data."}
 						</span>
 					</label>
 
 					<div className="grid grid-cols-2 gap-3">
 						<label className="flex flex-col gap-1">
-							<span>Recycling steps (1–10; NVIDIA uses at most 6)</span>
+							<span>Recycling steps (1–10)</span>
 							<input
 								type="number"
 								min={1}

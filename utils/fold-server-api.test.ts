@@ -1,12 +1,9 @@
 import { expect, test } from "bun:test";
 import {
-	API_MAX_CHAIN_LENGTH,
-	API_MAX_CHAINS,
 	Job,
 	MAX_JOB_CHAINS,
 	MAX_JOB_NAME_LENGTH,
 	describeJob,
-	exceedsApiLimits,
 	jobResidues,
 	parseServerLink,
 	readChains,
@@ -51,12 +48,6 @@ test("refuses links browsers would block or that lack a token", () => {
 	expect(parseServerLink("not a link").ok).toBe(false);
 });
 
-test("spots chains NVIDIA's API cannot take", () => {
-	expect(exceedsApiLimits([{ sequence: "A".repeat(4096) }])).toBe(false);
-	expect(exceedsApiLimits([{ sequence: "A".repeat(4097) }])).toBe(true);
-	expect(exceedsApiLimits(Array.from({ length: 13 }, () => ({ sequence: "AC" })))).toBe(true);
-});
-
 test("validates chains from a request body", () => {
 	expect(readChains([{ id: "A", type: "protein", sequence: "MGRE", extra: 1 }])).toEqual({
 		ok: true,
@@ -81,11 +72,6 @@ test("accepts IPv6 localhost and strips trailing slashes from the path", () => {
 
 test("builds links with an encoded token in the fragment and no doubled slash", () => {
 	expect(serverLink("http://localhost:8765///", "a b&c")).toBe("http://localhost:8765/#token=a%20b%26c");
-});
-
-test("the API limits sit exactly at NVIDIA's documented maximums", () => {
-	expect(exceedsApiLimits(Array.from({ length: API_MAX_CHAINS }, () => ({ sequence: "A".repeat(API_MAX_CHAIN_LENGTH) })))).toBe(false);
-	expect(exceedsApiLimits([])).toBe(false);
 });
 
 test("describes every job status", () => {
@@ -128,19 +114,34 @@ test("caps chain count and rejects short or malformed chains", () => {
 	expect(readChains([{ id: "A", type: "protein", sequence: "mg" }])).toMatchObject({ ok: false });
 });
 
-test("wantsMsaServer ignores nvidia and falls back to the server default", () => {
-	expect(wantsMsaServer("server", false)).toBe(true);
-	expect(wantsMsaServer("nvidia", false)).toBe(false);
-	expect(wantsMsaServer("nvidia", true)).toBe(true);
+test("wantsMsaServer follows the job, then the server default", () => {
+	expect(wantsMsaServer("server", false)).toBe(false);
+	expect(wantsMsaServer("server", true)).toBe(true);
+	expect(wantsMsaServer(undefined, true, "openfold3")).toBe(false);
+	expect(wantsMsaServer("server", true, "protenix")).toBe(false);
 	expect(wantsMsaServer("single", true)).toBe(false);
 	expect(wantsMsaServer(undefined, true)).toBe(true);
 	expect(wantsMsaServer(undefined, false)).toBe(false);
 });
 
-test("toServerOptions drops nvidia and leaves other options alone", () => {
-	expect(toServerOptions({ msaMode: "nvidia", seed: 3 })).toEqual({ seed: 3 });
+test("workbench submissions require a reported endpoint and a compatible adapter", () => {
+	const remote = { msaMode: "server" as const };
+	for (const mode of [undefined, "none", "public-colabfold"] as const) {
+		expect(() => toServerOptions(remote, "boltz2", mode)).toThrow("disabled");
+	}
+	for (const model of ["protenix", "openfold3", "esmfold", "alphafold3"] as const) {
+		expect(() => toServerOptions(remote, model, "local")).toThrow("unavailable");
+	}
+	for (const model of ["boltz1", "boltz2", "chai1"] as const) {
+		expect(toServerOptions(remote, model, "local")).toBe(remote);
+	}
+});
+
+test("settings without an MSA mode never trigger implicit remote requests", () => {
+	expect(toServerOptions({ seed: 3 }, "boltz2")).toEqual({ msaMode: "single", seed: 3 });
+	expect(toServerOptions({}, "boltz2")).toEqual({ msaMode: "single" });
 	const single = { msaMode: "single" as const };
-	expect(toServerOptions(single)).toBe(single);
+	expect(toServerOptions(single, "boltz2")).toBe(single);
 });
 
 test("links carry an optional server name that the site can fill in", () => {

@@ -144,3 +144,12 @@ test("the admin helpers call the admin API", async () => {
 		"POST /api/admin/update",
 	]);
 });
+
+test("getJobStructure passes provenance from old and current servers through unchanged", async () => {
+	const old = { text: "data_a", format: "cif", provenance: { model: "boltz2", backend: "fold-server", timestamp: "2025-01-01T00:00:00Z", msaMode: "single" } };
+	const current = { ...old, provenance: { ...old.provenance, serverVersion: "0.9.0", modelRevision: "boltz-community/boltz-2@abc", weightsSha256: { "boltz2_conf.ckpt": "f00" } } };
+	for (const body of [old, current]) {
+		stubFetch(() => Response.json(body));
+		expect(await getJobStructure(connection, "a")).toEqual(body as never);
+	}
+});

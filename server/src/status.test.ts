@@ -81,8 +81,8 @@ function setup(overrides: Partial<AdminOptions> = {}, withAdmin = true) {
 	return { call, updates: () => updates };
 }
 
-function ticket(role: "admin" | "user") {
-	return signTicket(TOKEN, { sub: "user_1", name: "Ada", org: "org_1", role, exp: Date.now() / 1000 + 60 });
+function ticket(role: "admin" | "user", instance?: string) {
+	return signTicket(TOKEN, { sub: "user_1", name: "Ada", org: "org_1", role, permit: instance ? { instance, id: "once" } : undefined, exp: Date.now() / 1000 + 60 });
 }
 
 test("admins read the status and start updates", async () => {
@@ -121,7 +121,15 @@ test("tells callers their role and records who added each job", async () => {
 	expect((await call("GET", "/api/info")).body.user).toBeUndefined();
 	expect((await call("GET", "/api/info", ticket("user"))).body).toMatchObject({ role: "user", user: "Ada" });
 	const chains = [{ id: "A", type: "protein", sequence: "MGREEPLNHV" }];
-	expect((await call("POST", "/api/jobs", ticket("user"), { name: "mine", chains })).body.owner).toBe("Ada");
+	const instance = (await call("GET", "/api/info")).body.instanceId;
+	const authorized = ticket("user", instance);
+	const body = { name: "mine", chains };
+	expect((await call("POST", "/api/jobs", ticket("user"), body)).status).toBe(403);
+	expect((await call("POST", "/api/jobs", ticket("admin", "old-instance"), body)).status).toBe(403);
+	const created = await call("POST", "/api/jobs", authorized, body);
+	expect(created.body.owner).toBe("user_1");
+	expect((await call("POST", "/api/jobs", authorized, body)).status).toBe(403);
+	expect((await call("PATCH", "/api/jobs/" + created.body.id, authorized, body)).status).toBe(403);
 	expect((await call("POST", "/api/jobs", TOKEN, { name: "cli", chains })).body.owner).toBeUndefined();
 });
 
@@ -155,4 +163,5 @@ test("summarises jobs for the admin status without their sequences", () => {
 		error: "boom",
 	});
 	expect(JSON.stringify(toStatusJob(job))).not.toContain("MGREE");
+	expect(toStatusJob({ ...job, owner: "user_1", ownerName: "Ada" })).toMatchObject({ owner: "user_1", ownerName: "Ada" });
 });

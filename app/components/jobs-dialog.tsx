@@ -52,7 +52,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 						onClick={() => setTab("history")}
 						className={`${button} ${tab === "history" ? "!bg-line !text-background font-bold" : ""}`}
 					>
-						Cloud runs in this browser ({p.history.length})
+						Earlier runs in this browser ({p.history.length})
 					</button>
 				</div>
 
@@ -61,8 +61,8 @@ export function JobsDialog({ p }: { p: Predictor }) {
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
 								<p className="text-secondary-font-color max-w-md">
-									No fold-server is connected. A fold-server runs jobs that are too big for NVIDIA&apos;s hosted model, or that must
-									stay private, on a computer you control.
+									No fold-server is connected. Every prediction runs on a fold-server, on a computer you or your organization
+									control.
 								</p>
 								<button type="button" className={button} onClick={() => openSettings("fold-servers")}>
 									Connect one in Settings
@@ -113,7 +113,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 												{job.name}
 												{job.owner ? (
 													<span className="ml-2 text-xs font-normal text-secondary-font-color">
-														by {job.owner}
+														by {job.ownerName ?? job.owner}
 													</span>
 												) : null}
 											</span>
@@ -148,7 +148,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 												</button>
 											)}
 											{job.status !== "done" && job.status !== "running" && (
-												<button onClick={() => p.editJob(job)} disabled={busy || p.loading} className={button}>
+												<button onClick={() => p.editJob(job)} disabled={busy} className={button}>
 													Edit
 												</button>
 											)}
@@ -175,7 +175,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 					<ul className="min-h-0 flex-1 overflow-y-auto flex flex-col gap-1 pr-1">
 						{p.history.length === 0 && (
 							<li className="text-secondary-font-color px-2 py-6 text-center">
-								No local browser runs yet. Completed cloud predictions are saved here when browser storage allows.
+								No earlier runs are saved in this browser. Finished fold-server jobs stay on the server under Fold-server jobs.
 							</li>
 						)}
 						{p.history.map((rec) => (

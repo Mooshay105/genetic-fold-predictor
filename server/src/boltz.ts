@@ -13,6 +13,7 @@ import {
 	StructureModel,
 	TemplateInput,
 } from "../../utils/types";
+import { boltzWeightsPins, ensureBoltzWeights } from "./boltz-weights";
 import { npyToMatrix, parseNpz } from "./npz";
 
 /** Full input passed to a runner for one job. */
@@ -40,17 +41,22 @@ export type BoltzRunResult = {
 	yaml?: string;
 	/** Engine CLI version string when detectable. */
 	engineVersion?: string;
+	/** Pinned model weights as `repository@revision`, when known. */
+	modelRevision?: string;
+	/** SHA-256 digests of the verified checkpoint files, by file name. */
+	weightsSha256?: Record<string, string>;
 };
 
 /** How to run the `boltz` command. */
 export type BoltzOptions = {
+	prepareWeights?: typeof ensureBoltzWeights;
 	/** Path or name of the `boltz` executable. */
 	command: string;
 	/** Hardware Boltz runs on. */
 	accelerator: "gpu" | "cpu";
 	/** Whether to build MSAs with an MSA server by default. */
 	msaServer: boolean;
-	/** Optional custom/local MMseqs2 MSA server URL (avoids sending sequences to public ColabFold). */
+	/** Admin-configured endpoint, required when server MSA is enabled. */
 	msaServerUrl?: string;
 	/** MSA pairing strategy for multimers (`greedy` or `complete`). */
 	msaPairingStrategy?: "greedy" | "complete";
@@ -63,12 +69,14 @@ export type BoltzOptions = {
 	 * never fold-server itself.
 	 */
 	memoryLimit?: string;
-	/** Receives Boltz's console output as it arrives, tagged with the job ID. */
-	onOutput?: (id: string, chunk: string) => void;
-	/** Called once Boltz exits, so a partial output line can be flushed. */
-	onExit?: (id: string) => void;
 	/** Milliseconds to wait after SIGTERM before sending SIGKILL on abort. */
 	abortKillMs?: number;
+	/**
+	 * Receives the engine's console output as it arrives, tagged with the job ID. Only
+	 * `fold-server engines warmup` sets it, since it folds a fixed public test protein;
+	 * the job server never does, so user jobs' output stays out of logs.
+	 */
+	onOutput?: (id: string, chunk: string) => void;
 };
 
 /**
@@ -82,8 +90,20 @@ export type Runner = (
 	extra?: Omit<RunnerJobInput, "chains">,
 ) => Promise<string | BoltzRunResult>;
 
-/** Number of trailing Boltz output characters kept for error messages. */
-const LOG_TAIL = 2000;
+/**
+ * Number of trailing engine output characters kept for a failed job's own error message.
+ * The tail is stored only in that job's record and never written to the server log.
+ */
+export const LOG_TAIL = 2000;
+
+/**
+ * Returns the last lines of an engine's captured output for a failed job's error message.
+ * @param log Captured output, already cut to at most `LOG_TAIL` characters.
+ * @returns Up to the last five non-empty lines, joined with newlines.
+ */
+export function outputTail(log: string): string {
+	return log.trim().split(/\r\n|\n|\r/).filter((line) => line.trim() !== "").slice(-5).join("\n");
+}
 
 /** Milliseconds to wait after SIGTERM before escalating to SIGKILL when aborting a job. */
 const ABORT_KILL_MS = 5_000;
@@ -214,13 +234,13 @@ export function parseBoltzProgress(chunk: string): JobProgress | null {
 		const pctMatch = /(\d{1,3})%/.exec(line);
 		const percent = pctMatch ? Math.min(100, Number.parseInt(pctMatch[1], 10)) : undefined;
 		if (lower.includes("msa") || lower.includes("colabfold") || lower.includes("mmseqs")) {
-			latest = { stage: "msa", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+			latest = { stage: "msa", ...(percent !== undefined ? { percent } : {}) };
 		} else if (lower.includes("predict") || lower.includes("diffusion") || lower.includes("recycl")) {
-			latest = { stage: "predicting", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+			latest = { stage: "predicting", ...(percent !== undefined ? { percent } : {}) };
 		} else if (lower.includes("writing") || lower.includes("saving")) {
-			latest = { stage: "writing", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+			latest = { stage: "writing", ...(percent !== undefined ? { percent } : {}) };
 		} else if (lower.includes("checking input") || lower.includes("processing")) {
-			latest = { stage: "processing", ...(percent !== undefined ? { percent } : {}), detail: line.slice(0, 120) };
+			latest = { stage: "processing", ...(percent !== undefined ? { percent } : {}) };
 		}
 	}
 	return latest;
@@ -250,7 +270,7 @@ export function missingBoltzMessage(command: string): string {
 			return `"${command}" exists, but the Python it starts (${interpreter}) does not. This happens when a venv is moved or renamed; recreate the venv where it now lives.`;
 		}
 	}
-	return `Could not find "${command}". Install Boltz with "pip install boltz" or pass --boltz.`;
+	return `Could not find "${command}". Install Boltz with "pip install boltz==2.2.1 torch==2.6.0" or pass --boltz.`;
 }
 
 /**
@@ -344,10 +364,8 @@ export function boltzArgs(
 		args.push("--use_potentials");
 	}
 	if (useMsaServer) {
-		args.push("--use_msa_server");
-		if (options.msaServerUrl) {
-			args.push("--msa_server_url", options.msaServerUrl);
-		}
+		if (!options.msaServerUrl) throw new Error("Server MSA requires an admin-configured URL.");
+		args.push("--use_msa_server", "--msa_server_url", options.msaServerUrl);
 		if (options.msaPairingStrategy) {
 			args.push("--msa_pairing_strategy", options.msaPairingStrategy);
 		}
@@ -361,8 +379,11 @@ export function boltzArgs(
  */
 export function boltzRunner(options: BoltzOptions): Runner {
 	let cachedVersion: string | undefined | null = null;
-	return (id, chains, signal, extra) =>
-		new Promise((resolve, reject) => {
+	return async (id, chains, signal, extra) => {
+		const boltzModel = extra?.model === "boltz1" ? "boltz1" : "boltz2";
+		const cache = await (options.prepareWeights ?? ensureBoltzWeights)(boltzModel, signal);
+		signal.throwIfAborted();
+		return new Promise<BoltzRunResult>((resolve, reject) => {
 			const dir = join(options.workDir, id);
 			rmSync(dir, { recursive: true, force: true });
 			mkdirSync(dir, { recursive: true });
@@ -387,7 +408,6 @@ export function boltzRunner(options: BoltzOptions): Runner {
 
 			const useMsaServer = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
 
-			const boltzModel = extra?.model === "boltz1" ? "boltz1" : "boltz2";
 			const effectiveChains =
 				boltzModel === "boltz1"
 					? chains.map((c) => (c.predictAffinity ? { ...c, predictAffinity: undefined } : c))
@@ -404,7 +424,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 			let log = "";
 			const [program, args] = limitMemory(
 				options.command,
-				boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel),
+				[...boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel), "--cache", cache],
 				options.memoryLimit,
 			);
 			const env = extra?.gpuDevice !== undefined
@@ -450,7 +470,6 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				settled = true;
 				if (forceKill) clearTimeout(forceKill);
 				signal.removeEventListener("abort", kill);
-				options.onExit?.(id);
 				rmSync(dir, { recursive: true, force: true });
 				if (error) reject(error);
 				else resolve(result!);
@@ -476,8 +495,7 @@ export function boltzRunner(options: BoltzOptions): Runner {
 				try {
 					const models = code === 0 ? collectBoltzOutputs(join(dir, "out")) : [];
 					if (models.length === 0) {
-						const tail = log.trim().split(/\r\n|\n|\r/).slice(-5).join("\n");
-						return finish(new Error(`Boltz exited with code ${code}. ${tail}`.trim()));
+						return finish(new Error(`Boltz exited with code ${code}. ${outputTail(log)}`.trim()));
 					}
 					if (cachedVersion === null) {
 						cachedVersion = detectBoltzVersion(options.command);
@@ -490,10 +508,12 @@ export function boltzRunner(options: BoltzOptions): Runner {
 						...(top.confidence ? { confidence: top.confidence } : {}),
 						yaml,
 						...(cachedVersion ? { engineVersion: cachedVersion } : {}),
+						...boltzWeightsPins(boltzModel),
 					});
 				} catch (error) {
 					finish(error instanceof Error ? error : new Error(String(error)));
 				}
 			});
 		});
+	};
 }

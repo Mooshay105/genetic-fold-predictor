@@ -1,7 +1,10 @@
 "use server";
 
 import { randomUUID } from "node:crypto";
-import { auth, clerkClient, currentUser } from "@clerk/nextjs/server";
+import { z } from "zod";
+import { AF3_WARNING, isLocalEngine, type LocalEngine } from "./models";
+import { workAccess } from "./work-access";
+import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { ServerConnection, parseServerLink } from "./fold-server-api";
 import {
 	MAX_ORG_SERVERS,
@@ -14,9 +17,6 @@ import {
 	toOrgServer,
 } from "./org-servers";
 import { TICKET_LIFETIME_SECONDS, signTicket } from "./server-ticket";
-
-/** Clerk's role key for organization admins. */
-const ADMIN_ROLE = "org:admin";
 
 /** The fold servers of the signed-in user's active organization. */
 export type OrgServerList = {
@@ -43,11 +43,6 @@ export type TicketConnection = {
 	admin: boolean;
 };
 
-async function session() {
-	const { userId, orgId, orgRole } = await auth();
-	return { userId, orgId: orgId ?? null, isAdmin: !!orgId && orgRole === ADMIN_ROLE };
-}
-
 async function displayName(): Promise<string> {
 	const user = await currentUser();
 	return user?.fullName || user?.username || user?.primaryEmailAddress?.emailAddress || "member";
@@ -61,17 +56,16 @@ async function loadServers(orgId: string) {
 }
 
 async function saveServers(orgId: string, change: (servers: StoredServer[]) => StoredServer[] | null): Promise<OrgServer[] | null> {
-	const { client, metadata, servers } = await loadServers(orgId);
+	const { client, servers } = await loadServers(orgId);
 	const next = change(servers);
 	if (next === null) return null;
-	await client.organizations.replaceOrganizationMetadata(orgId, {
-		privateMetadata: { ...metadata, [ORG_SERVERS_KEY]: next },
+	await client.organizations.updateOrganizationMetadata(orgId, {
+		privateMetadata: { [ORG_SERVERS_KEY]: next },
 	});
 	return next.map(toOrgServer);
 }
 
-function failure(error: unknown): { ok: false; message: string } {
-	console.error(error);
+function failure(): { ok: false; message: string } {
 	return { ok: false, message: "Could not reach the account service. Try again in a moment." };
 }
 
@@ -81,12 +75,14 @@ function failure(error: unknown): { ok: false; message: string } {
  */
 export async function listOrgServers(): Promise<ActionResult<OrgServerList>> {
 	try {
-		const { userId, orgId, isAdmin } = await session();
-		if (!userId || !orgId) return { ok: true, value: { signedIn: !!userId, orgId, isAdmin: false, servers: [] } };
+		const access = await workAccess();
+		if (!access.ok) return access;
+		const { orgId, isAdmin } = access;
+		if (!orgId) return { ok: true, value: { signedIn: true, orgId, isAdmin: false, servers: [] } };
 		const { servers } = await loadServers(orgId);
 		return { ok: true, value: { signedIn: true, orgId, isAdmin, servers: servers.map(toOrgServer) } };
-	} catch (error) {
-		return failure(error);
+	} catch {
+		return failure();
 	}
 }
 
@@ -97,18 +93,53 @@ export async function listOrgServers(): Promise<ActionResult<OrgServerList>> {
  * @returns The server URL and ticket, or why there is none.
  */
 export async function getServerTicket(serverId: string): Promise<ActionResult<TicketConnection>> {
+	const access = await workAccess();
+	if (!access.ok) return access;
+	return issueTicket(access, serverId);
+}
+
+/**
+ * Reserves one job attempt without receiving inputs or personal server credentials.
+ * @param serverId Organization server ID, omitted for personal connections.
+ * @param instance Server process identifier advertised by updated servers.
+ * @param model Effective engine for a create, edit or retry.
+ * @returns A one-use connection for an organization or null for a personal connection.
+ */
+export async function authorizeJob(serverId?: string, instance?: string, model: LocalEngine = "boltz2"): Promise<ActionResult<ServerConnection | null>> {
+	const access = await workAccess("job");
+	if (!access.ok) return access;
+	if (!isLocalEngine(model)) return { ok: false, message: "Unknown model." };
+	if (model === "alphafold3" && (!serverId || !instance)) return { ok: false, message: AF3_WARNING };
+	if (serverId === undefined) return { ok: true, value: null };
+	if (instance !== undefined && !z.uuid().safeParse(instance).success) {
+		return { ok: false, message: "Invalid fold-server instance." };
+	}
+	const result = await issueTicket(access, serverId, { id: randomUUID(), instance: instance ?? "legacy", model });
+	return result.ok ? { ok: true, value: result.value.connection } : result;
+}
+
+async function issueTicket(
+	{ userId, orgId, isAdmin }: { userId: string; orgId: string | null; isAdmin: boolean },
+	serverId: string,
+	permit?: { id: string; instance: string; model: LocalEngine },
+): Promise<ActionResult<TicketConnection>> {
+	if (!orgId) return { ok: false, message: "Join or pick an organization to use its fold servers." };
 	try {
-		const { userId, orgId, isAdmin } = await session();
-		if (!userId) return { ok: false, message: "Sign in to use your organization's fold servers." };
-		if (!orgId) return { ok: false, message: "Join or pick an organization to use its fold servers." };
-		const { servers } = await loadServers(orgId);
+		const { servers, metadata } = await loadServers(orgId);
+		const commercial = metadata.commercial !== false;
+		if (commercial && permit?.model === "alphafold3") {
+			return {
+				ok: false,
+				message: 'AlphaFold 3 is blocked because your organization is marked as commercial or hasn’t confirmed non-commercial use. If eligible, ask your organization admin to set "commercial": false in the organization’s private metadata in Clerk.',
+			};
+		}
 		const server = servers.find((item) => item.id === serverId);
 		if (!server) return { ok: false, message: "That fold server is no longer in your organization." };
-		const exp = Math.floor(Date.now() / 1000) + TICKET_LIFETIME_SECONDS;
-		const token = signTicket(server.token, { sub: userId, name: await displayName(), org: orgId, role: isAdmin ? "admin" : "user", exp });
+		const exp = Math.floor(Date.now() / 1000) + (permit ? 60 : TICKET_LIFETIME_SECONDS);
+		const token = signTicket(server.token, { sub: userId, name: await displayName(), org: orgId, role: isAdmin ? "admin" : "user", exp, permit, commercial });
 		return { ok: true, value: { connection: { url: server.url, token }, expiresAt: exp * 1000, admin: isAdmin } };
-	} catch (error) {
-		return failure(error);
+	} catch {
+		return failure();
 	}
 }
 
@@ -119,13 +150,15 @@ export async function getServerTicket(serverId: string): Promise<ActionResult<Ti
  * @returns The organization's servers afterwards.
  */
 export async function addOrgServer(name: string, link: string): Promise<ActionResult<OrgServer[]>> {
-	const cleanName = readServerName(name);
-	if (cleanName === null) return { ok: false, message: `Give the server a name of 1 to ${MAX_SERVER_NAME_LENGTH} characters.` };
-	const parsed = parseServerLink(link);
-	if (!parsed.ok) return parsed;
 	try {
-		const { userId, orgId, isAdmin } = await session();
-		if (!userId || !orgId || !isAdmin) return { ok: false, message: "Only organization admins can add fold servers." };
+		const access = await workAccess();
+		if (!access.ok) return access;
+		const { orgId, isAdmin } = access;
+		if (!orgId || !isAdmin) return { ok: false, message: "Only organization admins can add fold servers." };
+		const cleanName = readServerName(name);
+		if (cleanName === null) return { ok: false, message: `Give the server a name of 1 to ${MAX_SERVER_NAME_LENGTH} characters.` };
+		const parsed = parseServerLink(link);
+		if (!parsed.ok) return parsed;
 		const addedBy = await displayName();
 		const servers = await saveServers(orgId, (servers) => {
 			const others = servers.filter((server) => server.url !== parsed.connection.url);
@@ -144,8 +177,8 @@ export async function addOrgServer(name: string, link: string): Promise<ActionRe
 		});
 		if (servers === null) return { ok: false, message: `An organization can have at most ${MAX_ORG_SERVERS} fold servers.` };
 		return { ok: true, value: servers };
-	} catch (error) {
-		return failure(error);
+	} catch {
+		return failure();
 	}
 }
 
@@ -156,11 +189,13 @@ export async function addOrgServer(name: string, link: string): Promise<ActionRe
  */
 export async function removeOrgServer(serverId: string): Promise<ActionResult<OrgServer[]>> {
 	try {
-		const { userId, orgId, isAdmin } = await session();
-		if (!userId || !orgId || !isAdmin) return { ok: false, message: "Only organization admins can remove fold servers." };
+		const access = await workAccess();
+		if (!access.ok) return access;
+		const { orgId, isAdmin } = access;
+		if (!orgId || !isAdmin) return { ok: false, message: "Only organization admins can remove fold servers." };
 		const servers = await saveServers(orgId, (servers) => servers.filter((server) => server.id !== serverId));
 		return { ok: true, value: servers ?? [] };
-	} catch (error) {
-		return failure(error);
+	} catch {
+		return failure();
 	}
 }

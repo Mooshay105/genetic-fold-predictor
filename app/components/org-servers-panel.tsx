@@ -71,6 +71,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 				const ticket = await getServerTicket(server.id).catch(() => null);
 				if (!live) return;
 				if (!ticket?.ok) {
+					setStatus(null);
 					setMessage(ticket?.message ?? "Could not get access to the server.");
 					timer = setTimeout(poll, STATUS_POLL_MS * 6);
 					return;
@@ -202,7 +203,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 											{job.name}
 											{job.error && <div className={`${s.error} text-xs`}>{job.error}</div>}
 										</td>
-										<td className="px-2 py-1">{job.owner ?? <span className={s.muted}>server</span>}</td>
+										<td className="px-2 py-1">{job.ownerName ?? job.owner ?? <span className={s.muted}>server</span>}</td>
 										<td className="px-2 py-1 whitespace-nowrap">{jobLabel(job)}</td>
 										<td className="px-2 py-1">{job.residues}</td>
 										<td className="px-2 py-1 whitespace-nowrap">{since(job.createdAt)}</td>
@@ -350,10 +351,10 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 }
 
 export function OrgServersPanel() {
-	const { isLoaded, isSignedIn, orgId } = useAuth();
+	const { isLoaded, isSignedIn, userId, orgId, orgRole } = useAuth();
 	const [list, setList] = useState<(OrgServerList & { key: string }) | null>(null);
 	const [message, setMessage] = useState("");
-	const key = `${isSignedIn ? "in" : "out"}:${orgId ?? ""}`;
+	const key = JSON.stringify([userId, orgId, orgRole]);
 
 	useEffect(() => {
 		if (!isLoaded || !isSignedIn || !orgId) return;
@@ -371,7 +372,7 @@ export function OrgServersPanel() {
 	const current = list && list.key === key ? list : null;
 
 	const remove = async (server: OrgServer) => {
-		if (!window.confirm(`Remove ${server.name} from this organization? Members lose access to it.`)) return;
+		if (!window.confirm(`Remove ${server.name} from this organization? Members cannot renew access. Existing tickets work until they expire.`)) return;
 		const result = await removeOrgServer(server.id);
 		if (!result.ok) setMessage(result.message);
 		else if (current) setList({ ...current, servers: result.value });

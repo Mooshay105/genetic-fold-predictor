@@ -7,8 +7,53 @@ export const SITE_DESCRIPTION = "Predict and view the 3D structure of proteins, 
 /** Base URL used when no environment variable names one, such as in local development. */
 export const LOCAL_SITE_URL = "http://localhost:3000";
 
-/** Public pages listed in the sitemap, as paths from the site root. */
-export const SITEMAP_PATHS = ["/", "/workbench", "/docs", "/credits", "/privacy"] as const;
+/** Path of the signed-in workbench. It is rendered per request and never indexed. */
+export const APP_PATH = "/app";
+
+/** A public page: rendered once at build time, listed in the sitemap and served with the static Content-Security-Policy. */
+export type PublicPage = {
+	/** Path from the site root. */
+	path: string;
+	/** Page name shown before the site name in the title; none for the home page. */
+	title?: string;
+	/** One or two sentences for search results and link previews. */
+	description: string;
+};
+
+/** Every public page, in sitemap order. */
+export const PUBLIC_PAGES: readonly PublicPage[] = [
+	{ path: "/", description: SITE_DESCRIPTION },
+	{ path: "/docs", title: "Docs", description: "How Protein Fold Predictor works, and how to install, run, update and share your own fold-server." },
+	{ path: "/credits", title: "Credits", description: "The open-source models, libraries and services Protein Fold Predictor is built on." },
+	{ path: "/privacy", title: "Privacy", description: "What Protein Fold Predictor collects, why, and how to change your analytics choice." },
+];
+
+/** Public page paths listed in the sitemap. */
+export const SITEMAP_PATHS = PUBLIC_PAGES.map((page) => page.path);
+
+/** Robots setting for pages search engines should neither index nor follow, such as the workbench. */
+export const NO_INDEX = { index: false, follow: false } as const;
+
+/**
+ * Tells whether a request path is one of the public pages, ignoring one trailing slash.
+ * @param pathname The request path, without query or hash.
+ * @returns True for a public page.
+ */
+export function isPublicPage(pathname: string): boolean {
+	const path = pathname.length > 1 ? pathname.replace(/\/$/, "") : pathname;
+	return PUBLIC_PAGES.some((page) => page.path === path);
+}
+
+/**
+ * Builds a public page's metadata from `PUBLIC_PAGES`.
+ * @param path A path listed in `PUBLIC_PAGES`.
+ * @returns The page's title, description, canonical link and link-preview metadata.
+ */
+export function publicPageMetadata(path: string) {
+	const page = PUBLIC_PAGES.find((item) => item.path === path);
+	if (!page) throw new Error(`${path} is not a public page.`);
+	return pageMetadata(page.path, page.title, page.description);
+}
 
 /** The environment variables the site URL helpers read. */
 export type SiteEnv = {
@@ -99,16 +144,32 @@ export function hostRedirects(env: SiteEnv = process.env): HostRedirect[] {
 }
 
 /**
- * Builds a page's title, canonical link and link-preview metadata.
+ * Builds a page's title, description, canonical link and link-preview metadata.
  * @param path The page's path from the site root, such as `/docs`.
  * @param title The page's name, or undefined for the home page.
+ * @param description The page's description, the site's description by default.
  * @returns Metadata fields for the page; URLs are relative to `metadataBase`.
  */
-export function pageMetadata(path: string, title?: string) {
+export function pageMetadata(path: string, title?: string, description: string = SITE_DESCRIPTION) {
 	const fullTitle = title ? `${title} - ${SITE_NAME}` : SITE_NAME;
 	return {
 		title: fullTitle,
+		description,
 		alternates: { canonical: path },
-		openGraph: { title: fullTitle, description: SITE_DESCRIPTION, url: path, siteName: SITE_NAME, type: "website" as const },
+		openGraph: { title: fullTitle, description, url: path, siteName: SITE_NAME, type: "website" as const },
+	};
+}
+
+/**
+ * Builds the robots.txt rules: crawl the public pages, skip the workbench and the API, and point at the sitemap.
+ * @param env The environment, `process.env` by default.
+ * @returns Rules in the shape `app/robots.ts` returns.
+ */
+export function robotsRules(env: SiteEnv = process.env) {
+	const base = siteUrl(env);
+	return {
+		rules: [{ userAgent: "*", allow: "/", disallow: [APP_PATH, "/workbench", "/api/"] }],
+		sitemap: new URL("/sitemap.xml", base).href,
+		host: base.origin,
 	};
 }

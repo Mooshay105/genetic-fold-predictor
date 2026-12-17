@@ -37,9 +37,9 @@ test("resolveToken accepts tickets signed with the admin token until they expire
 	const now = Date.UTC(2026, 11, 1);
 	const exp = now / 1000 + 60;
 	const member = signTicket(TOKEN, { sub: "user_1", name: "Ada", org: "org_1", role: "user", exp });
-	expect(resolveToken(member, TOKEN, undefined, now)).toEqual({ ok: true, role: "user", user: "Ada", owner: "Ada" });
+	expect(resolveToken(member, TOKEN, undefined, now)).toMatchObject({ ok: true, role: "user", user: "Ada", owner: "user_1" });
 	const admin = signTicket(TOKEN, { sub: "user_2", name: "Grace", org: "org_1", role: "admin", exp });
-	expect(resolveToken(admin, TOKEN, undefined, now)).toEqual({ ok: true, role: "admin", user: "Grace", owner: "Grace" });
+	expect(resolveToken(admin, TOKEN, undefined, now)).toMatchObject({ ok: true, role: "admin", user: "Grace", owner: "user_2" });
 	expect(resolveToken(member, TOKEN, undefined, now + 61_000)).toEqual({ ok: false });
 	expect(resolveToken(member, "another-token-0123456789", undefined, now)).toEqual({ ok: false });
 });

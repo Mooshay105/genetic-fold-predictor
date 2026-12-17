@@ -1,10 +1,11 @@
+import { isLocalEngine, type LocalEngine } from "./models";
 import { createHmac, timingSafeEqual } from "node:crypto";
 
 /** Start of every ticket, so fold-server can tell tickets from plain tokens. */
 export const TICKET_PREFIX = "gfp1.";
 
 /** How long a ticket stays valid, in seconds. */
-export const TICKET_LIFETIME_SECONDS = 60 * 60;
+export const TICKET_LIFETIME_SECONDS = 5 * 60;
 
 /** Longest display name a ticket carries. */
 export const MAX_TICKET_NAME_LENGTH = 80;
@@ -21,6 +22,10 @@ export type TicketClaims = {
 	role: "admin" | "user";
 	/** Expiry, in seconds since the Unix epoch. */
 	exp: number;
+	/** A single job admission bound to a server process. */
+	permit?: { id: string; instance: string; model?: LocalEngine };
+	/** Only an explicit false permits non-commercial-only models. */
+	commercial?: boolean;
 };
 
 function sign(secret: string, payload: string): string {
@@ -70,8 +75,17 @@ export function verifyTicket(secret: string, ticket: string, now = Date.now()): 
 	}
 	if (!claims || typeof claims !== "object") return null;
 	const { sub, name, org, role, exp } = claims;
-	if (typeof sub !== "string" || typeof name !== "string" || typeof org !== "string") return null;
+	if (typeof sub !== "string" || typeof name !== "string" || typeof org !== "string" || !sub.trim() || !org.trim()) return null;
 	if (role !== "admin" && role !== "user") return null;
-	if (typeof exp !== "number" || exp * 1000 <= now) return null;
-	return { sub, name: cleanTicketName(name), org, role, exp };
+	if (typeof exp !== "number" || !Number.isFinite(exp) || exp * 1000 <= now) return null;
+	const policy = typeof claims.commercial === "boolean" ? { commercial: claims.commercial } : {};
+	const permit = claims.permit;
+	if (permit !== undefined) {
+		if (!permit || typeof permit !== "object" || !("id" in permit) || !("instance" in permit)) return null;
+		if (typeof permit.id !== "string" || typeof permit.instance !== "string") return null;
+		const model = "model" in permit ? permit.model : undefined;
+		if (model !== undefined && !isLocalEngine(model)) return null;
+		return { sub, name: cleanTicketName(name), org, role, exp, ...policy, permit: { id: permit.id, instance: permit.instance, model } };
+	}
+	return { sub, name: cleanTicketName(name), org, role, exp, ...policy };
 }

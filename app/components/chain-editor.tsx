@@ -58,7 +58,6 @@ function ChainDetails({
 					<select
 						aria-label={`Ligand ${input.id} format`}
 						value={input.ligandFormat ?? "smiles"}
-						disabled={p.loading}
 						onChange={(e) => p.updateChain(index, { ligandFormat: e.target.value as LigandFormat })}
 						className={control}
 					>
@@ -70,7 +69,6 @@ function ChainDetails({
 					<input
 						type="checkbox"
 						checked={Boolean(input.predictAffinity)}
-						disabled={p.loading}
 						onChange={(e) => p.updateChain(index, { predictAffinity: e.target.checked })}
 						className="accent-line"
 					/>
@@ -91,7 +89,6 @@ function ChainDetails({
 						max={12}
 						aria-label={`Chain ${input.id} copies`}
 						value={input.copies ?? 1}
-						disabled={p.loading}
 						onChange={(e) =>
 							p.updateChain(index, { copies: Math.max(1, Math.min(12, Number(e.target.value) || 1)) })
 						}
@@ -102,7 +99,6 @@ function ChainDetails({
 					<input
 						type="checkbox"
 						checked={Boolean(input.cyclic)}
-						disabled={p.loading}
 						onChange={(e) => p.updateChain(index, { cyclic: e.target.checked })}
 						className="accent-line"
 					/>
@@ -232,7 +228,7 @@ export function ChainList({ p }: { p: Predictor }) {
 					<li key={index} className="flex flex-col gap-1">
 						<div className="flex flex-row gap-1.5 items-center">
 							<span
-								className={`w-7 h-7 shrink-0 rounded-full border border-line flex items-center justify-center font-bold text-sm ${p.loading ? "opacity-40" : ""}`}
+								className="w-7 h-7 shrink-0 rounded-full border border-line flex items-center justify-center font-bold text-sm"
 								title={`Chain ${input.id}`}
 							>
 								{input.id}
@@ -240,20 +236,17 @@ export function ChainList({ p }: { p: Predictor }) {
 							<TypeSelect
 								label={`Chain ${input.id} type`}
 								value={input.type}
-								disabled={p.loading}
 								onChange={(type) => p.updateChain(index, { type })}
 							/>
 							<input
 								aria-label={`Chain ${input.id} sequence`}
 								type="text"
 								value={input.sequence}
-								disabled={p.loading}
 								onChange={(event) => p.updateChain(index, { sequence: event.target.value })}
 								className={`${control} w-full min-w-0 font-mono text-sm ${bad.length > 0 ? "border-red-400" : ""}`}
 							/>
 							<button
 								onClick={() => p.removeChain(index)}
-								disabled={p.loading}
 								aria-label={`Remove chain ${input.id}`}
 								className="rounded-lg p-1 hover:bg-line/10 cursor-pointer disabled:opacity-40 max-md:min-h-10 max-md:min-w-10 inline-flex items-center justify-center"
 							>
@@ -272,7 +265,6 @@ export function ChainList({ p }: { p: Predictor }) {
 							<button
 								type="button"
 								onClick={() => setExpandedChain(isExpanded ? null : index)}
-								disabled={p.loading}
 								aria-expanded={isExpanded}
 								className="underline hover:text-font-color cursor-pointer disabled:opacity-40 max-md:py-2"
 							>

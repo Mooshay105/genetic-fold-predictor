@@ -15,12 +15,12 @@ RUN cd server && bun run build
 FROM nvidia/cuda:12.4.1-runtime-ubuntu22.04
 ENV DEBIAN_FRONTEND=noninteractive
 RUN apt-get update && apt-get install -y --no-install-recommends \
-    python3.12 python3.12-venv python3-pip ca-certificates curl \
+    python3 python3-venv python3-pip ca-certificates curl \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m venv /opt/boltz-env \
     && /opt/boltz-env/bin/pip install --no-cache-dir --upgrade pip \
-    && /opt/boltz-env/bin/pip install --no-cache-dir boltz
+    && /opt/boltz-env/bin/pip install --no-cache-dir boltz==2.2.1 torch==2.6.0
 
 COPY --from=builder /src/server/dist/fold-server /usr/local/bin/fold-server
 RUN chmod +x /usr/local/bin/fold-server

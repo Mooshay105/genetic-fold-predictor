@@ -151,9 +151,7 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 
 			{tab === "pae" && !hasPae && (
 				<p className="text-secondary-font-color">
-					{p.provenance?.backend === "nvidia-cloud"
-						? "NVIDIA's hosted Boltz-2 does not return a PAE matrix, so there is none to show for this job."
-						: "This prediction did not include a PAE matrix."}
+					This prediction did not include a PAE matrix.
 				</p>
 			)}
 
@@ -290,6 +288,24 @@ export function ConfidencePanel({ p }: { p: Predictor }) {
 						<div>
 							<span className="text-secondary-font-color">Engine: </span>
 							{p.provenance.engineVersion}
+						</div>
+					)}
+					{p.provenance?.enginePackage && (
+						<div>
+							<span className="text-secondary-font-color">Package: </span>
+							{p.provenance.enginePackage}
+						</div>
+					)}
+					{p.provenance?.serverVersion && (
+						<div>
+							<span className="text-secondary-font-color">fold-server: </span>
+							{p.provenance.serverVersion}
+						</div>
+					)}
+					{p.provenance?.modelRevision && (
+						<div className="col-span-2 sm:col-span-3 break-all">
+							<span className="text-secondary-font-color">Weights: </span>
+							{p.provenance.modelRevision}
 						</div>
 					)}
 					{p.provenance?.options?.recyclingSteps !== undefined && (

@@ -9,7 +9,7 @@ import { Workbench } from "./workbench";
 import { Experience, readPreferences } from "@/utils/preferences";
 import { Course, EXAMPLE_PROTEIN, TourStep, parseCourse, tourSteps } from "@/utils/tour";
 
-export function App() {
+export function App({ designEnabled }: { designEnabled: boolean }) {
 	const predictor = usePredictor();
 	const { isLoaded, user } = useUser();
 	const { session } = useSession();
@@ -53,7 +53,7 @@ export function App() {
 
 	return (
 		<>
-			<Workbench p={predictor} onAppTour={() => startTour("app")} onLearn={() => setChoosingCourse(true)} />
+			<Workbench p={predictor} designEnabled={designEnabled} onAppTour={() => startTour("app")} onLearn={() => setChoosingCourse(true)} />
 			{needsWelcome && <WelcomeDialog name={user.firstName} onChoose={choose} onClose={() => setWelcomed(user?.id)} />}
 			{choosingCourse && <CourseDialog onChoose={(course) => startTour(course)} onClose={() => setChoosingCourse(false)} />}
 			{tour && (

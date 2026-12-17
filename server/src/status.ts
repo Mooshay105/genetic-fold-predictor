@@ -24,6 +24,8 @@ export type StatusJob = {
 	residues: number;
 	/** Optional owner tag (multi-user mode). */
 	owner?: string;
+	/** Display label separate from the owner ID. */
+	ownerName?: string;
 	/** Live progress stage when running. */
 	progress?: JobProgress;
 	/** Compact confidence summary when done. */
@@ -122,6 +124,7 @@ export function toStatusJob(job: Job): StatusJob {
 		chains: job.chains.length,
 		residues: jobResidues(job),
 		...(job.owner ? { owner: job.owner } : {}),
+		...(job.ownerName ? { ownerName: job.ownerName } : {}),
 		...(job.progress ? { progress: job.progress } : {}),
 		...(job.summary ? { summary: job.summary } : {}),
 		createdAt: job.createdAt,

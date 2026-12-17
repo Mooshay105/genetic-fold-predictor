@@ -39,6 +39,10 @@ test("rejects well-signed tickets with bad claims", () => {
 	expect(verifyTicket(SECRET, make({ ...claims, role: "owner" }), NOW)).toBeNull();
 	expect(verifyTicket(SECRET, make({ ...claims, exp: "soon" }), NOW)).toBeNull();
 	expect(verifyTicket(SECRET, make({ ...claims, sub: 1 }), NOW)).toBeNull();
+	expect(verifyTicket(SECRET, make({ ...claims, sub: " " }), NOW)).toBeNull();
+	expect(verifyTicket(SECRET, make({ ...claims, org: "" }), NOW)).toBeNull();
+	expect(verifyTicket(SECRET, make({ ...claims, commercial: "false" }), NOW)?.commercial).toBeUndefined();
+	expect(verifyTicket(SECRET, make({ ...claims, permit: { id: "p", instance: "s", model: "unknown" } }), NOW)).toBeNull();
 });
 
 test("cleans display names", () => {

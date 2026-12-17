@@ -5,10 +5,12 @@ import Link from "next/link";
 import { useEffect, useState } from "react";
 import { Logo } from "./icons";
 import { MoleculeViewer } from "./molecule-viewer";
+import { SiteFooter } from "./site-footer";
 import { AccountControls } from "./site-header";
 import { button, primaryButton } from "./ui";
-import { Structure } from "@/utils/actions";
+import { Structure } from "@/utils/types";
 import { fetchPdbStructure } from "@/utils/pdb";
+import { APP_PATH } from "@/utils/site-url";
 import { VIEWER_BACKGROUND, ViewerStyle } from "@/utils/viewer-style";
 
 /** How the hero structure is drawn: a rainbow from the first residue to the last, turning slowly. */
@@ -21,12 +23,12 @@ const STEPS = [
 		body: "Paste a sequence or a FASTA file, search UniProt by name, or pull every chain out of a PDB entry.",
 	},
 	{
-		title: "Press Predict",
-		body: "Run Boltz-2 with NVIDIA MSA Search in the cloud, or route jobs to Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 on a fold-server you host.",
+		title: "Queue it on your fold-server",
+		body: "Run Boltz-2, Boltz-1, Chai-1, Protenix v1, OpenFold3, or ESMFold on a fold-server you or your organization host.",
 	},
 	{
-		title: "Inspect or design",
-		body: "Colour by pLDDT, read the PAE map, superpose known PDBs, or generate new backbones and sequences with RFdiffusion, ProteinMPNN, and RFD4-Proteina.",
+		title: "Inspect the result",
+		body: "Colour by pLDDT, read the PAE map, superpose known PDBs, and download every model with its confidence scores.",
 	},
 ];
 
@@ -37,12 +39,8 @@ const FEATURES = [
 		body: "Fold proteins, DNA, RNA and ligands together, with copies, cyclic peptides, modified residues, pocket constraints, and predicted binding affinity.",
 	},
 	{
-		title: "Generative protein design",
-		body: "Design de novo backbones with RFdiffusion, inverse-fold sequences with ProteinMPNN, or generate structures and sequences together with RFD4-Proteina, then fold to validate.",
-	},
-	{
 		title: "Multi-engine fold-server on your GPU",
-		body: "fold-server runs Boltz-2, Boltz-1, Chai-1, Protenix, OpenFold3, ESMFold, and AlphaFold3 on your own machine. It can set up several of them in separate venvs when you ask, and you share it safely across your organization.",
+		body: "fold-server runs Boltz-2, Boltz-1, Chai-1, Protenix v1, OpenFold3, and ESMFold on your own machine. It can set up several of them in separate venvs when you ask, and you share it safely across your organization.",
 	},
 	{
 		title: "Screens and reproducible bundles",
@@ -98,8 +96,8 @@ export function Marketing() {
 						Docs
 					</Link>
 					<AccountControls signedOutSettings={false} />
-					<Link href="/workbench" className={`${primaryButton} hidden sm:inline-flex items-center`}>
-						Try it without an account
+					<Link href={APP_PATH} className={`${primaryButton} hidden sm:inline-flex items-center`}>
+						Open the workbench
 					</Link>
 				</div>
 			</header>
@@ -113,16 +111,16 @@ export function Marketing() {
 							See the shape.
 						</h1>
 						<p className="text-lg sm:text-xl text-secondary-font-color max-w-[34rem]">
-							Fold proteins, DNA, RNA, and ligands with Boltz-2 in the cloud, or with more models on your own fold-server.
-							Design new proteins with RFdiffusion, ProteinMPNN, and RFD4-Proteina. Free to try, no account needed.
+							Fold proteins, DNA, RNA, and ligands with Boltz-2 and other open models on a fold-server you host. Your
+							server admin controls whether sequences go to an alignment service. Sign in to use the workbench.
 						</p>
 						<div className="flex flex-row flex-wrap gap-3">
-							<Link href="/workbench" className={`${primaryButton} text-lg px-5 py-2.5`}>
-								Try it without an account
+							<Link href={APP_PATH} className={`${primaryButton} text-lg px-5 py-2.5`}>
+								Open the workbench
 							</Link>
 							<SignUpButton mode="modal">
 								<button type="button" className={`${button} text-lg px-5 py-2.5`}>
-									Create a free account
+									Create an account
 								</button>
 							</SignUpButton>
 						</div>
@@ -172,35 +170,16 @@ export function Marketing() {
 					<div className="max-w-6xl mx-auto px-4 sm:px-8 py-12 flex flex-col sm:flex-row sm:items-center gap-6">
 						<p className="text-3xl sm:text-4xl font-bold flex-1">Fold something now.</p>
 						<Link
-							href="/workbench"
+							href={APP_PATH}
 							className="self-start sm:self-auto rounded-lg px-5 py-2.5 text-lg font-bold bg-background text-font-color hover:bg-background/85"
 						>
-							Try it without an account
+							Open the workbench
 						</Link>
 					</div>
 				</section>
 			</main>
 
-			<footer className="max-w-6xl w-full mx-auto px-4 sm:px-8 py-6 flex flex-row flex-wrap gap-x-6 gap-y-2 text-secondary-font-color text-sm">
-				<Link href="/docs" className="underline hover:text-font-color">
-					Docs
-				</Link>
-				<Link href="/credits" className="underline hover:text-font-color">
-					Credits
-				</Link>
-				<Link href="/privacy" className="underline hover:text-font-color">
-					Privacy
-				</Link>
-				<a
-					href="https://github.com/Mooshay105/protein-fold-predictor"
-					target="_blank"
-					rel="noreferrer"
-					className="underline hover:text-font-color"
-				>
-					Source code
-				</a>
-				<span>Free software under the GPL 3.0.</span>
-			</footer>
+			<SiteFooter />
 		</div>
 	);
 }

@@ -1,9 +1,9 @@
 import type { Metadata } from "next";
-import { pageMetadata } from "@/utils/site-url";
-import { ConsentChoice } from "../components/analytics";
-import { PageShell } from "../components/page-shell";
+import { publicPageMetadata } from "@/utils/site-url";
+import { ConsentChoice } from "@/app/components/analytics";
+import { PageShell } from "@/app/components/page-shell";
 
-export const metadata: Metadata = pageMetadata("/privacy", "Privacy");
+export const metadata: Metadata = publicPageMetadata("/privacy");
 
 /** Date the policy below last changed. */
 const UPDATED = "2 December 2026";
@@ -78,27 +78,34 @@ export default function Privacy() {
 
 			<Section title="fold-server heartbeat">
 				<p>
-					fold-server, the program you can run on your own computer, sends a short message to this site when it starts and
-					once a day: a random install id, its version, its update channel, and whether emergency updates are on. It sends
-					no hostname, jobs, sequences, users or tokens. The site passes it to PostHog. Turn it off by starting fold-server
+					The optional heartbeat requires a Clerk user API key. At startup and once a day, fold-server
+					authenticates with the site and sends a random installation ID, version, update channel and emergency update
+					setting. Only those four fields go to PostHog. You can disable it
 					with <code>--no-telemetry</code> (it is remembered) or by setting <code>FOLD_SERVER_TELEMETRY=0</code>.
 				</p>
 			</Section>
 
 			<Section title="Accounts (Clerk)">
 				<p>
-					Signing in is optional. If you make an account, Clerk stores your email, name, sign-in details and your
+					The workbench requires sign-in. Clerk stores your email, name, sign-in details and your
 					settings (font, guidance level, analytics choice, organization fold-servers) and sets the cookies it needs to keep
 					you signed in.
 				</p>
 			</Section>
 
+			<Section title="Organization servers">
+				<p>
+					Organization fold-servers receive your Clerk ID and display name.
+				</p>
+			</Section>
+
 			<Section title="Predictions">
 				<p>
-					When you press Predict, your sequences go to NVIDIA&apos;s hosted models and, for alignments, to the ColabFold
-					MSA server, or straight from your browser to a fold-server you chose. UniProt and the RCSB Protein Data Bank are
-					searched from your browser when you use them. We do not keep your sequences or results; your recent runs are kept
-					only in your browser&apos;s local storage.
+					When you queue a job, your sequences go straight from your browser to the fold-server you chose. That server is
+					run by you or your organization, and its admin decides whether it sends sequences to an MSA server to build
+					alignments. UniProt and the RCSB Protein Data Bank are searched from your browser when you use them. This site does
+					not receive or keep your sequences or results; runs saved by earlier versions of the site stay only in your
+					browser&apos;s local storage.
 				</p>
 			</Section>
 

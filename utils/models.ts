@@ -1,6 +1,6 @@
 import { MoleculeType } from "./types";
 
-/** All structure prediction models supported across NVIDIA Cloud and local fold-server. */
+/** All structure prediction models a fold-server can run. */
 export type PredictionModel =
 	| "boltz2"
 	| "boltz1"
@@ -10,17 +10,14 @@ export type PredictionModel =
 	| "esmfold"
 	| "alphafold3";
 
-/** Structure prediction models hosted on NVIDIA's BioNeMo API. */
-export type CloudModel = "boltz2";
-
 /** Local structure prediction engines supported by `fold-server`. */
 export type LocalEngine = "boltz2" | "boltz1" | "chai1" | "protenix" | "openfold3" | "esmfold" | "alphafold3";
 
-/** Protein design models hosted on NVIDIA's BioNeMo API. */
+/** Protein design models, only reachable when the `FEATURE_DESIGN` flag is on. */
 export type DesignModel = "rfdiffusion" | "proteinmpnn" | "rfd4-proteina";
 
-/** Where a structure prediction model can run. */
-export type ModelBackend = "nvidia-cloud" | "fold-server";
+/** Restriction for the locally supplied AlphaFold 3 model parameters and their outputs. */
+export const AF3_WARNING = "AlphaFold 3 is for eligible non-commercial use only. It requires a verified non-commercial organization and separately obtained DeepMind weights.";
 
 /** Capability and display metadata for one structure prediction model. */
 export type ModelSpec = {
@@ -30,24 +27,19 @@ export type ModelSpec = {
 	label: string;
 	/** Short summary of what the model handles. */
 	description: string;
-	/** Backends capable of running this model. */
-	backends: readonly ModelBackend[];
 	/** Molecule types accepted by the model. */
 	supportedMolecules: readonly MoleculeType[];
 	/** Maximum number of total chain copies allowed, if restricted. */
 	maxChains?: number;
 	/** Minimum number of total chain copies required, if restricted. */
 	minChains?: number;
-	/** Maximum residue length per chain on NVIDIA Cloud, if stricter than default. */
+	/** Maximum residue length per chain, if restricted. */
 	maxResidues?: number;
 	/** Whether the model can take external MSAs. */
 	supportsMsa: boolean;
 	/** Default output structure file format. */
 	defaultFormat: "cif" | "pdb";
 };
-
-/** Ordered list of all cloud structure prediction models. */
-export const CLOUD_MODELS: readonly CloudModel[] = ["boltz2"];
 
 /** Ordered list of all local `fold-server` prediction engines. */
 export const LOCAL_ENGINES: readonly LocalEngine[] = [
@@ -77,7 +69,6 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 		id: "boltz2",
 		label: "Boltz-2",
 		description: "Proteins, DNA, RNA, ligands, constraints, and binding affinity.",
-		backends: ["nvidia-cloud", "fold-server"],
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "cif",
@@ -86,7 +77,6 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 		id: "openfold3",
 		label: "OpenFold3",
 		description: "Open AlphaFold3-style biomolecular complex prediction on your local fold-server.",
-		backends: ["fold-server"],
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "pdb",
@@ -95,7 +85,6 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 		id: "boltz1",
 		label: "Boltz-1",
 		description: "Original Boltz complex folding on your local fold-server.",
-		backends: ["fold-server"],
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "cif",
@@ -104,16 +93,14 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 		id: "chai1",
 		label: "Chai-1",
 		description: "Apache 2.0 multi-modal folding for proteins, nucleic acids, and ligands.",
-		backends: ["fold-server"],
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "cif",
 	},
 	protenix: {
 		id: "protenix",
-		label: "Protenix",
-		description: "ByteDance open AlphaFold3 reproduction on your local fold-server.",
-		backends: ["fold-server"],
+		label: "Protenix v1",
+		description: "Protenix v1 only. The v2 weights have separate terms and are not supported.",
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "cif",
@@ -122,7 +109,6 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 		id: "esmfold",
 		label: "ESMFold",
 		description: "Fast language-model protein folding with no MSA required.",
-		backends: ["fold-server"],
 		supportedMolecules: ["protein"],
 		supportsMsa: false,
 		defaultFormat: "pdb",
@@ -130,8 +116,7 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 	alphafold3: {
 		id: "alphafold3",
 		label: "AlphaFold3",
-		description: "Local AlphaFold3 runner (requires your own DeepMind weights).",
-		backends: ["fold-server"],
+		description: AF3_WARNING,
 		supportedMolecules: ["protein", "dna", "rna", "ligand"],
 		supportsMsa: true,
 		defaultFormat: "cif",
@@ -149,7 +134,7 @@ export const MODEL_LABELS: Record<PredictionModel, string> = {
 	alphafold3: MODEL_CATALOG.alphafold3.label,
 };
 
-/** Display labels for NVIDIA hosted protein design models. */
+/** Display labels for the protein design models. */
 export const DESIGN_MODEL_LABELS: Record<DesignModel, string> = {
 	rfdiffusion: "RFdiffusion",
 	proteinmpnn: "ProteinMPNN",
@@ -157,7 +142,6 @@ export const DESIGN_MODEL_LABELS: Record<DesignModel, string> = {
 };
 
 const PREDICTION_MODEL_SET = new Set<string>(ALL_PREDICTION_MODELS);
-const CLOUD_MODEL_SET = new Set<string>(CLOUD_MODELS);
 const LOCAL_ENGINE_SET = new Set<string>(LOCAL_ENGINES);
 
 /**
@@ -167,15 +151,6 @@ const LOCAL_ENGINE_SET = new Set<string>(LOCAL_ENGINES);
  */
 export function isPredictionModel(value: unknown): value is PredictionModel {
 	return typeof value === "string" && PREDICTION_MODEL_SET.has(value);
-}
-
-/**
- * Checks whether a prediction model is available on NVIDIA's hosted BioNeMo API.
- * @param value Candidate value.
- * @returns True when `value` is a `CloudModel`.
- */
-export function isCloudModel(value: unknown): value is CloudModel {
-	return typeof value === "string" && CLOUD_MODEL_SET.has(value);
 }
 
 /**
