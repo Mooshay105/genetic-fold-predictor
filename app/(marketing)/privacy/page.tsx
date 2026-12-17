@@ -2,11 +2,12 @@ import type { Metadata } from "next";
 import { publicPageMetadata } from "@/utils/site-url";
 import { ConsentChoice } from "@/app/components/analytics";
 import { PageShell } from "@/app/components/page-shell";
+import { DraftNotice } from "@/app/components/prose";
 
 export const metadata: Metadata = publicPageMetadata("/privacy");
 
 /** Date the policy below last changed. */
-const UPDATED = "2 December 2026";
+const UPDATED = "17 December 2026";
 
 /** Where people can reach the person who runs the site. */
 const CONTACT_EMAIL = "malcolm@malcolmjh.com";
@@ -26,6 +27,7 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 export default function Privacy() {
 	return (
 		<PageShell>
+			<DraftNotice />
 			<div className="flex flex-col gap-3 pb-6 border-b-2 border-line">
 				<h1 className="text-4xl sm:text-5xl font-bold">Privacy</h1>
 				<p className="text-lg text-secondary-font-color max-w-[40rem]">
@@ -96,6 +98,15 @@ export default function Privacy() {
 			<Section title="Organization servers">
 				<p>
 					Organization fold-servers receive your Clerk ID and display name.
+				</p>
+			</Section>
+
+			<Section title="Biosecurity screening">
+				<p>
+					Before a fold-server queues a job, it screens the job&apos;s sequences. When a job is refused, the fold-server logs the
+					time, your Clerk ID or user name, the screening provider and the outcome, never the sequences. The log stays on that
+					fold-server, is deleted after the server&apos;s retention period (30 days by default), and its organization admins can
+					turn it off.
 				</p>
 			</Section>
 

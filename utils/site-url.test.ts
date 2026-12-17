@@ -67,7 +67,7 @@ test("builds titles, canonical paths and link previews", () => {
 });
 
 test("lists public pages for the sitemap and the static policy, never the workbench", () => {
-	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/credits", "/privacy"]);
+	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/security", "/credits", "/licences", "/privacy", "/terms", "/acceptable-use"]);
 	expect(new Set(SITEMAP_PATHS).size).toBe(SITEMAP_PATHS.length);
 	for (const page of PUBLIC_PAGES) expect(page.description.length).toBeGreaterThan(10);
 	expect(isPublicPage("/")).toBe(true);
@@ -80,10 +80,10 @@ test("lists public pages for the sitemap and the static policy, never the workbe
 });
 
 test("publicPageMetadata uses each page's own description and rejects unknown paths", () => {
-	expect(publicPageMetadata("/privacy")).toMatchObject({
-		title: "Privacy - Protein Fold Predictor",
-		description: PUBLIC_PAGES.find((page) => page.path === "/privacy")?.description,
-		alternates: { canonical: "/privacy" },
+	expect(publicPageMetadata("/security")).toMatchObject({
+		title: "Security - Protein Fold Predictor",
+		description: PUBLIC_PAGES.find((page) => page.path === "/security")?.description,
+		alternates: { canonical: "/security" },
 	});
 	expect(publicPageMetadata("/").title).toBe("Protein Fold Predictor");
 	expect(() => publicPageMetadata("/nope")).toThrow("not a public page");
