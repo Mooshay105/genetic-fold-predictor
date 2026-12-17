@@ -185,8 +185,15 @@ never authorize work.
 
 ### Site-side design actions
 
-Design remains hidden. No design provider is connected. Require verified screening
-of both inputs and outputs before enabling design.
+Design remains hidden. With the feature flag enabled, valid requests still return
+503 because the site lacks verified input coverage and a provider. Both stages
+require a server-derived set of unique non-empty chain records matching the
+expected count. The guard records only refusal metadata. Policy refusals return
+403 and incomplete reviews return 503.
+
+Before enabling design, connect a vetted source of complete coverage for each input
+and output, enforce the output guard before returning any data, and review the log
+destination and retention. No design engine or output path is connected yet.
 
 ## 3. Privacy
 

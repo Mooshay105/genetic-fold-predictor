@@ -1,16 +1,18 @@
 "use server";
 
+import { reviewDesign } from "./design-screening";
 import { workAccess } from "./work-access";
 import { DesignedSequence } from "./bio-formats";
 import { MAX_DESIGN_INPUT_CHARS, isDesignEnabled } from "./features";
 
 const DESIGN_DISABLED = { ok: false, status: 404, message: "Protein design is not available on this site." } as const;
 
-const NO_DESIGN_PROVIDER = {
-	ok: false,
-	status: 501,
-	message: "No protein design provider is configured on this site.",
-} as const;
+async function screenDesign(userId: string) {
+	return (await reviewDesign(
+		{ stage: "input", requester: userId },
+		{ record: (entry) => console.warn(JSON.stringify(entry)) },
+	)) ?? DESIGN_DISABLED;
+}
 
 /** Input parameters for an RFdiffusion backbone design request. */
 export type RfdiffusionRequest = {
@@ -145,7 +147,7 @@ export async function runRfdiffusion(request: RfdiffusionRequest): Promise<Rfdif
 	if ((request.inputPdb?.length ?? 0) > MAX_DESIGN_INPUT_CHARS) {
 		return { ok: false, status: 400, message: "The input PDB is too large to send." };
 	}
-	return NO_DESIGN_PROVIDER;
+	return screenDesign(access.userId);
 }
 
 /**
@@ -176,7 +178,7 @@ export async function runProteinMpnn(request: ProteinMpnnRequest): Promise<Prote
 	if (!Number.isFinite(temp) || temp < 0.01 || temp > 1.0) {
 		return { ok: false, status: 400, message: "samplingTemp must be a number from 0.01 to 1.0." };
 	}
-	return NO_DESIGN_PROVIDER;
+	return screenDesign(access.userId);
 }
 
 /**
@@ -206,5 +208,5 @@ export async function runRfd4Proteina(request: Rfd4ProteinaRequest): Promise<Rfd
 	if (!Number.isInteger(replicates) || replicates < 1 || replicates > 8) {
 		return { ok: false, status: 400, message: "numReplicates must be an integer from 1 to 8." };
 	}
-	return NO_DESIGN_PROVIDER;
+	return screenDesign(access.userId);
 }
