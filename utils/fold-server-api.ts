@@ -70,7 +70,7 @@ export type JobSummary = {
 /** A prediction job held by a fold server. */
 /** Record of the biosecurity screen that cleared a job. */
 export type JobScreening = {
-	/** Provider that cleared it, or `unscreened` when the operator turned screening off. */
+	/** Provider that cleared the job. Legacy records may lack a valid clearance. */
 	provider: string;
 	/** The provider's reference for the check. */
 	reference?: string;
@@ -177,7 +177,7 @@ export type ServerInfo = {
 	/** Random identifier for the running process that consumes job permits. */
 	instanceId?: string;
 	retentionDays?: number;
-	/** Biosecurity screening: `provider`, `unscreened` (turned off by the operator) or `required` (no provider, jobs refused). Missing on older servers. */
+	/** Current servers report `provider` or `required`. Older servers may omit the field or report `unscreened`. */
 	screening?: "provider" | "unscreened" | "required";
 	/** Whether this connection carries an explicit non-commercial classification. */
 	allowAlphaFold3?: boolean;

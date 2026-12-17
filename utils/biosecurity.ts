@@ -25,7 +25,7 @@ export type ScreeningRequest = {
 export type ScreeningDecision =
 	| {
 			allowed: true;
-			/** Provider that cleared the job, or `unscreened` when the operator turned screening off. */
+			/** Provider that cleared the job. */
 			provider: string;
 			/** The provider's reference for this check, kept with the job for audits. */
 			reference?: string;
@@ -54,44 +54,23 @@ export type ScreeningPolicy = {
 	provider?: ScreeningProvider;
 	/** Optional shorter deadline for the provider, in milliseconds. */
 	timeoutMs?: number;
-	/** Queue jobs without screening when no provider is configured. Off by default, so jobs are refused. */
-	allowUnscreened?: boolean;
 };
 
-/** Provider name recorded when the operator turned screening off. */
-export const UNSCREENED = "unscreened";
+/**
+ * Checks that a provider name can identify a real clearance.
+ * @param name Provider name from the screening policy.
+ * @returns False for missing names and the legacy marker for skipped screening.
+ */
+export function validScreeningProviderName(name: string | undefined): name is string {
+	return !!name?.trim() && name.trim().toLowerCase() !== "unscreened";
+}
 
 /** Message for a job refused because no screening provider is configured. */
 export const NO_SCREENING_PROVIDER =
-	"This job was not queued: no biosecurity screening provider is configured. Ask the operator to configure one, or to turn screening off explicitly.";
+	"This server needs a biosecurity screening provider before it can accept jobs. Contact the server operator.";
 
 /** Message for a job refused because the provider failed to answer. */
 export const SCREENING_FAILED = "This job was not queued: the biosecurity screen could not be completed. Try again later.";
-
-/**
- * Reads an opt-out flag such as `FOLD_SERVER_ALLOW_UNSCREENED`.
- * @param value The environment variable's value.
- * @returns True only for `1`, `true` or `yes` (any case).
- */
-export function parseAllowUnscreened(value: string | undefined): boolean {
-	return /^(?:1|true|yes)$/i.test(value?.trim() ?? "");
-}
-
-/** Message for a hosted server started with screening turned off. */
-export const HOSTED_MUST_SCREEN =
-	"FOLD_SERVER_ALLOW_UNSCREENED cannot be used together with FOLD_SERVER_HOSTED: servers hosted for customers must always screen jobs.";
-
-/**
- * Reads fold-server's screening settings from the environment. Servers hosted for customers
- * (`FOLD_SERVER_HOSTED`) may never turn screening off; personal and offline servers may, with a notice.
- * @param env The environment, `process.env` by default.
- * @returns The policy, or an error when the settings conflict.
- */
-export function serverScreeningPolicy(env: Record<string, string | undefined> = process.env): { ok: true; policy: ScreeningPolicy } | { ok: false; message: string } {
-	const allowUnscreened = parseAllowUnscreened(env.FOLD_SERVER_ALLOW_UNSCREENED);
-	if (allowUnscreened && parseAllowUnscreened(env.FOLD_SERVER_HOSTED)) return { ok: false, message: HOSTED_MUST_SCREEN };
-	return { ok: true, policy: { allowUnscreened } };
-}
 
 /**
  * Picks the sequences to screen from a job's chains, skipping ligands and empty sequences.
@@ -109,25 +88,23 @@ export function screeningSequences(chains: readonly { id: string; type: string; 
 /**
  * Describes a policy for `/api/info` and startup logs.
  * @param policy The screening policy.
- * @returns `provider` when one is configured, `unscreened` when screening is turned off, otherwise `required` (jobs are refused).
+ * @returns `provider` for a configured screener or `required` when jobs must be refused.
  */
-export function screeningMode(policy: ScreeningPolicy): "provider" | "unscreened" | "required" {
-	if (policy.provider) return "provider";
-	return policy.allowUnscreened ? "unscreened" : "required";
+export function screeningMode(policy: ScreeningPolicy): "provider" | "required" {
+	return validScreeningProviderName(policy.provider?.name) ? "provider" : "required";
 }
 
 /**
- * Screens a job before it is queued. Fails closed: without a provider the job is refused unless
- * the policy allows unscreened jobs, and a provider that throws or answers badly refuses it too.
+ * Requires an explicit clearance from the configured provider before queueing work.
  * @param request The job's kind, sequences and requester.
- * @param policy The provider and opt-out flag.
+ * @param policy The screening provider and optional deadline.
  * @returns The decision; queue the job only when `allowed` is true.
  */
 export async function screenJob(request: ScreeningRequest, policy: ScreeningPolicy): Promise<ScreeningDecision> {
 	const { provider } = policy;
-	if (!provider) return policy.allowUnscreened ? { allowed: true, provider: UNSCREENED } : { allowed: false, reason: NO_SCREENING_PROVIDER };
+	if (!provider) return { allowed: false, reason: NO_SCREENING_PROVIDER, unavailable: true };
 	const unavailable = { allowed: false, reason: SCREENING_FAILED, provider: provider.name, unavailable: true } as const;
-	if (!provider.name.trim() || provider.name === UNSCREENED || !request.sequences.length ||
+	if (!validScreeningProviderName(provider.name) || !request.sequences.length ||
 		request.sequences.some((chain) => !chain.sequence.trim())) return unavailable;
 	const controller = new AbortController();
 	const timeout = Math.min(policy.timeoutMs ?? 45_000, 45_000);
