@@ -8,6 +8,7 @@ import {
 	screenJob,
 	screeningMode,
 	screeningSequences,
+	siteScreeningAvailable,
 } from "./biosecurity";
 
 const request: ScreeningRequest = { kind: "fold", sequences: [{ id: "A", type: "protein", sequence: "MKTAYIAK" }], requester: "user_1" };
@@ -106,4 +107,16 @@ test("cancellation cannot be converted into a late pass and provider errors stay
 		const decision = await screenJob(request, { provider: service, timeoutMs: 5 });
 		expect(decision).toEqual({ allowed: false, provider: "test", reason: SCREENING_FAILED, unavailable: true });
 	}
+});
+
+test("siteScreeningAvailable needs the exact switch value", () => {
+	expect(siteScreeningAvailable("1")).toBe(true);
+	for (const value of [undefined, "", "0", "true", " 1"]) expect(siteScreeningAvailable(value)).toBe(false);
+});
+
+test("background screening allows a provider longer than the 45-second foreground limit", async () => {
+	const provider = { name: "slow", screen: () => new Promise<{ allowed: true; provider: string }>((resolve) => setTimeout(() => resolve({ allowed: true, provider: "slow" }), 20)) };
+	const sequences = [{ id: "A", type: "dna" as const, sequence: "ACGT" }];
+	expect(await screenJob({ kind: "fold", sequences }, { provider, background: true, timeoutMs: 1000 })).toMatchObject({ allowed: true });
+	expect(await screenJob({ kind: "fold", sequences }, { provider, background: true, timeoutMs: 5 })).toMatchObject({ allowed: false, unavailable: true });
 });

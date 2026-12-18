@@ -138,7 +138,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 													Open
 												</button>
 											)}
-											{server.info?.supportsCancelAndRetry && (job.status === "queued" || job.status === "running") && (
+											{server.info?.supportsCancelAndRetry && (job.status === "screening" || job.status === "queued" || job.status === "running") && (
 												<button onClick={() => p.cancelServerJob(job)} disabled={busy} className={button}>
 													Cancel
 												</button>

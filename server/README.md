@@ -237,9 +237,17 @@ help debug installs and show weight downloads.
 
 ### Job screening
 
-Every server requires screening, including personal and offline servers. No provider
-is built in yet. Until one is connected, the server refuses submissions, chain edits
-and retries. Previous environment settings cannot disable screening.
+Every server requires screening, including personal and offline servers. Until a
+provider is connected, the server refuses submissions, chain edits and retries.
+Previous environment settings cannot disable screening.
+
+The local [IBBIS commec](https://github.com/ibbis-bio/common-mechanism) screener is
+built in but off: install commec and its reference databases yourself, then start the
+server with `--commec-databases <dir>` (plus `--commec <cmd>` if `commec` is not on the
+path, and `--commec-threads <n>`). commec takes minutes, so jobs wait in a `screening`
+status and join the queue once cleared. commec cannot screen protein yet, so protein
+and RNA jobs fail as "screening unavailable" until a commec release adds it; DNA
+chains must be at least 42 bases. See `docs/biosecurity-screening.md`.
 
 The authenticated `/api/info` response reports `screening` as `required` when no
 provider is configured and `provider` when one is configured. A missing or unavailable

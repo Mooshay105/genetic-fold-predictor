@@ -53,7 +53,7 @@ export type JobChain = {
 };
 
 /** Where a job is in its life. */
-export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+export type JobStatus = "screening" | "queued" | "running" | "done" | "failed" | "cancelled";
 
 /** Compact metrics cached on a completed job so listings and CSV exports don't need to read full structures. */
 export type JobSummary = {
@@ -646,6 +646,7 @@ export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/protein-fold-pred
  * @returns A short status line.
  */
 export function describeJob(job: Job): string {
+	if (job.status === "screening") return "Biosecurity screening...";
 	if (job.status === "queued") {
 		const place = (job.position ?? 0) + 1;
 		return place === 1 ? "Queued, next up" : `Queued, #${place} in line`;

@@ -63,6 +63,8 @@ export type HandlerOptions = {
 	screening?: ScreeningPolicy;
 	/** Log of refused jobs (metadata only), shown and toggled through the admin API. */
 	audit?: AuditLog;
+	/** Background screener woken when a job enters the `screening` status. */
+	screener?: { wake(): void };
 };
 
 class HttpError extends Error {
@@ -101,6 +103,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 
 	const instanceId = randomUUID();
 	const consumed = new Map<string, number>();
+	const background = options.screening?.background === true && !!options.screening.provider;
 
 	function admit(
 		identity: TokenIdentity & { ok: true },
@@ -263,10 +266,10 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const ownership = identity.owner
 				? { owner: identity.owner, ownerScope, ...(identity.ticket ? { ownerName: identity.ticket.name } : {}) }
 				: {};
-			const screening = await screen(chains.chains, identity);
+			const screening = background ? undefined : await screen(chains.chains, identity);
 			admit(identity, ownership, jobModel.model ?? "boltz2");
 			const job = store.create(name, chains.chains, {
-				screening,
+				...(screening ? { screening } : { status: "screening" as const }),
 				...(jobModel.model ? { model: jobModel.model } : {}),
 				options: jobOptions.options,
 				constraints: constraints.constraints,
@@ -275,6 +278,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				...(jobModel.model === "alphafold3" ? { af3Approval: ownerScope } : {}),
 			});
 			queue.wake();
+			options.screener?.wake();
 			return json(201, findJob(job.id));
 		}
 
@@ -328,11 +332,14 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				patch.options !== undefined ||
 				patch.constraints !== undefined ||
 				patch.templates !== undefined;
-			const requeue = job.status !== "queued" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
-			if (patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening)) {
+			const requeue = job.status !== "queued" && job.status !== "screening" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
+			const rescreen = patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening);
+			if (rescreen && background) patch.screening = undefined;
+			else if (rescreen) {
 				patch.screening = await screen(nextChains, identity, job.id);
 				checkScreenedJob(job);
 			}
+			const nextStatus = rescreen && background ? "screening" : "queued";
 			admit(identity, job, nextModel, !requeue);
 			patch.af3Approval = nextModel === "alphafold3" ? job.ownerScope : undefined;
 			if (requeue) {
@@ -344,7 +351,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 					if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
 					store.update(id, {
 						...patch,
-						status: "queued",
+						status: nextStatus,
 						startedAt: undefined,
 						finishedAt: undefined,
 						error: undefined,
@@ -354,9 +361,10 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 					store.releaseRequeue(id);
 				}
 			} else {
-				store.update(id, patch);
+				store.update(id, rescreen ? { ...patch, status: nextStatus } : patch);
 			}
 			queue.wake();
+			options.screener?.wake();
 			return json(200, findJob(id));
 		}
 		if (path.length === 2 && method === "DELETE") {
@@ -383,22 +391,23 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		if (path.length === 3 && path[2] === "retry" && method === "POST") {
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
-			if (job.status === "running" || job.status === "queued") return json(200, job);
+			if (job.status === "running" || job.status === "queued" || job.status === "screening") return json(200, job);
 			if (queue.isRunning(id)) throw new HttpError(409, "the previous attempt is stopping");
 			checkMsa(job.model ?? "boltz2", job.options);
-			const screening = await screen(job.chains, identity, job.id);
-			checkScreenedJob(job);
+			const screening = background ? undefined : await screen(job.chains, identity, job.id);
+			if (!background) checkScreenedJob(job);
 			admit(identity, job, job.model ?? "boltz2");
 			store.update(id, {
 				screening,
 				af3Approval: job.model === "alphafold3" ? job.ownerScope : undefined,
-				status: "queued",
+				status: background ? "screening" : "queued",
 				startedAt: undefined,
 				finishedAt: undefined,
 				error: undefined,
 				progress: undefined,
 			});
 			queue.wake();
+			options.screener?.wake();
 			return json(200, findJob(id));
 		}
 		if (path.length === 3 && path[2] === "structure" && method === "GET") {
