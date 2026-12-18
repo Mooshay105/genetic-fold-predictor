@@ -8,6 +8,7 @@ export type MockClerkSession = {
 /** Mutable state backing the shared `@clerk/nextjs/server` test mock. */
 export const clerkMockState = {
 	session: { userId: null, orgId: null, orgRole: null } as MockClerkSession,
+	membership: undefined as MockClerkSession | null | undefined,
 	metadata: {} as Record<string, unknown>,
 	writes: [] as { orgId: string; privateMetadata: Record<string, unknown> }[],
 	failing: false,
@@ -20,6 +21,7 @@ export const clerkMockState = {
  */
 export function resetClerkMock(overrides: Partial<typeof clerkMockState> = {}) {
 	clerkMockState.session = overrides.session ?? { userId: null, orgId: null, orgRole: null };
+	clerkMockState.membership = overrides.membership;
 	clerkMockState.metadata = overrides.metadata ?? {};
 	clerkMockState.writes = overrides.writes ?? [];
 	clerkMockState.failing = overrides.failing ?? false;
@@ -45,6 +47,18 @@ export function createClerkServerMock() {
 			}
 			return {
 				organizations: {
+					getOrganizationMembershipList: async ({ organizationId, userId }: { organizationId: string; userId: string[] }) => {
+						if (clerkMockState.failing) throw new Error("clerk down");
+						const { session, membership } = clerkMockState;
+						if (organizationId !== session.orgId || userId.length !== 1 || userId[0] !== session.userId) {
+							throw new Error("Unexpected membership filter");
+						}
+						const member = membership === undefined ? session : membership;
+						const data = member ? [{
+							role: member.orgRole, organization: { id: member.orgId }, publicUserData: { userId: member.userId },
+						}] : [];
+						return { data, totalCount: data.length };
+					},
 					getOrganization: async ({ organizationId }: { organizationId: string }) => {
 						if (clerkMockState.failing) throw new Error("clerk down");
 						return { id: organizationId, name: "Lab", privateMetadata: clerkMockState.metadata };

@@ -231,3 +231,28 @@ test("only explicitly non-commercial organizations receive AlphaFold 3 permits",
 	clerkMockState.metadata.commercial = true;
 	expect((await authorizeJob("s1", instance, "alphafold3")).ok).toBe(false);
 });
+
+test("removed or mismatched memberships cannot read servers, obtain tickets or change metadata", async () => {
+	clerkMockState.session.orgRole = "org:admin";
+	for (const membership of [null, { ...clerkMockState.session, userId: "other" }, { ...clerkMockState.session, orgId: "other" }]) {
+		clerkMockState.membership = membership;
+		for (const result of await Promise.all([
+			listOrgServers(), getServerTicket("s1"), removeOrgServer("s1"),
+			addOrgServer("New", "https://new.example.ts.net/#token=abcdefghijklmnop"),
+		])) expect(result).toMatchObject({ ok: false, message: expect.stringContaining("access changed") });
+	}
+	expect(clerkMockState.writes).toEqual([]);
+});
+
+test("admin access requires both the current membership and the signed session", async () => {
+	for (const role of ["org:admin", "org:member"]) {
+		clerkMockState.session.orgRole = role;
+		clerkMockState.membership = { ...clerkMockState.session, orgRole: role === "org:admin" ? "org:member" : "org:admin" };
+		expect(await listOrgServers()).toMatchObject({ ok: true, value: { isAdmin: false } });
+		const ticket = await getServerTicket("s1");
+		if (!ticket.ok) throw new Error(ticket.message);
+		expect(verifyTicket(TOKEN, ticket.value.connection.token)?.role).toBe("user");
+		expect((await removeOrgServer("s1")).ok).toBe(false);
+	}
+	expect(clerkMockState.writes).toEqual([]);
+});
