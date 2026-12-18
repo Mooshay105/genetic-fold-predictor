@@ -251,11 +251,23 @@ chains shorter than 42 bases block the entire job. Retry jobs cleared by older
 commec policies to screen them again. See `docs/biosecurity-screening.md`.
 
 Screening and prediction require an online check even with telemetry off.
-Updated servers check the production site's `/api/predictions` endpoint for
-the global `predictions-enabled` flag. The request has no job data or identifiers.
-The site can see the server IP address and request timing. Maintenance, a disabled
-switch, an invalid reply or a five-second timeout blocks work. Reads and
-cancellations remain available directly on the server.
+Stable binaries check the production site's `/api/predictions` endpoint.
+Beta binaries read this project's Preview flags directly from Vercel Flags.
+The installed version selects the source, regardless of the saved update channel.
+Production maintenance therefore leaves the beta independent. Preview maintenance
+still closes the beta. No request carries job or account data. Vercel can see
+the server IP address, request times and the identity of the Preview SDK key.
+
+The private beta requires a project-specific, read-only Preview server SDK key
+at `~/.config/fold-server/preview-flags-key` for the service account. Store only
+the raw key in this owner-only file (mode 0600). The key can read every Preview
+flag and its targeting data. Never distribute it with a binary, paste it into
+a link or place it in the web client. Revoke it if the server leaves the beta.
+No deployment automation token is required.
+
+Missing credentials, invalid flags, a disabled switch, an invalid reply or a
+five-second timeout block work. Reads and cancellations remain available
+directly on the server. See the [control checks](../docs/biosecurity-screening.md#prediction-switch).
 
 The server checks before and after screening and engine execution, and every
 30 seconds during each operation. Revocation takes effect on the next failed

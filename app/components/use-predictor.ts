@@ -22,6 +22,7 @@ import {
 	relabelChains,
 	totalChainCopies,
 } from "@/utils/chains";
+import { NO_SCREENING_PROVIDER } from "@/utils/biosecurity";
 import { authorizeJob } from "@/utils/org-server-actions";
 import { parseResidues, summarizeResidues } from "@/utils/confidence";
 import {
@@ -490,13 +491,15 @@ export function usePredictor() {
 
 	const orgServerId = server.orgServerId;
 	const instanceId = server.info?.instanceId;
+	const hasProvider = server.info?.screening === "provider";
 	const jobConnection = useCallback(async (engine: LocalEngine) => {
 		if (!connection) throw new Error("Connect a fold-server first.");
+		if (!hasProvider) throw new Error(NO_SCREENING_PROVIDER);
 		const result = await authorizeJob(orgServerId ?? undefined, instanceId, engine);
 		if (!result.ok) throw new Error(result.message);
 		if (result.value && result.value.url !== connection.url) throw new Error("Server changed. Reconnect before submitting.");
 		return result.value ?? connection;
-	}, [connection, orgServerId, instanceId]);
+	}, [connection, orgServerId, instanceId, hasProvider]);
 
 	const runServerAction = useCallback(
 		async (errorPrefix: string, action: (conn: NonNullable<typeof connection>) => Promise<void>) => {

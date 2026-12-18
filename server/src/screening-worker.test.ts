@@ -161,3 +161,35 @@ test("a model edit during screening discards the earlier decision", async () => 
 	await flush();
 	expect(store.get(job.id)?.status).toBe("failed");
 });
+
+test("a job arriving immediately after an empty wake is picked up", async () => {
+	const { store, worker, pending } = setup();
+	worker.wake();
+	store.create("waiting", [protein], { status: "screening" });
+	worker.wake();
+	await flush();
+	expect(pending).toHaveLength(1);
+	pending[0].resolve({ allowed: false, reason: "refused" });
+	await flush();
+});
+
+test("a failed save leaves the job uncleared and the worker able to recover", async () => {
+	const { store, worker, pending, waitFor, cleared } = setup();
+	const job = store.create("waiting", [protein], { status: "screening" });
+	const update = store.update;
+	store.update = () => { throw new Error("disk full"); };
+	worker.wake();
+	await waitFor(1);
+	pending[0].resolve({ allowed: true, provider: "slow" });
+	await flush();
+	expect(worker.isBusy()).toBe(false);
+	expect(store.get(job.id)?.status).toBe("screening");
+	expect(cleared()).toBe(0);
+	store.update = update;
+	worker.wake();
+	await waitFor(2);
+	pending[1].resolve({ allowed: false, reason: "refused" });
+	await flush();
+	expect(store.get(job.id)?.status).toBe("failed");
+	worker.close();
+});
