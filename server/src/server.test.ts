@@ -41,7 +41,7 @@ function setup(msaMode?: "none" | "local", limits = {}) {
 		undefined,
 		{ requiredProvider: testProvider.name, defaultMsaServer: msaMode === "local" },
 	);
-	const handle = createHandler({ screening: { provider: testProvider }, store, queue, msaMode, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue, msaMode, msaHost: msaMode === "local" ? "msa.example.test" : undefined, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -87,7 +87,8 @@ test("explains a boltz script whose venv Python is gone", () => {
 
 test("passes the accelerator and MSA server flags to boltz", () => {
 	const base = { command: "boltz", accelerator: "cpu" as const, msaServer: true, workDir: dir };
-	expect(() => boltzArgs("in.yaml", "out", base)).toThrow("URL");
+	expect(() => boltzArgs("in.yaml", "out", base, { msaMode: "server" })).toThrow("URL");
+	expect(boltzArgs("in.yaml", "out", { ...base, msaServerUrl: "https://msa.example.test" })).not.toContain("--use_msa_server");
 	const admin = { ...base, msaServerUrl: "https://msa.example.test" };
 	const args = boltzArgs("in.yaml", "out", admin, { msaMode: "server" });
 	expect(args[args.indexOf("--msa_server_url") + 1]).toBe(admin.msaServerUrl);
@@ -492,6 +493,7 @@ test("configured MSA ignores job destinations and checks the effective model on 
 	for (const model of ["protenix", "openfold3"]) {
 		expect((await call("POST", "/api/jobs", { ...body, model })).status).toBe(400);
 	}
+	expect((await call("GET", "/api/info")).body).toMatchObject({ msaMode: "local", msaHost: "msa.example.test" });
 	const created = await call("POST", "/api/jobs", body);
 	expect(created.status).toBe(201);
 	expect(created.body.options).toEqual({ msaMode: "server" });
@@ -507,6 +509,7 @@ test("requests without server MSA queue when MSA is disabled, and the retired nv
 		expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options })).status).toBe(201);
 	}
 	expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options: { msaMode: "nvidia" } })).status).toBe(400);
+	expect((await call("GET", "/api/info")).body.msaHost).toBeUndefined();
 	await queue.close();
 });
 

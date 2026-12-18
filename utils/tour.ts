@@ -147,7 +147,7 @@ export const TOUR_STEPS: TourStep[] = [
 	{
 		id: "jobs",
 		title: "Your jobs",
-		body: "You can open existing results from a connected server here. New jobs and retries are paused. For billing, organization admins can open Settings and choose Fold servers.",
+		body: "You can open existing results from a connected server here. New jobs and retries are paused. Manage connections in Settings under Fold servers.",
 		courses: ALL,
 		target: "jobs",
 	},

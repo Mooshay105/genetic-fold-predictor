@@ -5,7 +5,7 @@ const allowed = new Set([
 	"$lib", "$lib_version", "$cookieless_mode", "$process_person_profile", "$is_identified",
 ]);
 
-/** Returns only SDK identifiers and known page paths, omitting billing, queries, referrers and person updates. */
+/** Returns only SDK identifiers and known page paths, omitting queries, referrers and person updates. */
 export function pageEvent(
 	capture: { event: string; properties: Record<string, unknown>; uuid: string; timestamp?: Date } | null, location: Pick<Location, "origin" | "pathname">,
 ) {

@@ -188,6 +188,8 @@ export type ServerInfo = {
 	gpus?: string[];
 	/** Server-side MSA privacy posture. */
 	msaMode?: ServerMsaMode;
+	/** Host of the alignment service that receives sequences of jobs that opt in. Older servers leave it out. */
+	msaHost?: string;
 	/** Name of the caller, for per-user tokens and organization tickets. */
 	user?: string;
 	/** Whether the caller can manage the server (`admin`) or only use it (`user`). Older servers leave it out. */
@@ -570,14 +572,30 @@ export function serverMsaProblem(model: LocalEngine, mode?: ServerMsaMode): stri
 }
 
 /**
- * Applies the admin policy to explicit and legacy job preferences.
+ * Applies the admin policy to a job's alignment choice. External alignment is opt-in:
+ * a job without an explicit `server` choice, including legacy jobs, never uses it.
  * @param mode Job preference, if present.
  * @param enabled Whether the admin enabled a configured endpoint.
  * @param model Selected engine, defaulting to the legacy Boltz-2 engine.
  * @returns Whether this job may use the configured endpoint.
  */
 export function wantsMsaServer(mode: MsaMode | undefined, enabled: boolean, model: LocalEngine = "boltz2"): boolean {
-	return mode !== "single" && !serverMsaProblem(model, enabled ? "local" : "none");
+	return mode === "server" && !serverMsaProblem(model, enabled ? "local" : "none");
+}
+
+/**
+ * Reduces a configured alignment endpoint to the host shown to users before they opt in.
+ * @param url The admin's MSA server URL.
+ * @returns The host (with port when not default), or undefined when the URL is missing or invalid.
+ */
+export function msaHost(url: string | undefined): string | undefined {
+	if (!url) return undefined;
+	try {
+		const host = new URL(url).host;
+		return host || undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**

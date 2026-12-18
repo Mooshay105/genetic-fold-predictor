@@ -1,31 +1,73 @@
-# Review brief for New Zealand technology counsel
+# Documents for the self-hosted project
 
-Review the draft terms, acceptable use policy, licences, security page, privacy
-notice and proposed pricing together. The terms and acceptable use pages are
-outlines. Please scope drafting, a revision round and a final publication review.
-No legal approval or independent security audit has been recorded.
+Malcolm operates a website used by other people. Users and organizations
+run their own fold-servers. The website still handles accounts, access
+credentials, telemetry and support messages. The following is a practical
+checklist for New Zealand review. No independent legal or security review
+has been completed.
 
-## Service boundaries
+## Priority 1. Personal information
 
-Today the signed-in site connects directly from a browser to a customer's server.
-The proposed hosted service, payment collection, screening provider and design
-service are not live. Review these as separate launch stages. Avoid promises of
-specific hosting regions, availability, response times or certifications without evidence.
+Do not assume the personal or domestic exception covers an account-based
+website serving other people. An [individual can be an agency](https://www.privacy.org.nz/resources-and-learning/knowledge-base/view/435/).
+Confirm applicability before public launch. If covered, designate a privacy
+officer under [section 201 of the Privacy Act 2020](https://www.legislation.govt.nz/act/public/2020/31/en/latest/sections/LMS23683/).
+The maintainer can take responsibility for this work.
 
-| Draft or decision | Evidence and questions for review |
-| --- | --- |
-| Security | Correct the claim that jobs expire automatically after 30 days. Job deletion is opt-in. A separate refusal log in #51 defaults to 30 days. Verify claims about local storage, administrators, optional alignments and authentication against the deployed version. The security draft lacks the on-page review notice. |
-| Privacy | Distinguish current collection from the proposed screening log. Review Clerk, PostHog, Vercel, Turso, event fields, overseas transfers, consent, deletion, access requests, breach handling and the privacy officer contact. Agree on retention and access for the usage ledger and audit records. |
-| Terms | Identify the contracting party and authority to contract for a lab. Define input and output rights, confidentiality, customer-hosted responsibilities, acceptable reliance on predictions, suspension, liability, disputes and account closure. |
-| Acceptable use | Confirm scope, screening refusals and appeals, reporting channels and escalation. Ask whether specialist biosecurity advice is needed before hosting. |
-| Pricing | Confirm currency, tax treatment, billing unit, renewals, cancellation, refunds, failed payments, credits, usage disputes and email support scope. Enterprise contracts need separately agreed limits and support. |
-| Ownership | Review pre-incorporation ownership, employment or contractor agreements, third-party contributions, and assignment to the eventual operating company. |
-| Publication | Keep draft routes out of search and navigation. Privacy stays accessible in the footer. Direct URLs remain readable. Check every statement against the release before removing review notices and draft metadata. |
+- [ ] **Privacy notice.** Review the [draft](../app/(marketing)/privacy/page.tsx)
+  against the [Privacy Commissioner's checklist](https://www.privacy.org.nz/resources-and-learning/knowledge-base/view/312/).
+  Explain who collects and holds information, contact details, purposes, recipients,
+  choices, what happens if someone declines, and access and correction rights.
+  Show relevant notices where data is collected. Check indirect collection when
+  an organization supplies someone else's details.
+- [ ] **Data and retention record.** List account and shared-server metadata in
+  Clerk, Vercel logs, PostHog analytics and heartbeats, Turso rate counters,
+  browser storage and support email. Record retention, deletion, overseas handling
+  and authorized access for each. Check that deleting a Clerk account does what
+  the notice says. Separately describe server operators' responsibilities.
+- [ ] **Requests and incidents.** Choose a private contact channel. Keep personal
+  information out of public issues. Verify a requester's identity before disclosing
+  data. Track the request, applicable deadline, response and any correction.
+  For a breach, contain it, preserve essential evidence securely, assess harm
+  and document the decision. If serious harm has occurred or is likely, follow
+  [NotifyUs](https://www.privacy.org.nz/responsibilities/privacy-breaches/notify-us/)
+  and [affected-person guidance](https://www.privacy.org.nz/resources-and-learning/knowledge-base/view/537/)
+  as soon as practicable. Check applicable exceptions. Test this process with
+  a fictional incident.
+
+## Priority 2. Distribution and permissions
+
+- [ ] Keep the [GPL licence](../LICENCE.md), copyright notices and corresponding
+  source available with distributed releases. Check each release against
+  [GPLv3 sections 4–6](https://spdx.org/licenses/GPL-3.0-only.html).
+- [ ] Check [model licences](../server/MODEL-LICENCES.md), attribution, third-party
+  notices and any restrictions on weights or outputs. Self-hosting does not
+  settle the permissions for every user. Keep the eligibility checks.
+- [ ] Keep an ownership record for the code, artwork and contributions.
+  Review any employment or contracting terms that might affect ownership.
+
+## Recommended website and server guidance
+
+These recommended safeguards can share a page.
+
+- [ ] **Website terms and acceptable use.** Both drafts are outlines. Cover
+  accounts, server administration, safe use, misuse reports, screening,
+  refusals, model restrictions, prediction limitations and account closure.
+  Distinguish site rules from rights granted by the software licence.
+- [ ] **Security and self-hosting guide.** Correct the security draft before
+  publication. Finished job deletion is off by default. The refusal log has
+  a separate 30-day default. See the [server guide](../server/README.md).
+  Check token handling, administrator visibility, optional external alignment
+  services, backups and a private vulnerability reporting channel. The security
+  page also needs the draft notice.
+- [ ] Keep review notices and search exclusions while drafts are unfinished.
+  Verify statements about screening against the deployed version. New work
+  remains blocked pending a working provider.
 
 ## Model evidence for review
 
 These sources identify published terms. They do not establish clearance for a
-particular customer, model artifact or service. Compare the actual files and
+particular user, model artifact or installation. Compare the actual files and
 notices with [the pinned inventory](../server/MODEL-LICENCES.md).
 
 - [Chai-1 v0.6.1](https://github.com/chaidiscovery/chai-lab/blob/v0.6.1/README.md#licence)

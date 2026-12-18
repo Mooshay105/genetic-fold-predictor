@@ -168,7 +168,6 @@ export function Workbench({
 						<MenuSeparator />
 						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
 						<MenuLink href="/support">Support &amp; feedback</MenuLink>
-						<MenuLink href="/pricing">Pricing</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
 						<MenuLink href="/privacy">Privacy &amp; cookies</MenuLink>
 						<MenuSeparator />

@@ -26,12 +26,12 @@ export type PublicPage = {
 export const PUBLIC_PAGES: readonly PublicPage[] = [
 	{ path: "/", description: SITE_DESCRIPTION },
 	{ path: "/docs", title: "Docs", description: "How Protein Fold Predictor works, and how to install, run, update and share your own fold-server." },
-	{ path: "/pricing", draft: true, title: "Pricing", description: "Proposed Pro and Enterprise plans for hosted predictions." },
 	{ path: "/security", draft: true, title: "Security", description: "How Protein Fold Predictor and fold-server protect sequences, results and access tokens." },
-	{ path: "/support", title: "Support", description: "Get help with the workbench, billing and access, report a bug or share feedback." },
+	{ path: "/support", title: "Support", description: "Get help with the workbench and server access, report a bug or share feedback." },
 	{ path: "/credits", title: "Credits", description: "The open-source models, libraries and services Protein Fold Predictor is built on." },
 	{ path: "/licences", draft: true, title: "Licences", description: "The licence of Protein Fold Predictor and fold-server, and where to find each model's licence." },
-	{ path: "/privacy", draft: true, title: "Privacy", description: "What Protein Fold Predictor collects, why, and how to change your analytics choice." },
+	{ path: "/privacy", draft: true, title: "Privacy", description: "What the website and connected servers receive, your privacy choices and how to request access or correction." },
+	{ path: "/operator-agreement", draft: true, title: "Operator agreement", description: "Proposed responsibilities for a university, company or other organisation running a shared server." },
 	{ path: "/terms", draft: true, title: "Terms", description: "Draft terms of use for Protein Fold Predictor." },
 	{ path: "/acceptable-use", draft: true, title: "Acceptable use", description: "Draft acceptable use policy for Protein Fold Predictor and fold-server." },
 ];

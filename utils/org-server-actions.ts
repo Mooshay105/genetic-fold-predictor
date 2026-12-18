@@ -3,8 +3,6 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { AF3_WARNING, isLocalEngine, type LocalEngine } from "./models";
-import { currentHostedPlan, type HostedPlan } from "./hosted-plan";
-import { billingConfig, type BillingMode } from "./stripe-billing";
 import { workAccess } from "./work-access";
 import { clerkClient, currentUser } from "@clerk/nextjs/server";
 import { ServerConnection, parseServerLink } from "./fold-server-api";
@@ -30,8 +28,6 @@ export type OrgServerList = {
 	isAdmin: boolean;
 	/** Its fold servers, without their tokens. */
 	servers: OrgServer[];
-	hostedPlan?: HostedPlan;
-	billing?: BillingMode;
 };
 
 /** A server action's outcome. */
@@ -83,15 +79,11 @@ export async function listOrgServers(): Promise<ActionResult<OrgServerList>> {
 		if (!access.ok) return access;
 		const { orgId, isAdmin } = access;
 		if (!orgId) return { ok: true, value: { signedIn: true, orgId, isAdmin: false, servers: [] } };
-		const { servers, metadata } = await loadServers(orgId);
-		const billing = isAdmin && metadata.hostedPlan !== "enterprise" ? billingConfig()?.mode : undefined;
-		const hostedPlan = !billing && process.env.HOSTED_PLAN_PREVIEW === "1" ? await currentHostedPlan() : undefined;
+		const { servers } = await loadServers(orgId);
 		return {
 			ok: true,
 			value: {
 				signedIn: true, orgId, isAdmin, servers: servers.map(toOrgServer),
-				...(hostedPlan && { hostedPlan }),
-				...(billing && { billing }),
 			},
 		};
 	} catch {

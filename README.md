@@ -19,8 +19,9 @@ wanted to publish it.
 ## Access and usage limits
 
 Sign in with Clerk to open the workbench. Public pages remain accessible without an account.
-Personal and organization-run servers do not use the hosted allowance. Ticket issuance,
-account settings and version checks stay available during a quota database outage.
+Users connect their own fold-server or one their organization runs. The project provides
+no prediction infrastructure. Ticket issuance, settings and version checks stay available
+during a quota database outage. New predictions remain paused until mandatory screening works.
 
 Authenticated heartbeats use Turso for rate limiting. Set
 `PROTEIN_FOLD_PREDICTOR_TURSO_DATABASE_URL` and
@@ -28,14 +29,6 @@ Authenticated heartbeats use Turso for rate limiting. Set
 create tables and indexes and update rows. Missing storage refuses heartbeats with 503.
 The heartbeat caps are 5 per minute and 100 per UTC day per user, and 50 and 1,000
 respectively for the active organization.
-
-The hosted usage ledger is staged for future operator-run servers. It currently issues
-no tickets. Only a trusted service may reserve a new permit, confirm admission before
-the permit expires, and report server faults. Use the same unique permit ID for each
-transition and reject duplicate admission. Unused reservations expire after 60 seconds.
-The seven-day window runs from admission. A server fault releases one counted slot.
-Before rollout, connect authenticated admission events, agree on ledger retention and
-review the privacy disclosure. No job names, inputs or results belong in the ledger.
 
 The workbench sends jobs directly to the connected server.
 

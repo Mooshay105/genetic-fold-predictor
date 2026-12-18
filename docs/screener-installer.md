@@ -29,7 +29,7 @@ reject jobs and report the outage without logging input or diagnostic payloads.
 | Network failure or insufficient storage | Report the failed stage and keep unverified files inactive |
 | Repeated update | Reuse matching verified files without downloading again |
 | Skip installation | Fetch nothing and continue enforcing the server policy |
-| Hosted server without a provider | No work accepted |
+| Any server without a provider | No work accepted |
 
 ## Current verification boundary
 

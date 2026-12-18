@@ -254,7 +254,7 @@ queued.
 
 A missing provider, thrown error, explicit outage or unusable decision returns 503.
 Policy refusals return 403. Neither result queues work. The same rule applies to
-personal, offline and hosted servers.
+personal, offline and organization-run servers.
 
 ### Audit records (`Job.screening`)
 
@@ -296,7 +296,7 @@ screening also needs a provider before design can be enabled.
 ## Owner decisions (2026-12-18)
 
 1. **Provider:** local commec first, behind the existing `ScreeningProvider` interface,
-   so sequences stay on the operator's hardware. Hosted providers only if a customer asks.
+   so sequences stay on the operator's hardware.
 2. **Release order** — Ship the maintenance page and mandatory refusal first. A working provider is required before enabling predictions.
 3. **Mandatory screening** — Every server must screen jobs, including personal and
    offline installations. This supersedes the earlier exception for those servers.

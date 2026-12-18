@@ -16,8 +16,8 @@ test("page views retain only known paths and scalar SDK identifiers", () => {
 	expect(JSON.stringify(clean)).not.toContain("private");
 });
 
-test("billing, callbacks, unknown routes and unexpected events stay out of analytics", () => {
-	for (const path of ["/app/billing", "/api/auth", "/app/private", "/private"]) {
+test("callbacks, unknown routes and unexpected events stay out of analytics", () => {
+	for (const path of ["/api/auth", "/app/private", "/private"]) {
 		expect(pageEvent(event, new URL("https://site.test" + path))).toBeNull();
 	}
 	expect(pageEvent({ ...event, event: "$exception" }, new URL("https://site.test/"))).toBeNull();

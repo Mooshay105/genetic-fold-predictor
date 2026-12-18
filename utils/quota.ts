@@ -2,14 +2,8 @@ import { createHash } from "node:crypto";
 import { sql } from "drizzle-orm";
 import type { LibSQLDatabase } from "drizzle-orm/libsql";
 
-/** Fixed minute and UTC day limits for each operation and account scope. */
-const limits = {
-	request: { user: [60, 2000], org: [600, 20000] },
-	job: { user: [10, 100], org: [60, 1000] },
-	heartbeat: { user: [5, 100], org: [50, 1000] },
-} as const;
-
-export type QuotaKind = keyof typeof limits;
+/** Heartbeat limits per minute and UTC day. */
+const limits = { user: [5, 100], org: [50, 1000] } as const;
 
 const initialized = new WeakMap<LibSQLDatabase, Promise<void>>();
 
@@ -20,15 +14,14 @@ async function initialize(db: LibSQLDatabase) {
 }
 
 /**
- * Reserves one request across all matching fixed windows in a single conditional write.
+ * Reserves one heartbeat across all matching fixed windows in a single conditional write.
  * @param db Shared Turso database.
- * @param kind Action category.
  * @param userId Authenticated Clerk user.
  * @param orgId Active Clerk organization, if present.
  * @param now Unix time in milliseconds.
  * @returns False if any limit was reached, without incrementing any counter.
  */
-export async function reserveQuota(db: LibSQLDatabase, kind: QuotaKind, userId: string, orgId?: string | null, now = Date.now()) {
+export async function reserveHeartbeat(db: LibSQLDatabase, userId: string, orgId?: string | null, now = Date.now()) {
 	let ready = initialized.get(db);
 	if (!ready) {
 		ready = initialize(db).catch((error) => {
@@ -45,8 +38,8 @@ export async function reserveQuota(db: LibSQLDatabase, kind: QuotaKind, userId: 
 		for (const index of [0, 1] as const) {
 			const period = index === 0 ? 60_000 : 86_400_000;
 			const start = Math.floor(now / period) * period;
-			const key = [kind, scope, digest, period].join(":");
-			rows.push(sql`(${key}, ${start}, ${limits[kind][scope][index]})`);
+			const key = ["heartbeat", scope, digest, period].join(":");
+			rows.push(sql`(${key}, ${start}, ${limits[scope][index]})`);
 		}
 	}
 	const result = await db.all(sql`

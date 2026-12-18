@@ -9,6 +9,7 @@ import {
 	readChains,
 	toServerOptions,
 	wantsMsaServer,
+	msaHost,
 	readName,
 	serverLink,
 } from "./fold-server-api";
@@ -114,13 +115,13 @@ test("caps chain count and rejects short or malformed chains", () => {
 	expect(readChains([{ id: "A", type: "protein", sequence: "mg" }])).toMatchObject({ ok: false });
 });
 
-test("wantsMsaServer follows the job, then the server default", () => {
+test("wantsMsaServer needs an explicit opt-in and an enabled endpoint", () => {
 	expect(wantsMsaServer("server", false)).toBe(false);
 	expect(wantsMsaServer("server", true)).toBe(true);
 	expect(wantsMsaServer(undefined, true, "openfold3")).toBe(false);
 	expect(wantsMsaServer("server", true, "protenix")).toBe(false);
 	expect(wantsMsaServer("single", true)).toBe(false);
-	expect(wantsMsaServer(undefined, true)).toBe(true);
+	expect(wantsMsaServer(undefined, true)).toBe(false);
 	expect(wantsMsaServer(undefined, false)).toBe(false);
 });
 
@@ -150,4 +151,12 @@ test("links carry an optional server name that the site can fill in", () => {
 	expect(parseServerLink(link)).toEqual({ ok: true, connection: { url: "https://fold.example.ts.net", token: "tok" }, name: "Lab GPU & co" });
 	expect(serverLink("https://x.example", "tok", "  ")).toBe("https://x.example/#token=tok");
 	expect(parseServerLink("https://x.example/#token=tok&name=")).toEqual({ ok: true, connection: { url: "https://x.example", token: "tok" } });
+});
+
+test("msaHost shows only the host and port of the alignment service", () => {
+	expect(msaHost("https://msa.uni.example:8443/api?key=secret")).toBe("msa.uni.example:8443");
+	expect(msaHost("http://10.0.0.5/")).toBe("10.0.0.5");
+	expect(msaHost(undefined)).toBeUndefined();
+	expect(msaHost("")).toBeUndefined();
+	expect(msaHost("not a url")).toBeUndefined();
 });
