@@ -56,7 +56,12 @@ export class ScreeningWorker {
 			if (decision.allowed) {
 				this.store.update(job.id, {
 					status: "queued",
-					screening: { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at },
+					screening: {
+						provider: decision.provider,
+						...(decision.reference ? { reference: decision.reference } : {}),
+						...(decision.note ? { note: decision.note } : {}),
+						at,
+					},
 				});
 				this.hooks.onCleared();
 				continue;

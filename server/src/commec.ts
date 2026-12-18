@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
-import type { ScreeningDecision, ScreeningProvider, ScreeningRequest } from "../../utils/biosecurity";
+import type { ScreeningDecision, ScreeningProvider, ScreeningRequest, ScreeningSequence } from "../../utils/biosecurity";
 
 /** Provider name recorded with each commec decision. */
 export const COMMEC_PROVIDER = "commec";
@@ -101,6 +101,18 @@ export function parseCommecOutput(text: string, expected: readonly string[]): Ma
 }
 
 /**
+ * Builds a note for chains too short for commec to screen, which are allowed without screening.
+ * @param sequences The job's sequences.
+ * @returns A user-facing note, or undefined when every sequence is long enough to screen.
+ */
+export function commecShortNote(sequences: readonly ScreeningSequence[]): string | undefined {
+	const short = sequences.filter((chain) => chain.type === "dna" && chain.sequence.length < COMMEC_MIN_DNA);
+	if (!short.length) return undefined;
+	if (short.length === 1) return `Chain ${short[0].id} is shorter than ${COMMEC_MIN_DNA} bases and was not screened.`;
+	return `Chains ${short.map((chain) => chain.id).join(", ")} are shorter than ${COMMEC_MIN_DNA} bases and were not screened.`;
+}
+
+/**
  * Checks which sequences commec can screen, before anything runs.
  * @param request The job's sequences.
  * @returns A decision when the job cannot be screened, or null to go ahead.
@@ -112,9 +124,6 @@ export function commecPrecheck(request: ScreeningRequest): ScreeningDecision | n
 			return unavailable("This server's screener cannot check protein sequences yet, so protein jobs are paused. Contact the server operator.");
 		}
 		if (chain.type === "rna") return unavailable("This server's screener cannot check RNA sequences yet. Contact the server operator.");
-		if (chain.type === "dna" && chain.sequence.length < COMMEC_MIN_DNA) {
-			return { allowed: false, reason: `Chain ${chain.id} is too short to screen. DNA must be at least ${COMMEC_MIN_DNA} bases.`, provider: COMMEC_PROVIDER };
-		}
 	}
 	return null;
 }
@@ -148,12 +157,15 @@ export function commecProvider(options: CommecOptions): ScreeningProvider {
 		async screen(request, signal) {
 			const blocked = commecPrecheck(request);
 			if (blocked) return blocked;
+			const screenable = request.sequences.filter((chain) => !(chain.type === "dna" && chain.sequence.length < COMMEC_MIN_DNA));
+			const note = commecShortNote(request.sequences);
+			if (!screenable.length) return { allowed: true, provider: COMMEC_PROVIDER, ...(note ? { note } : {}) };
 			const dir = join(options.workDir, randomUUID());
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			try {
-				const names = request.sequences.map((_, index) => "q" + (index + 1));
+				const names = screenable.map((_, index) => "q" + (index + 1));
 				const fasta = join(dir, "input.fasta");
-				writeFileSync(fasta, request.sequences.map((chain, index) => `>${names[index]}\n${chain.sequence.toUpperCase()}\n`).join(""), { mode: 0o600 });
+				writeFileSync(fasta, screenable.map((chain, index) => `>${names[index]}\n${chain.sequence.toUpperCase()}\n`).join(""), { mode: 0o600 });
 				const output = join(dir, "out");
 				mkdirSync(output, { mode: 0o700 });
 				const code = await run(options.command, commecArgs(fasta, options.databases, join(output, "query"), options.threads), signal);
@@ -167,7 +179,7 @@ export function commecProvider(options: CommecOptions): ScreeningProvider {
 					return { allowed: false, reason: "This job was refused by biosecurity screening. Contact the server operator if you think this is wrong.", provider: COMMEC_PROVIDER };
 				}
 				if (values.includes("unknown")) return { allowed: false, reason: "The screener could not judge every sequence.", provider: COMMEC_PROVIDER, unavailable: true };
-				return { allowed: true, provider: COMMEC_PROVIDER };
+				return { allowed: true, provider: COMMEC_PROVIDER, ...(note ? { note } : {}) };
 			} finally {
 				rmSync(dir, { recursive: true, force: true });
 			}

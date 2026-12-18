@@ -47,9 +47,9 @@ test("clears a screening job into the queue with its provider record", async () 
 	worker.wake();
 	await settle();
 	expect(pending[0].request).toEqual({ kind: "fold", sequences: [{ id: "A", type: "protein", sequence: protein.sequence }], requester: "user_1" });
-	pending[0].resolve({ allowed: true, provider: "slow", reference: "r1" });
+	pending[0].resolve({ allowed: true, provider: "slow", reference: "r1", note: "Short chain skipped." });
 	await settle();
-	expect(store.get(job.id)).toMatchObject({ status: "queued", screening: { provider: "slow", reference: "r1" } });
+	expect(store.get(job.id)).toMatchObject({ status: "queued", screening: { provider: "slow", reference: "r1", note: "Short chain skipped." } });
 	expect(cleared()).toBe(1);
 	expect(worker.isBusy()).toBe(false);
 });

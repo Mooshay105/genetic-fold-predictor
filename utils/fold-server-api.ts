@@ -74,6 +74,8 @@ export type JobScreening = {
 	provider: string;
 	/** The provider's reference for the check. */
 	reference?: string;
+	/** Optional note recorded with the clearance, such as chains too short to screen. */
+	note?: string;
 	/** When it was screened, as an ISO timestamp. */
 	at: string;
 };

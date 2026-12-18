@@ -163,7 +163,12 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			} catch {}
 			throw new HttpError(refusalStatus(decision), decision.reason);
 		}
-		return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
+		return {
+			provider: decision.provider,
+			...(decision.reference ? { reference: decision.reference } : {}),
+			...(decision.note ? { note: decision.note } : {}),
+			at: new Date().toISOString(),
+		};
 	}
 
 	function checkMsa(model: LocalEngine, options: Job["options"]) {
