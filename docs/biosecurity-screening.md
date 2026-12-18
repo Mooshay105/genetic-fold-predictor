@@ -43,9 +43,22 @@ Facts from IBBIS (email, 18 December 2026):
 - Per-query status from the JSON or CSV output is within recommended usage.
 - commec is MIT licensed and free for commercial use; keep its copyright notice.
 
-UNVERIFIED until checked against a real v2.1+ run: the exact output file names and
-the JSON layout. The parser accepts entries keyed by query (the documented example)
-or under a top-level `queries` object, and blocks anything else.
+### Report compatibility
+
+Both [v2.1.0](https://github.com/ibbis-bio/common-mechanism/blob/v2.1.0/commec/config/result.py)
+and the [development snapshot](https://github.com/krishnanj/common-mechanism/blob/187e59fd7038bc4fd074278f5905dee299532ebf/commec/config/result.py)
+declare JSON format `0.6`. Only the development snapshot declares `is_protein`.
+The parser requires an explicit `true` for protein reports. DNA reports can omit
+the field for compatibility with v2.1.0. Each query key, name and length must
+match the submitted input. Reports with run metadata must also match the format,
+query count and screened length. Queries skipped for length contribute zero
+to that total and cannot clear a job. Legacy DNA reports can use a flat query map
+or a `queries` wrapper. Jobs cleared by the earlier `commec-strict` provider
+will fail at dispatch and need a new screen after this update.
+
+Run `bun test server/src/commec-report.test.ts` for synthetic report checks.
+These tests exercise the parser only. They do not verify a live installation,
+output filenames, biological decisions or support for submitting protein jobs.
 
 commec takes minutes, so the policy screens **in the background**: a new, edited
 or retried job is accepted with status `screening`, `server/src/screening-worker.ts`
