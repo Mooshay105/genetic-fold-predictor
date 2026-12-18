@@ -205,3 +205,27 @@ export function buildResultBundle(params: {
 
 	return createZip(entries);
 }
+
+/**
+ * Packages a stored fold-server job bundle into a ZIP archive and safe filename.
+ * @param job Job identity and display name.
+ * @param bundle Stored structure bundle.
+ * @returns ZIP bytes, download filename without extension, and model count.
+ */
+export function buildJobArchive(
+	job: { id: string; name: string },
+	bundle: { text: string; format: "pdb" | "cif"; confidence?: StructureModel["confidence"]; models?: StructureModel[]; yaml?: string; provenance?: RunProvenance },
+): { zip: Uint8Array; safeName: string; modelCount: number } {
+	const models: StructureModel[] =
+		bundle.models && bundle.models.length > 0
+			? bundle.models
+			: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
+	const zip = buildResultBundle({
+		name: job.name,
+		models,
+		yaml: bundle.yaml,
+		provenance: bundle.provenance,
+	});
+	const safeName = job.name.trim().replace(/[\\/:*?"<>|\s]+/g, "_") || job.id;
+	return { zip, safeName, modelCount: models.length };
+}

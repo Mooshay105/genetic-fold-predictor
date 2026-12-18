@@ -1,13 +1,7 @@
 import { mock, afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { mmcifToPdb, parseMpnnFasta } from "./bio-formats";
-const unexpectedClerkCall = async () => {
-	throw new Error("Unexpected Clerk account lookup in design test");
-};
-mock.module("@clerk/nextjs/server", () => ({
-	auth: async () => ({ userId: "design-test" }),
-	clerkClient: unexpectedClerkCall,
-	currentUser: unexpectedClerkCall,
-}));
+import { createClerkServerMock, resetClerkMock } from "./clerk-test-mock";
+
+mock.module("@clerk/nextjs/server", () => createClerkServerMock());
 const { runProteinMpnn, runRfd4Proteina, runRfdiffusion } = await import("./design-actions");
 
 const realFetch = globalThis.fetch;
@@ -16,6 +10,7 @@ const realScreening = process.env.BIOSECURITY_ALLOW_UNSCREENED;
 let fetchCalls = 0;
 
 beforeEach(() => {
+	resetClerkMock({ session: { userId: "design-test" }, disallowLookups: true });
 	fetchCalls = 0;
 	globalThis.fetch = (async () => {
 		fetchCalls++;
@@ -30,46 +25,6 @@ afterEach(() => {
 	else process.env.FEATURE_DESIGN = realFlag;
 	if (realScreening === undefined) delete process.env.BIOSECURITY_ALLOW_UNSCREENED;
 	else process.env.BIOSECURITY_ALLOW_UNSCREENED = realScreening;
-});
-
-describe("bio-formats design helpers", () => {
-	test("parseMpnnFasta extracts names, sequences, scores and sequence recovery", () => {
-		const mfasta = [
-			">sample_0, score=1.2345, seq_recovery=0.85",
-			"EVQLVESGGGLV",
-			">sample_1, score=1.45, seq_recovery=0.72",
-			"QVQLVQSGAEVK",
-		].join("\n");
-		expect(parseMpnnFasta(mfasta)).toEqual([
-			{ name: "sample_0", sequence: "EVQLVESGGGLV", score: 1.2345, seqRecovery: 0.85 },
-			{ name: "sample_1", sequence: "QVQLVQSGAEVK", score: 1.45, seqRecovery: 0.72 },
-		]);
-	});
-
-	test("mmcifToPdb converts mmCIF atom_site rows to PDB ATOM lines", () => {
-		const cif = [
-			"data_test",
-			"loop_",
-			"_atom_site.group_PDB",
-			"_atom_site.label_atom_id",
-			"_atom_site.label_comp_id",
-			"_atom_site.auth_asym_id",
-			"_atom_site.auth_seq_id",
-			"_atom_site.Cartn_x",
-			"_atom_site.Cartn_y",
-			"_atom_site.Cartn_z",
-			"_atom_site.occupancy",
-			"_atom_site.B_iso_or_equiv",
-			"_atom_site.type_symbol",
-			"ATOM CA ALA A 1 1.250 2.500 3.750 1.00 90.00 C",
-			"ATOM N GLY A 2 4.000 5.000 6.000 1.00 85.00 N",
-		].join("\n");
-		const pdb = mmcifToPdb(cif);
-		expect(pdb).toContain("ATOM      1  CA  ALA A   1       1.250   2.500   3.750  1.00 90.00           C");
-		expect(pdb).toContain("ATOM      2  N   GLY A   2       4.000   5.000   6.000  1.00 85.00           N");
-		expect(pdb.trim().endsWith("END")).toBe(true);
-		expect(mmcifToPdb("data_empty\n")).toBe("");
-	});
 });
 
 describe("design actions", () => {

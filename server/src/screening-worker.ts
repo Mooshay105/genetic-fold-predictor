@@ -1,5 +1,5 @@
 import { type ScreeningPolicy, screenJob, screeningSequences } from "../../utils/biosecurity";
-import type { AuditLog } from "./audit";
+import { type AuditLog, recordScreeningRefusal, toScreeningClearance } from "./audit";
 import type { JobStore } from "./store";
 
 /** What the background screener reports to the rest of the server. */
@@ -56,27 +56,17 @@ export class ScreeningWorker {
 			if (decision.allowed) {
 				this.store.update(job.id, {
 					status: "queued",
-					screening: {
-						provider: decision.provider,
-						...(decision.reference ? { reference: decision.reference } : {}),
-						...(decision.note ? { note: decision.note } : {}),
-						at,
-					},
+					screening: toScreeningClearance(decision, at),
 				});
 				this.hooks.onCleared();
 				continue;
 			}
-			try {
-				this.hooks.audit?.record({
-					at,
-					kind: "fold",
-					outcome: decision.unavailable ? "unavailable" : "refused",
-					provider: decision.provider,
-					requester: job.owner,
-					scope: job.ownerScope,
-					jobId: job.id,
-				});
-			} catch {}
+			recordScreeningRefusal(this.hooks.audit, decision, {
+				at,
+				requester: job.owner,
+				scope: job.ownerScope,
+				jobId: job.id,
+			});
 			this.store.update(job.id, { status: "failed", error: decision.reason, finishedAt: at, screening: undefined });
 		}
 	}

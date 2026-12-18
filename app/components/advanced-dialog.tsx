@@ -5,7 +5,7 @@ import { COMMON_LIGANDS } from "@/utils/bio-formats";
 import { MsaMode } from "@/utils/types";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
-import { button, control, dialogClass } from "./ui";
+import { dialogClass, smallButton, smallControl, tabButton } from "./ui";
 
 export type AdvancedTab = "io" | "inference" | "constraints" | "templates";
 
@@ -33,10 +33,9 @@ export function AdvancedDialog({
 	const [bondA, setBondA] = useState("A:12:SG");
 	const [bondB, setBondB] = useState("B:1:C1");
 
-	const inputCls = `${control} text-sm`;
-	const btnCls = `${button} text-sm`;
-	const tabBtn = (active: boolean) =>
-		`border border-line/60 rounded-lg px-2.5 py-1 max-md:min-h-10 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
+	const inputCls = smallControl;
+	const btnCls = smallButton;
+	const tabBtn = tabButton;
 
 	const addPocket = () => {
 		const contacts: [string, number][] = [];
@@ -246,65 +245,32 @@ export function AdvancedDialog({
 					</label>
 
 					<div className="grid grid-cols-2 gap-3">
-						<label className="flex flex-col gap-1">
-							<span>Recycling steps (1–10)</span>
-							<input
-								type="number"
-								min={1}
-								max={10}
-								value={p.options.recyclingSteps ?? 3}
-								onChange={(e) =>
-									p.setOptions((prev) => ({ ...prev, recyclingSteps: Math.max(1, Math.min(10, Number(e.target.value) || 3)) }))
-								}
-								className={inputCls}
-							/>
-						</label>
-						<label className="flex flex-col gap-1">
-							<span>Diffusion sampling steps (10–200)</span>
-							<input
-								type="number"
-								min={10}
-								max={200}
-								value={p.options.samplingSteps ?? 50}
-								onChange={(e) =>
-									p.setOptions((prev) => ({ ...prev, samplingSteps: Math.max(10, Math.min(200, Number(e.target.value) || 50)) }))
-								}
-								className={inputCls}
-							/>
-						</label>
-						<label className="flex flex-col gap-1">
-							<span>Ensemble models (1–5)</span>
-							<input
-								type="number"
-								min={1}
-								max={5}
-								value={p.options.diffusionSamples ?? 1}
-								onChange={(e) =>
-									p.setOptions((prev) => ({
-										...prev,
-										diffusionSamples: Math.max(1, Math.min(5, Number(e.target.value) || 1)),
-									}))
-								}
-								className={inputCls}
-							/>
-						</label>
-						<label className="flex flex-col gap-1">
-							<span>Step scale (0.5–3.0)</span>
-							<input
-								type="number"
-								step="0.05"
-								min={0.5}
-								max={3.0}
-								value={p.options.stepScale ?? 1.638}
-								onChange={(e) =>
-									p.setOptions((prev) => ({
-										...prev,
-										stepScale: Math.max(0.5, Math.min(3.0, Number(e.target.value) || 1.638)),
-									}))
-								}
-								className={inputCls}
-							/>
-						</label>
+						{(
+							[
+								{ key: "recyclingSteps", label: "Recycling steps (1–10)", min: 1, max: 10, fallback: 3 },
+								{ key: "samplingSteps", label: "Diffusion sampling steps (10–200)", min: 10, max: 200, fallback: 50 },
+								{ key: "diffusionSamples", label: "Ensemble models (1–5)", min: 1, max: 5, fallback: 1 },
+								{ key: "stepScale", label: "Step scale (0.5–3.0)", min: 0.5, max: 3.0, fallback: 1.638, step: "0.05" },
+							] as const
+						).map((field) => (
+							<label key={field.key} className="flex flex-col gap-1">
+								<span>{field.label}</span>
+								<input
+									type="number"
+									step={"step" in field ? field.step : undefined}
+									min={field.min}
+									max={field.max}
+									value={p.options[field.key] ?? field.fallback}
+									onChange={(e) =>
+										p.setOptions((prev) => ({
+											...prev,
+											[field.key]: Math.max(field.min, Math.min(field.max, Number(e.target.value) || field.fallback)),
+										}))
+									}
+									className={inputCls}
+								/>
+							</label>
+						))}
 						<label className="flex flex-col gap-1">
 							<span>Random seed (fold-server only)</span>
 							<input

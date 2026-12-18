@@ -13,9 +13,9 @@ import {
 	serverMsaProblem,
 } from "../../utils/fold-server-api";
 import { ScreeningPolicy, refusalStatus, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
-import { AuditLog } from "./audit";
+import { AuditLog, recordScreeningRefusal, toScreeningClearance } from "./audit";
 import { AF3_WARNING, LocalEngine, MODEL_LABELS, engineInstallHint, validateChainsForModel } from "../../utils/models";
-import { buildResultBundle } from "../../utils/zip";
+import { buildJobArchive } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
 import { errorText } from "./log";
 import { JobQueue } from "./queue";
@@ -144,31 +144,25 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		}
 	}
 
+	function unwrap<T extends { ok: true }>(result: T | { ok: false; message: string }): T {
+		if (!result.ok) throw new HttpError(400, result.message);
+		return result;
+	}
+
 	async function screen(chains: Job["chains"], identity: TokenIdentity & { ok: true }, jobId?: string): Promise<NonNullable<Job["screening"]>> {
 		const decision = await screenJob(
 			{ kind: "fold", sequences: screeningSequences(chains), ...(identity.owner ? { requester: identity.owner } : {}) },
 			options.screening ?? {},
 		);
 		if (!decision.allowed) {
-			try {
-				options.audit?.record({
-					at: new Date().toISOString(),
-					kind: "fold",
-					outcome: decision.unavailable ? "unavailable" : "refused",
-					provider: decision.provider,
-					requester: identity.owner ?? identity.user,
-					scope: identity.ticket ? `clerk:${identity.ticket.org}` : "local",
-					jobId,
-				});
-			} catch {}
+			recordScreeningRefusal(options.audit, decision, {
+				requester: identity.owner ?? identity.user,
+				scope: identity.ticket ? `clerk:${identity.ticket.org}` : "local",
+				jobId,
+			});
 			throw new HttpError(refusalStatus(decision), decision.reason);
 		}
-		return {
-			provider: decision.provider,
-			...(decision.reference ? { reference: decision.reference } : {}),
-			...(decision.note ? { note: decision.note } : {}),
-			at: new Date().toISOString(),
-		};
+		return toScreeningClearance(decision);
 	}
 
 	function checkMsa(model: LocalEngine, options: Job["options"]) {
@@ -253,34 +247,29 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const body = await readBody(request);
 			const name = readName(body.name);
 			if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
-			const chains = readChains(body.chains);
-			if (!chains.ok) throw new HttpError(400, chains.message);
-			const jobModel = readModel(body.model);
-			if (!jobModel.ok) throw new HttpError(400, jobModel.message);
-			const modelProblem = validateChainsForModel(jobModel.model ?? "boltz2", chains.chains);
+			const { chains } = unwrap(readChains(body.chains));
+			const { model: jobModel } = unwrap(readModel(body.model));
+			const modelProblem = validateChainsForModel(jobModel ?? "boltz2", chains);
 			if (modelProblem) throw new HttpError(400, modelProblem);
-			requireEngine(jobModel.model ?? "boltz2");
-			const jobOptions = readOptions(body.options);
-			if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
-			checkMsa(jobModel.model ?? "boltz2", jobOptions.options);
-			const constraints = readConstraints(body.constraints);
-			if (!constraints.ok) throw new HttpError(400, constraints.message);
-			const templates = readTemplates(body.templates);
-			if (!templates.ok) throw new HttpError(400, templates.message);
+			requireEngine(jobModel ?? "boltz2");
+			const { options: jobOptions } = unwrap(readOptions(body.options));
+			checkMsa(jobModel ?? "boltz2", jobOptions);
+			const { constraints } = unwrap(readConstraints(body.constraints));
+			const { templates } = unwrap(readTemplates(body.templates));
 
 			const ownership = identity.owner
 				? { owner: identity.owner, ownerScope, ...(identity.ticket ? { ownerName: identity.ticket.name } : {}) }
 				: {};
-			const screening = background ? undefined : await screen(chains.chains, identity);
-			admit(identity, ownership, jobModel.model ?? "boltz2");
-			const job = store.create(name, chains.chains, {
+			const screening = background ? undefined : await screen(chains, identity);
+			admit(identity, ownership, jobModel ?? "boltz2");
+			const job = store.create(name, chains, {
 				...(screening ? { screening } : { status: "screening" as const }),
-				...(jobModel.model ? { model: jobModel.model } : {}),
-				options: jobOptions.options,
-				constraints: constraints.constraints,
-				templates: templates.templates,
+				...(jobModel ? { model: jobModel } : {}),
+				options: jobOptions,
+				constraints,
+				templates,
 				...ownership,
-				...(jobModel.model === "alphafold3" ? { af3Approval: ownerScope } : {}),
+				...(jobModel === "alphafold3" ? { af3Approval: ownerScope } : {}),
 			});
 			queue.wake();
 			options.screener?.wake();
@@ -298,31 +287,11 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
 				patch.name = name;
 			}
-			if (body.chains !== undefined) {
-				const chains = readChains(body.chains);
-				if (!chains.ok) throw new HttpError(400, chains.message);
-				patch.chains = chains.chains;
-			}
-			if (body.model !== undefined) {
-				const jobModel = readModel(body.model);
-				if (!jobModel.ok) throw new HttpError(400, jobModel.message);
-				patch.model = jobModel.model;
-			}
-			if (body.options !== undefined) {
-				const jobOptions = readOptions(body.options);
-				if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
-				patch.options = jobOptions.options;
-			}
-			if (body.constraints !== undefined) {
-				const constraints = readConstraints(body.constraints);
-				if (!constraints.ok) throw new HttpError(400, constraints.message);
-				patch.constraints = constraints.constraints;
-			}
-			if (body.templates !== undefined) {
-				const templates = readTemplates(body.templates);
-				if (!templates.ok) throw new HttpError(400, templates.message);
-				patch.templates = templates.templates;
-			}
+			if (body.chains !== undefined) patch.chains = unwrap(readChains(body.chains)).chains;
+			if (body.model !== undefined) patch.model = unwrap(readModel(body.model)).model;
+			if (body.options !== undefined) patch.options = unwrap(readOptions(body.options)).options;
+			if (body.constraints !== undefined) patch.constraints = unwrap(readConstraints(body.constraints)).constraints;
+			if (body.templates !== undefined) patch.templates = unwrap(readTemplates(body.templates)).templates;
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			const nextModel = patch.model ?? job.model ?? "boltz2";
@@ -425,24 +394,12 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const job = findJob(id);
 			const bundle = job.status === "done" ? store.readBundle(id) : undefined;
 			if (bundle === undefined) throw new HttpError(409, "this job has not been predicted yet");
-			const models =
-				bundle.models && bundle.models.length > 0
-					? bundle.models
-					: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
-			const zipBytes = buildResultBundle({
-				name: job.name,
-				models,
-				yaml: bundle.yaml,
-				provenance: bundle.provenance,
-			});
-			const safe = job.name.trim().replace(/[\\/:*?"<>|\s]+/g, "_") || job.id;
-			const copy = new Uint8Array(zipBytes.byteLength);
-			copy.set(zipBytes);
-			return new Response(copy, {
+			const { zip, safeName } = buildJobArchive(job, bundle);
+			return new Response(new Uint8Array(zip), {
 				status: 200,
 				headers: {
 					"Content-Type": "application/zip",
-					"Content-Disposition": `attachment; filename="${safe}.zip"`,
+					"Content-Disposition": `attachment; filename="${safeName}.zip"`,
 				},
 			});
 		}

@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { BatchJobSpec, parseBatchCsv, parseFasta, parseMutationScan } from "@/utils/bio-formats";
+import { toJobChains } from "@/utils/fold-server-api";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
-import { button, control, dialogClass, primaryButton } from "./ui";
+import { dialogClass, primaryButton, smallButton, smallControl, tabButton } from "./ui";
 
 type BatchTab = "mutations" | "fasta" | "csv";
 
@@ -19,10 +20,9 @@ export function BatchDialog({ p }: { p: Predictor }) {
 	const [multiFasta, setMultiFasta] = useState("");
 	const [csvText, setCsvText] = useState("name,sequence,ligand_smiles\n");
 
-	const inputCls = `${control} text-sm`;
-	const btnCls = `${button} text-sm`;
-	const tabBtn = (active: boolean) =>
-		`border border-line/60 rounded-lg px-2.5 py-1 max-md:min-h-10 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
+	const inputCls = smallControl;
+	const btnCls = smallButton;
+	const tabBtn = tabButton;
 
 	const proteinChains = p.inputs
 		.map((c, idx) => ({ chain: c, idx }))
@@ -31,15 +31,12 @@ export function BatchDialog({ p }: { p: Predictor }) {
 	const preview: { jobs: BatchJobSpec[]; error: string } = useMemo(() => {
 		if (tab === "mutations") {
 			if (mutationSpec.trim() === "") return { jobs: [], error: "" };
-			const baseChains = p.inputs.map((c) => ({
-				id: c.id,
-				type: c.type,
-				sequence: c.sequence,
-				...(c.copies ? { copies: c.copies } : {}),
-				...(c.cyclic ? { cyclic: c.cyclic } : {}),
-				...(c.ligandFormat ? { ligandFormat: c.ligandFormat } : {}),
-				...(c.predictAffinity ? { predictAffinity: c.predictAffinity } : {}),
-			}));
+			const baseChains = toJobChains(p.inputs).map((chain) => {
+				const copy = { ...chain };
+				delete copy.customMsa;
+				delete copy.modifications;
+				return copy;
+			});
 			const safeIdx = p.inputs[targetChainIdx]?.type === "protein" ? targetChainIdx : (proteinChains[0]?.idx ?? 0);
 			if (!baseChains[safeIdx]) return { jobs: [], error: "" };
 			const res = parseMutationScan({

@@ -2,12 +2,9 @@ import { expect, test } from "bun:test";
 import {
 	HISTORY_KEY,
 	LocalRunRecord,
-	appendRunHistory,
 	deleteRunHistory,
 	historyReadable,
 	loadRunHistory,
-	saveRunHistory,
-	summarizeConfidence,
 } from "./history";
 
 function makeMemoryStorage(): Storage {
@@ -44,48 +41,18 @@ function sampleRecord(id: string, name: string): LocalRunRecord {
 	};
 }
 
-test("persists, appends, loads, and deletes run history records", () => {
+test("loads and deletes run history records", () => {
 	const storage = makeMemoryStorage();
 	expect(loadRunHistory(storage)).toEqual([]);
-	const after1 = appendRunHistory([], sampleRecord("r1", "Insulin"), storage);
-	const after2 = appendRunHistory(after1, sampleRecord("r2", "GFP"), storage);
-	expect(after2.map((r) => r.id)).toEqual(["r2", "r1"]);
+	const records = [sampleRecord("r2", "GFP"), sampleRecord("r1", "Insulin")];
+	storage.setItem(HISTORY_KEY, JSON.stringify(records));
 	expect(loadRunHistory(storage).map((r) => r.name)).toEqual(["GFP", "Insulin"]);
 
-	const afterDel = deleteRunHistory(after2, "r2", storage);
+	const afterDel = deleteRunHistory(records, "r2", storage);
 	expect(afterDel.map((r) => r.id)).toEqual(["r1"]);
 	expect(loadRunHistory(storage).map((r) => r.id)).toEqual(["r1"]);
-});
-
-test("summarizeConfidence extracts scalar summary fields cleanly", () => {
-	expect(summarizeConfidence(undefined)).toBeUndefined();
-	expect(
-		summarizeConfidence({
-			complexPlddt: 88.2,
-			ptm: 0.91,
-			iptm: 0.84,
-			ligandIptm: 0.8,
-			confidenceScore: 0.89,
-			affinity: { predValue: -1.5, probabilityBinary: 0.92 },
-		}),
-	).toEqual({
-		meanPlddt: 88.2,
-		ptm: 0.91,
-		iptm: 0.84,
-		confidenceScore: 0.89,
-	});
-});
-
-test("an oversized run or a failed write leaves previous history intact", () => {
-	const storage = makeMemoryStorage();
-	const current = appendRunHistory([], sampleRecord("a", "First"), storage);
-	const large = sampleRecord("b", "Second");
-	large.models[0].text = "x".repeat(3_500_000);
-	expect(appendRunHistory(current, large, storage)).toEqual([]);
-	expect(loadRunHistory(storage)).toEqual(current);
-	storage.setItem = () => { throw new Error("Quota exceeded"); };
-	expect(appendRunHistory(current, sampleRecord("c", "Third"), storage)).toEqual([]);
-	expect(loadRunHistory(storage)).toEqual(current);
+	expect(deleteRunHistory(afterDel, "r1", storage)).toEqual([]);
+	expect(storage.getItem(HISTORY_KEY)).toBeNull();
 });
 
 test("skips damaged entries without losing valid neighbors", () => {
@@ -93,18 +60,6 @@ test("skips damaged entries without losing valid neighbors", () => {
 	const raw = JSON.stringify([null, { ...good, models: [null] }, { ...good, provenance: null },
 		{ ...good, id: "b", summary: { ptm: "bad", iptm: null, meanPlddt: 77 } }, good]);
 	expect(loadRunHistory({ getItem: () => raw })).toEqual([{ ...good, id: "b", summary: { meanPlddt: 77 } }, good]);
-});
-
-test("keeps the newest entries that fit a smaller browser quota", () => {
-	const storage = makeMemoryStorage();
-	const write = storage.setItem;
-	const records = ["a", "b", "c"].map((id) => sampleRecord(id, id));
-	storage.setItem = (key, value) => {
-		if (JSON.parse(value).length > 2) throw new Error("Quota exceeded");
-		write(key, value);
-	};
-	expect(appendRunHistory(records.slice(1), records[0], storage)).toEqual(records.slice(0, 2));
-	expect(loadRunHistory(storage)).toEqual(records.slice(0, 2));
 });
 
 test("deleting a record never trims other records to meet a smaller quota", () => {
@@ -146,16 +101,6 @@ test("historyReadable tells a blocked or missing store from a readable one", () 
 	}
 });
 
-test("saveRunHistory clears on an empty list and reports no storage or a failed clear as empty", () => {
-	const storage = makeMemoryStorage();
-	storage.setItem(HISTORY_KEY, "[]");
-	expect(saveRunHistory([], storage)).toEqual([]);
-	expect(storage.getItem(HISTORY_KEY)).toBeNull();
-	const failing = { setItem: () => {}, removeItem: () => { throw new Error("blocked"); } };
-	expect(saveRunHistory([], failing)).toEqual([]);
-	expect(saveRunHistory([], undefined)).toEqual([]);
-});
-
 test("loads saved runs with and without the newer provenance fields", () => {
 	const storage = makeMemoryStorage();
 	const old = sampleRecord("old", "Old");
@@ -168,7 +113,7 @@ test("loads saved runs with and without the newer provenance fields", () => {
 		modelRevision: "boltz-community/boltz-2@abc",
 		weightsSha256: { "boltz2_conf.ckpt": "f00" },
 	};
-	appendRunHistory(appendRunHistory([], old, storage), current, storage);
+	storage.setItem(HISTORY_KEY, JSON.stringify([current, old]));
 	const loaded = loadRunHistory(storage);
 	expect(loaded.map((record) => record.id)).toEqual(["new", "old"]);
 	expect(loaded[0].provenance.weightsSha256).toEqual({ "boltz2_conf.ckpt": "f00" });

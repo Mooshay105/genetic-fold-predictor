@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { buildResultBundle, crc32, createZip, weightLines } from "./zip";
+import { buildJobArchive, buildResultBundle, crc32, createZip, weightLines } from "./zip";
 
 test("crc32 matches standard IEEE 802.3 check value", () => {
 	const bytes = new TextEncoder().encode("123456789");
@@ -87,4 +87,15 @@ test("weightLines ignores missing or malformed digests", () => {
 	expect(weightLines(["a"])).toEqual([]);
 	expect(weightLines("abc")).toEqual([]);
 	expect(weightLines({ "b.ckpt": "2", "a.ckpt": "1", bad: 3 })).toEqual(["Weights SHA-256 (a.ckpt): 1", "Weights SHA-256 (b.ckpt): 2"]);
+});
+
+test("buildJobArchive falls back to single model and sanitizes download names", () => {
+	const single = buildJobArchive({ id: "j1", name: "  My: Complex/1 " }, { text: "data_x", format: "cif" });
+	expect(single.safeName).toBe("My_Complex_1");
+	expect(single.modelCount).toBe(1);
+	expect(new TextDecoder().decode(single.zip)).toContain("My_Complex_1_model_0.cif");
+
+	const emptyName = buildJobArchive({ id: "j2", name: "   " }, { text: "ATOM", format: "pdb", models: [{ index: 0, text: "A", format: "pdb" }, { index: 1, text: "B", format: "pdb" }] });
+	expect(emptyName.safeName).toBe("j2");
+	expect(emptyName.modelCount).toBe(2);
 });

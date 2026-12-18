@@ -22,7 +22,8 @@ afterEach(() => {
 test("starts empty when jobs.json is missing or corrupt", () => {
 	expect(new JobStore(dir).list()).toEqual([]);
 	writeFileSync(join(dir, "jobs.json"), "[{ broken");
-	expect(new JobStore(dir).list()).toEqual([]);	writeFileSync(join(dir, "jobs.json"), "null");
+	expect(new JobStore(dir).list()).toEqual([]);
+	writeFileSync(join(dir, "jobs.json"), "null");
 	expect(new JobStore(dir).list()).toEqual([]);
 	writeFileSync(join(dir, "jobs.json"), "{}");
 	expect(new JobStore(dir).list()).toEqual([]);
@@ -238,7 +239,7 @@ test("upgrading without a retention setting preserves old results", () => {
 	expect(reopened.retentionDays).toBeUndefined();
 	expect(reopened.purgeExpired()).toBe(0);
 	expect(reopened.get(job.id)?.status).toBe("done");
-	expect(reopened.readResult(job.id)).toBeDefined();
+	expect(reopened.readResult(job.id)).toBe("data_old");
 });
 
 test("rejects an invalid retention period and refuses to purge read-only stores", () => {

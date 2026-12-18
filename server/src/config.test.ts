@@ -58,24 +58,28 @@ test("reads a channel saved by an older server as nightly as beta, and drops unk
 	expect(loadConfig(dir).token).toBe(config.token);
 });
 
-test("remembers the public URL, also across a token rotation", () => {
+test("remembers the public URL, users, telemetry and auditLog across a token rotation", () => {
 	const config = loadConfig(dir);
 	saveConfig(dir, {
 		...config,
+		users: { alice: "alice-token-1234567890" },
 		publicUrl: "https://imac.example.ts.net",
 		channel: "beta",
 		name: "iMac",
 		installId: "0f8fad5b-d9cb-469f-a165-70867728950e",
 		telemetry: false,
+		auditLog: false,
 	});
 	expect(loadConfig(dir).publicUrl).toBe("https://imac.example.ts.net");
 	const rotated = loadConfig(dir, true);
 	expect(rotated.token).not.toBe(config.token);
+	expect(rotated.users).toEqual({ alice: "alice-token-1234567890" });
 	expect(rotated.publicUrl).toBe("https://imac.example.ts.net");
 	expect(rotated.channel).toBe("beta");
 	expect(rotated.name).toBe("iMac");
 	expect(rotated.installId).toBe("0f8fad5b-d9cb-469f-a165-70867728950e");
 	expect(rotated.telemetry).toBe(false);
+	expect(rotated.auditLog).toBe(false);
 });
 
 test("finds executables by path or on PATH, and only if they can run", () => {

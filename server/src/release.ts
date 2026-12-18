@@ -220,7 +220,7 @@ export function releaseNotes(commit: string, repo: string, emergency: Emergency,
 					`curl -fsSL https://github.com/${repo}/releases/latest/download/install.sh | sh`,
 					"```",
 					"",
-					"Or press Update on the status page (http://localhost:8766).",
+					"Or press Update in Settings > Fold servers on the site.",
 				]
 			: [
 					"This is a beta built from `main`. Servers on the beta channel offer it in Settings > Fold servers; to join the channel, run:",

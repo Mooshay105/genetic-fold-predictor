@@ -17,7 +17,6 @@ const s = {
 	button,
 	field: `${control} min-w-0`,
 	box: "border border-line/40 rounded-xl p-3 flex flex-col gap-2",
-	heading: "text-xl font-bold",
 	muted: "text-secondary-font-color",
 	error: "text-red-400",
 	table: "border border-line/30 rounded-lg",
@@ -99,27 +98,25 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 		};
 	}, [server.id]);
 
-	const check = async () => {
+	const runAction = async <T,>(run: (connection: { url: string; token: string }) => Promise<T>, onSuccess: (result: T) => void) => {
 		setBusy(true);
-		const result = await withConnection(checkServerUpdate);
-		if (result && status) setStatus({ ...status, available: result });
+		const result = await withConnection(run);
+		if (result) onSuccess(result);
 		setBusy(false);
 	};
 
-	const update = async () => {
+	const check = () => runAction(checkServerUpdate, (result) => status && setStatus({ ...status, available: result }));
+
+	const update = () => {
 		if (!window.confirm(`Install the newest fold-server on ${server.name} and restart it? A running job finishes first.`)) return;
-		setBusy(true);
-		const result = await withConnection(startServerUpdate);
-		if (result) setMessage(`Installing fold-server ${result.version}. The server restarts when it is done.`);
-		setBusy(false);
+		return runAction(startServerUpdate, (result) =>
+			setMessage(`Installing fold-server ${result.version}. The server restarts when it is done.`),
+		);
 	};
 
-	const toggleAudit = async (enabled: boolean) => {
+	const toggleAudit = (enabled: boolean) => {
 		if (!enabled && !window.confirm(`Stop recording refused jobs on ${server.name}? Existing entries stay until they expire.`)) return;
-		setBusy(true);
-		const result = await withConnection((connection) => setServerAudit(connection, enabled));
-		if (result && status) setStatus({ ...status, audit: result });
-		setBusy(false);
+		return runAction((connection) => setServerAudit(connection, enabled), (result) => status && setStatus({ ...status, audit: result }));
 	};
 
 	const updating = status?.update && ["installing", "waiting", "restarting"].includes(status.update.phase);

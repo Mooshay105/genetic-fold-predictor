@@ -1,5 +1,5 @@
 import { HISTORY_KEY } from "./storage-keys";
-import { ConfidenceMetrics, RunProvenance, StructureModel } from "./types";
+import { RunProvenance, StructureModel } from "./types";
 
 export { HISTORY_KEY };
 
@@ -27,20 +27,6 @@ export type LocalRunRecord = {
 };
 
 const MAX_HISTORY_ENTRIES = 12;
-const MAX_STORED_CHARS = 3_500_000;
-
-/**
- * Extracts compact summary numbers from a model's confidence metrics.
- */
-export function summarizeConfidence(confidence?: ConfidenceMetrics): LocalRunRecord["summary"] {
-	if (!confidence) return undefined;
-	const summary: NonNullable<LocalRunRecord["summary"]> = {};
-	if (confidence.complexPlddt !== undefined) summary.meanPlddt = confidence.complexPlddt;
-	if (confidence.ptm !== undefined) summary.ptm = confidence.ptm;
-	if (confidence.iptm !== undefined) summary.iptm = confidence.iptm;
-	if (confidence.confidenceScore !== undefined) summary.confidenceScore = confidence.confidenceScore;
-	return Object.keys(summary).length > 0 ? summary : undefined;
-}
 
 /**
  * Returns the browser's local storage when the page may use it.
@@ -114,52 +100,6 @@ export function loadRunHistory(storage: Pick<Storage, "getItem"> | undefined = b
 }
 
 type HistoryWriter = Pick<Storage, "setItem" | "removeItem">;
-
-/**
- * Saves the newest entries that fit without erasing previous history on failure.
- * @param records Entries in newest-first order.
- * @param storage Browser storage or a compatible writer.
- * @returns The entries written, or an empty list on failure or explicit clear.
- */
-export function saveRunHistory(
-	records: LocalRunRecord[],
-	storage: HistoryWriter | undefined = browserStorage(),
-): LocalRunRecord[] {
-	if (!storage) return [];
-	if (!records.length) {
-		try {
-			storage.removeItem(HISTORY_KEY);
-		} catch {}
-		return [];
-	}
-	const parts: string[] = [];
-	let size = 2;
-	for (const record of records.slice(0, MAX_HISTORY_ENTRIES)) {
-		const part = JSON.stringify(record);
-		size += part.length + (parts.length ? 1 : 0);
-		if (size > MAX_STORED_CHARS) break;
-		parts.push(part);
-	}
-	while (parts.length) {
-		try {
-			storage.setItem(HISTORY_KEY, `[${parts.join(",")}]`);
-			return records.slice(0, parts.length);
-		} catch {
-			parts.pop();
-		}
-	}
-	return [];
-}
-
-/** Prepends a new run record and persists it. */
-export function appendRunHistory(
-	current: LocalRunRecord[],
-	record: LocalRunRecord,
-	storage?: HistoryWriter,
-): LocalRunRecord[] {
-	const deduped = current.filter((item) => item.id !== record.id);
-	return saveRunHistory([record, ...deduped], storage);
-}
 
 /**
  * Removes only the specified entry, preserving the others even if quota shrinks.

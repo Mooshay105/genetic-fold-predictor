@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import {
-	ALL_PREDICTION_MODELS,
 	DESIGN_MODEL_LABELS,
 	LOCAL_ENGINES,
 	MODEL_CATALOG,
@@ -8,15 +7,14 @@ import {
 	engineInstallHint,
 	engineMissing,
 	isLocalEngine,
-	isPredictionModel,
 	serverEngineError,
 	validateChainsForModel,
 } from "./models";
 
 describe("models catalog", () => {
-	test("covers every local engine in ALL_PREDICTION_MODELS", () => {
-		expect([...ALL_PREDICTION_MODELS].sort()).toEqual([...LOCAL_ENGINES].sort());
-		for (const m of ALL_PREDICTION_MODELS) {
+	test("covers every local engine in MODEL_CATALOG and MODEL_LABELS", () => {
+		expect(Object.keys(MODEL_CATALOG).sort()).toEqual([...LOCAL_ENGINES].sort());
+		for (const m of LOCAL_ENGINES) {
 			expect(MODEL_LABELS[m]).toBe(MODEL_CATALOG[m].label);
 		}
 		expect(DESIGN_MODEL_LABELS.rfdiffusion).toBe("RFdiffusion");
@@ -24,20 +22,12 @@ describe("models catalog", () => {
 		expect(DESIGN_MODEL_LABELS["rfd4-proteina"]).toBe("RFD4-Proteina");
 	});
 
-	test("type guards distinguish local and invalid models", () => {
-		expect(isPredictionModel("boltz2")).toBe(true);
-		expect(isPredictionModel("chai1")).toBe(true);
-		expect(isPredictionModel("unknown")).toBe(false);
-		expect(isPredictionModel(42)).toBe(false);
-
-		expect(isLocalEngine("boltz2")).toBe(true);
-		expect(isLocalEngine("boltz1")).toBe(true);
-		expect(isLocalEngine("chai1")).toBe(true);
-		expect(isLocalEngine("protenix")).toBe(true);
-		expect(isLocalEngine("openfold3")).toBe(true);
-		expect(isLocalEngine("esmfold")).toBe(true);
-		expect(isLocalEngine("alphafold3")).toBe(true);
+	test("type guard distinguishes local and invalid models", () => {
+		for (const engine of LOCAL_ENGINES) {
+			expect(isLocalEngine(engine)).toBe(true);
+		}
 		expect(isLocalEngine("unknown")).toBe(false);
+		expect(isLocalEngine(42)).toBe(false);
 	});
 
 	test("validateChainsForModel checks molecule types, chain counts, and lengths", () => {

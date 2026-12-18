@@ -113,8 +113,7 @@ export type MakeInputExtras = {
 };
 
 /**
- * Builds one molecule input. Protein chains get a custom MSA when provided,
- * otherwise a single-sequence CSV MSA; DNA, RNA, and ligand chains get none.
+ * Builds one molecule input for the workbench.
  */
 export function makeInput(
 	type: MoleculeType,
@@ -122,11 +121,10 @@ export function makeInput(
 	id: string,
 	extras: MakeInputExtras = {},
 ): PredictionInput {
-	const base: PredictionInput = {
+	return {
 		type,
 		sequence,
 		id,
-		output_format: "pdb",
 		...(extras.copies && extras.copies > 1 ? { copies: extras.copies } : {}),
 		...(extras.cyclic && type !== "ligand" ? { cyclic: true } : {}),
 		...(type === "ligand" ? { ligandFormat: extras.ligandFormat ?? "smiles" } : {}),
@@ -136,32 +134,18 @@ export function makeInput(
 			: {}),
 		...(type === "protein" && extras.customMsa ? { customMsa: extras.customMsa } : {}),
 	};
+}
 
-	if (type !== "protein") return base;
-
-	if (extras.customMsa) {
-		return {
-			...base,
-			msa: {
-				main_db:
-					extras.customMsa.format === "a3m"
-						? { a3m: { alignment: extras.customMsa.content, format: "a3m" } }
-						: { csv: { alignment: extras.customMsa.content, format: "csv" } },
-			},
-		};
-	}
-
-	return {
-		...base,
-		msa: {
-			main_db: {
-				csv: {
-					alignment: `key,sequence\n-1,${sequence}`,
-					format: "csv",
-				},
-			},
-		},
-	};
+/**
+ * Advances a chain ID by `steps` positions.
+ * @param id Starting chain ID.
+ * @param steps Number of steps to advance.
+ * @returns The advanced chain ID.
+ */
+function advanceChainId(id: string, steps: number): string {
+	let current = id;
+	for (let i = 0; i < steps; i++) current = nextChainId(current);
+	return current;
 }
 
 /**
@@ -170,14 +154,9 @@ export function makeInput(
  */
 export function relabelChains(inputs: PredictionInput[]): PredictionInput[] {
 	let id = "A";
-	let first = true;
-	return inputs.map((input) => {
-		const assigned = first ? id : (id = nextChainId(id));
-		first = false;
-		const copies = Math.max(1, input.copies ?? 1);
-		for (let c = 1; c < copies; c++) {
-			id = nextChainId(id);
-		}
+	return inputs.map((input, index) => {
+		const assigned = index === 0 ? id : (id = nextChainId(id));
+		id = advanceChainId(id, Math.max(1, input.copies ?? 1) - 1);
 		return { ...input, id: assigned };
 	});
 }
@@ -190,29 +169,6 @@ export function totalChainCopies(inputs: Pick<PredictionInput, "copies">[]): num
 }
 
 /**
- * Expands multi-copy stoichiometry entries into individual per-chain entries with unique IDs.
- * Useful when sending to APIs that require one object per chain instance.
- */
-export function expandChainCopies(inputs: PredictionInput[]): PredictionInput[] {
-	const out: PredictionInput[] = [];
-	let id = "A";
-	let first = true;
-	for (const input of inputs) {
-		const copies = Math.max(1, input.copies ?? 1);
-		for (let c = 0; c < copies; c++) {
-			const assigned = first ? id : (id = nextChainId(id));
-			first = false;
-			const copy: PredictionInput = { ...input, id: assigned };
-			delete copy.copies;
-			// Only attach affinity prediction to the first ligand copy
-			if (c > 0 && copy.predictAffinity) delete copy.predictAffinity;
-			out.push(copy);
-		}
-	}
-	return out;
-}
-
-/**
  * Appends a sequence as a new chain.
  */
 export function appendChain(
@@ -221,15 +177,8 @@ export function appendChain(
 	sequence: string,
 	extras: MakeInputExtras = {},
 ): PredictionInput[] {
-	let nextId = "A";
-	if (inputs.length > 0) {
-		const last = inputs[inputs.length - 1];
-		nextId = nextChainId(last.id);
-		const copies = Math.max(1, last.copies ?? 1);
-		for (let c = 1; c < copies; c++) {
-			nextId = nextChainId(nextId);
-		}
-	}
+	const last = inputs[inputs.length - 1];
+	const nextId = last ? advanceChainId(last.id, Math.max(1, last.copies ?? 1)) : "A";
 	return [...inputs, makeInput(type, sequence, nextId, extras)];
 }
 

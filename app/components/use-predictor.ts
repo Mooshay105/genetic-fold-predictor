@@ -26,10 +26,11 @@ import { authorizeJob } from "@/utils/org-server-actions";
 import { parseResidues, summarizeResidues } from "@/utils/confidence";
 import {
 	Job,
-	JobChain,
 	MAX_JOB_CHAINS,
 	MAX_JOB_NAME_LENGTH,
+	jobResidues,
 	serverMsaProblem,
+	toJobChains,
 	toServerOptions,
 } from "@/utils/fold-server-api";
 import {
@@ -53,7 +54,6 @@ import {
 	MODEL_CATALOG,
 	MODEL_LABELS,
 	PredictionModel,
-	isLocalEngine,
 	serverEngineError,
 	validateChainsForModel,
 } from "@/utils/models";
@@ -86,7 +86,7 @@ import { useFoldServer } from "./use-fold-server";
 import { useSiteVersion } from "./use-site-version";
 
 /** The sequence being typed into the "add chain" row. */
-export type Draft = {
+type Draft = {
 	/** Molecule type of the new chain. */
 	type: MoleculeType;
 	/** Raw text typed so far. */
@@ -96,30 +96,14 @@ export type Draft = {
 };
 
 /** Outcome of the last successful prediction. */
-export type RunInfo = {
+type RunInfo = {
 	/** How long the request took, in milliseconds. */
 	durationMs: number;
-	/** Number of chains sent. */
-	chains: number;
 	/** Model that made the prediction. */
 	model: PredictionModel;
 };
 
 export { MODEL_LABELS };
-
-function toJobChains(inputs: PredictionInput[]): JobChain[] {
-	return relabelChains(inputs).map((input) => ({
-		id: input.id,
-		type: input.type,
-		sequence: input.sequence,
-		...(input.copies && input.copies > 1 ? { copies: input.copies } : {}),
-		...(input.cyclic ? { cyclic: true } : {}),
-		...(input.type === "ligand" ? { ligandFormat: input.ligandFormat ?? "smiles" } : {}),
-		...(input.type === "ligand" && input.predictAffinity ? { predictAffinity: true } : {}),
-		...(input.modifications && input.modifications.length > 0 ? { modifications: input.modifications } : {}),
-		...(input.customMsa ? { customMsa: input.customMsa } : {}),
-	}));
-}
 
 function jobName(name: string): string {
 	return name.trim().slice(0, MAX_JOB_NAME_LENGTH) || "protein";
@@ -297,7 +281,7 @@ export function usePredictor() {
 		(
 			nextModels: StructureModel[],
 			nextProvenance: RunProvenance | null,
-			runInfo: RunInfo,
+			runInfo: RunInfo | null,
 			serverJobId: string | null = null,
 		) => {
 			setModels(nextModels);
@@ -311,7 +295,6 @@ export function usePredictor() {
 	);
 
 	const addDraft = useCallback(() => {
-		// If user pasted multi-FASTA into the draft box for a polymer, import all entries automatically!
 		if (draft.type !== "ligand" && draft.sequence.includes(">")) {
 			const entries = parseFasta(draft.sequence);
 			if (entries.length > 0) {
@@ -515,38 +498,52 @@ export function usePredictor() {
 		return result.value ?? connection;
 	}, [connection, orgServerId, instanceId]);
 
+	const runServerAction = useCallback(
+		async (errorPrefix: string, action: (conn: NonNullable<typeof connection>) => Promise<void>) => {
+			if (!connection) return;
+			setServerBusy(true);
+			try {
+				await action(connection);
+			} catch (err) {
+				setError(`${errorPrefix} ${errorMessage(err)}`);
+			} finally {
+				setServerBusy(false);
+			}
+		},
+		[connection],
+	);
+
 	const queueChains = useCallback(
-		async (chains: PredictionInput[], reason: string, engineOverride?: LocalEngine) => {
+		async (chains: PredictionInput[]) => {
 			if (!connection) return false;
-			const targetEngine: LocalEngine = engineOverride ?? (isLocalEngine(model) ? model : "boltz2");
-			const compatibility = validateChainsForModel(targetEngine, chains);
+			const compatibility = validateChainsForModel(model, chains);
 			if (compatibility) {
-				setError(`${reason}${compatibility}`);
+				setError(compatibility);
 				return false;
 			}
-			const engineError = serverEngineError(targetEngine, serverEngines);
+			const engineError = serverEngineError(model, serverEngines);
 			if (engineError) {
-				setError(reason + engineError);
+				setError(engineError);
 				return false;
 			}
 			try {
-				const jobOptions = toServerOptions(options, targetEngine, serverMsaMode);
-				const job = await createJob(await jobConnection(targetEngine), {
+				const jobOptions = toServerOptions(options, model, serverMsaMode);
+				const job = await createJob(await jobConnection(model), {
 					name: jobName(name),
-					model: targetEngine,
-					chains: toJobChains(chains),
+					model,
+					chains: toJobChains(relabelChains(chains)),
 					options: jobOptions,
 					...(constraints.length > 0 ? { constraints } : {}),
 					...(templates.length > 0 ? { templates } : {}),
 				});
 				const ahead = job.position ?? 0;
 				setNotice(
-					`${reason}Queued "${job.name}" (${MODEL_LABELS[targetEngine]}) on your fold server${ahead > 0 ? ` behind ${ahead} other job${ahead === 1 ? "" : "s"}` : ""}. Open Jobs to check on it or edit it.`,
+					`Queued "${job.name}" (${MODEL_LABELS[model]}) on your fold server${ahead > 0 ? ` behind ${ahead} other job${ahead === 1 ? "" : "s"}` : ""}. Open Jobs to check on it or edit it.`,
 				);
 				refreshServer();
 				return true;
 			} catch (err) {
-				setError(`Oops! ${reason}Your fold server could not queue it either. ${errorMessage(err)}`);
+				setError(`Oops! Your fold server could not queue it either. ${errorMessage(err)}`);
 				return false;
 			}
 		},
@@ -559,8 +556,7 @@ export function usePredictor() {
 				setError("Connect your fold server (Settings > Fold servers) to queue batch screening jobs.");
 				return false;
 			}
-			const targetEngine: LocalEngine = isLocalEngine(model) ? model : "boltz2";
-			const engineError = serverEngineError(targetEngine, serverEngines);
+			const engineError = serverEngineError(model, serverEngines);
 			if (engineError) {
 				setError(engineError);
 				return false;
@@ -570,16 +566,16 @@ export function usePredictor() {
 			let queued = 0;
 			try {
 				for (const spec of jobs) {
-					const jobOptions = toServerOptions(options, targetEngine, serverMsaMode);
-					await createJob(await jobConnection(targetEngine), {
+					const jobOptions = toServerOptions(options, model, serverMsaMode);
+					await createJob(await jobConnection(model), {
 						name: jobName(spec.name),
-						model: targetEngine,
+						model,
 						chains: spec.chains,
 						options: jobOptions,
 					});
 					queued++;
 				}
-				setNotice(`Queued ${queued} batch job${queued === 1 ? "" : "s"} (${MODEL_LABELS[targetEngine]}) on your fold server.`);
+				setNotice(`Queued ${queued} batch job${queued === 1 ? "" : "s"} (${MODEL_LABELS[model]}) on your fold server.`);
 				refreshServer();
 				setBatchOpen(false);
 				return true;
@@ -594,34 +590,21 @@ export function usePredictor() {
 		[connection, model, options, refreshServer, serverEngines, serverMsaMode, jobConnection],
 	);
 
-	const predict = useCallback(async () => {
+	const queueCurrent = useCallback(async () => {
 		const chains = readyChains();
 		if (!chains) return;
 		setError("");
 		setNotice("");
-
-		const modelCompatibility = validateChainsForModel(model, chains);
-		if (modelCompatibility) {
-			setError(modelCompatibility);
-			return;
-		}
 		if (!connection) {
 			setError("Connect a fold-server in Settings > Fold servers to run predictions.");
 			return;
 		}
 		setServerBusy(true);
-		await queueChains(chains, "", model);
+		await queueChains(chains);
 		setServerBusy(false);
-	}, [readyChains, model, connection, queueChains]);
+	}, [readyChains, connection, queueChains]);
 
-	const queueCurrent = useCallback(async () => {
-		const chains = readyChains();
-		if (!chains) return;
-		setServerBusy(true);
-		setNotice("");
-		await queueChains(chains, "");
-		setServerBusy(false);
-	}, [readyChains, queueChains]);
+	const predict = queueCurrent;
 
 	const editJob = useCallback(
 		(job: Job) => {
@@ -655,7 +638,7 @@ export function usePredictor() {
 	const cancelEdit = useCallback(() => setEditing(null), []);
 
 	const saveJob = useCallback(async () => {
-		if (!connection || !editingJob) return;
+		if (!editingJob) return;
 		const engineError = serverEngineError(model, serverEngines);
 		if (engineError) {
 			setError(engineError);
@@ -663,13 +646,12 @@ export function usePredictor() {
 		}
 		const chains = readyChains();
 		if (!chains) return;
-		setServerBusy(true);
-		try {
+		await runServerAction("Oops! Could not save the job.", async () => {
 			const jobOptions = toServerOptions(options, model, serverMsaMode);
 			const job = await updateJob(await jobConnection(model), editingJob.id, {
 				name: jobName(name),
-				...(isLocalEngine(model) ? { model } : {}),
-				chains: toJobChains(chains),
+				model,
+				chains: toJobChains(relabelChains(chains)),
 				options: jobOptions,
 				constraints,
 				templates,
@@ -677,19 +659,13 @@ export function usePredictor() {
 			setEditing(null);
 			setNotice(`Saved your changes to "${job.name}". ${job.status === "queued" ? "It is back in the queue." : ""}`.trim());
 			refreshServer();
-		} catch (err) {
-			setError(`Oops! Could not save the job. ${errorMessage(err)}`);
-		} finally {
-			setServerBusy(false);
-		}
-	}, [connection, editingJob, readyChains, name, model, options, constraints, templates, refreshServer, serverEngines, serverMsaMode, jobConnection]);
+		});
+	}, [editingJob, readyChains, name, model, options, constraints, templates, refreshServer, serverEngines, serverMsaMode, jobConnection, runServerAction]);
 
 	const openJob = useCallback(
 		async (job: Job) => {
-			if (!connection) return;
-			setServerBusy(true);
-			try {
-				const result = await getJobStructure(connection, job.id);
+			await runServerAction("Oops! Could not load the structure.", async (conn) => {
+				const result = await getJobStructure(conn, job.id);
 				const resultFormat = result.format ?? "cif";
 				const jobModel = result.provenance?.model ?? job.model ?? "boltz2";
 				const nextModels: StructureModel[] =
@@ -710,18 +686,14 @@ export function usePredictor() {
 						options: job.options,
 						yaml: result.yaml,
 					},
-					{ durationMs: took, chains: totalChainCopies(job.chains), model: jobModel },
+					{ durationMs: took, model: jobModel },
 					job.id,
 				);
 				setServerOpen(false);
 				void checkForSiteUpdate();
-			} catch (err) {
-				setError(`Oops! Could not load the structure. ${errorMessage(err)}`);
-			} finally {
-				setServerBusy(false);
-			}
+			});
 		},
-		[connection, loadModelsResult, checkForSiteUpdate],
+		[loadModelsResult, checkForSiteUpdate, runServerAction],
 	);
 
 	const openHistoryRun = useCallback(
@@ -732,7 +704,6 @@ export function usePredictor() {
 				record.provenance,
 				{
 					durationMs: record.provenance.durationMs ?? 0,
-					chains: record.chains,
 					model: record.provenance.model,
 				},
 				null,
@@ -756,56 +727,35 @@ export function usePredictor() {
 	}, []);
 
 	const cancelServerJob = useCallback(
-		async (job: Job) => {
-			if (!connection) return;
-			setServerBusy(true);
-			try {
-				await cancelJob(connection, job.id);
+		(job: Job) =>
+			runServerAction("Oops! Could not cancel the job.", async (conn) => {
+				await cancelJob(conn, job.id);
 				await refreshServer();
-			} catch (err) {
-				setError(`Oops! Could not cancel the job. ${errorMessage(err)}`);
-			} finally {
-				setServerBusy(false);
-			}
-		},
-		[connection, refreshServer],
+			}),
+		[refreshServer, runServerAction],
 	);
 
 	const retryServerJob = useCallback(
-		async (job: Job) => {
-			if (!connection) return;
-			setServerBusy(true);
-			try {
+		(job: Job) =>
+			runServerAction("Oops! Could not retry the job.", async () => {
 				if (job.options?.msaMode === "server") {
 					const problem = serverMsaProblem(job.model ?? "boltz2", serverMsaMode);
 					if (problem) throw new Error(problem + " Edit the job before retrying.");
 				}
 				await retryJob(await jobConnection(job.model ?? "boltz2"), job.id);
 				await refreshServer();
-			} catch (err) {
-				setError(`Oops! Could not retry the job. ${errorMessage(err)}`);
-			} finally {
-				setServerBusy(false);
-			}
-		},
-		[connection, refreshServer, serverMsaMode, jobConnection],
+			}),
+		[refreshServer, serverMsaMode, jobConnection, runServerAction],
 	);
 
 	const removeJob = useCallback(
-		async (job: Job) => {
-			if (!connection) return;
-			setServerBusy(true);
-			try {
-				await deleteJob(connection, job.id);
+		(job: Job) =>
+			runServerAction("Oops! Could not delete the job.", async (conn) => {
+				await deleteJob(conn, job.id);
 				setEditing((current) => (current?.job.id === job.id ? null : current));
 				await refreshServer();
-			} catch (err) {
-				setError(`Oops! Could not delete the job. ${errorMessage(err)}`);
-			} finally {
-				setServerBusy(false);
-			}
-		},
-		[connection, refreshServer],
+			}),
+		[refreshServer, runServerAction],
 	);
 
 	const toggleChainVisibility = useCallback((chain: string) => {
@@ -906,15 +856,10 @@ export function usePredictor() {
 	const loadDesignedStructure = useCallback(
 		(designed: Structure, title?: string) => {
 			if (title) setName(title.slice(0, MAX_JOB_NAME_LENGTH));
-			setModels([{ index: 0, text: designed.text, format: designed.format }]);
-			setActiveModelIndex(0);
-			setProvenance(null);
-			setLastRun(null);
-			setActiveServerJobId(null);
-			resetViewerAnnotations();
+			loadModelsResult([{ index: 0, text: designed.text, format: designed.format }], null, null, null);
 			setError("");
 		},
-		[resetViewerAnnotations],
+		[loadModelsResult],
 	);
 
 	const loadDesignedSequence = useCallback((sequence: string, title?: string) => {
@@ -939,10 +884,7 @@ export function usePredictor() {
 			status: job.status,
 			model: job.model ?? "boltz2",
 			chains: totalChainCopies(job.chains),
-			residues: job.chains.reduce(
-				(sum, c) => sum + (c.type === "ligand" ? 0 : c.sequence.length * Math.max(1, c.copies ?? 1)),
-				0,
-			),
+			residues: jobResidues(job),
 			meanPlddt: job.summary?.meanPlddt,
 			ptm: job.summary?.ptm,
 			iptm: job.summary?.iptm,

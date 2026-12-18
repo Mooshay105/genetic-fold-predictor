@@ -28,7 +28,7 @@ export type CustomMsa = {
 };
 
 /** Pocket contact constraint guiding a ligand or binder chain toward specified receptor residues. */
-export type PocketConstraint = {
+type PocketConstraint = {
 	type: "pocket";
 	/** Chain ID of the binder (typically a ligand or peptide chain). */
 	binder: string;
@@ -41,7 +41,7 @@ export type PocketConstraint = {
 };
 
 /** Covalent bond constraint between two specific atoms. */
-export type BondConstraint = {
+type BondConstraint = {
 	type: "bond";
 	/** First atom as `[chainId, 1-based residue index, atomName]`. */
 	atom1: [string, number, string];
@@ -107,22 +107,6 @@ export type PredictionInput = {
 	modifications?: ResidueModification[];
 	/** Custom uploaded MSA for this chain. */
 	customMsa?: CustomMsa;
-	/** Single-sequence, custom, or server-fetched MSA keyed by database name. */
-	msa?: Record<
-		string,
-		{
-			csv?: {
-				alignment: string;
-				format: "csv";
-			};
-			a3m?: {
-				alignment: string;
-				format: "a3m";
-			};
-		}
-	>;
-	/** Structure format to return. */
-	output_format: "pdb";
 };
 
 /** Boltz-2 ligand binding affinity prediction. */

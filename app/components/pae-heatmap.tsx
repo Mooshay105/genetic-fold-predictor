@@ -20,7 +20,6 @@ type PaeHeatmapProps = {
 /** Maps a PAE value in Å (0..31.75) to an AlphaFold-style green-to-white RGB triple. */
 function paeColorRgb(value: number): [number, number, number] {
 	const clamped = Math.max(0, Math.min(31.75, value)) / 31.75;
-	// 0 Å -> #004d26 (0, 77, 38), 31.75 Å -> #ffffff (255, 255, 255)
 	const r = Math.round(clamped * 255);
 	const g = Math.round(77 + clamped * (255 - 77));
 	const b = Math.round(38 + clamped * (255 - 38));
@@ -55,7 +54,6 @@ export function PaeHeatmap({ matrix, paeSize, residues, chains, onSelectPair }: 
 		}
 		ctx.putImageData(img, 0, 0);
 
-		// Draw chain dividers
 		if (chains.length > 1 && fullSize > 0) {
 			ctx.strokeStyle = "rgba(0, 0, 0, 0.45)";
 			ctx.lineWidth = Math.max(1, dim / 200);
@@ -83,22 +81,22 @@ export function PaeHeatmap({ matrix, paeSize, residues, chains, onSelectPair }: 
 		return { val, resA, resB, y, x };
 	};
 
+	const inspect = (event: React.MouseEvent<HTMLCanvasElement>) => {
+		const hit = mapEvent(event);
+		const labelA = hit.resA ? `${hit.resA.chain}:${hit.resA.resName}${hit.resA.resSeq}` : `#${hit.y + 1}`;
+		const labelB = hit.resB ? `${hit.resB.chain}:${hit.resB.resName}${hit.resB.resSeq}` : `#${hit.x + 1}`;
+		setHoverInfo(`Aligned ${labelA} vs Scored ${labelB} → ${hit.val.toFixed(1)} Å`);
+		return hit;
+	};
+
 	return (
 		<div className="flex flex-col gap-2">
 			<div className="flex flex-row items-start gap-3 flex-wrap">
 				<canvas
 					ref={canvasRef}
-					onMouseMove={(e) => {
-						const { val, resA, resB, y, x } = mapEvent(e);
-						const labelA = resA ? `${resA.chain}:${resA.resName}${resA.resSeq}` : `#${y + 1}`;
-						const labelB = resB ? `${resB.chain}:${resB.resName}${resB.resSeq}` : `#${x + 1}`;
-						setHoverInfo(`Aligned ${labelA} vs Scored ${labelB} → ${val.toFixed(1)} Å`);
-					}}
+					onMouseMove={inspect}
 					onClick={(e) => {
-						const { val, resA, resB, y, x } = mapEvent(e);
-						const labelA = resA ? `${resA.chain}:${resA.resName}${resA.resSeq}` : `#${y + 1}`;
-						const labelB = resB ? `${resB.chain}:${resB.resName}${resB.resSeq}` : `#${x + 1}`;
-						setHoverInfo(`Aligned ${labelA} vs Scored ${labelB} → ${val.toFixed(1)} Å`);
+						const { resA, resB } = inspect(e);
 						if (resA && onSelectPair) {
 							onSelectPair({
 								chain: resA.chain,
