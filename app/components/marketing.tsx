@@ -95,8 +95,8 @@ export function Marketing() {
 					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
 						Docs
 					</Link>
-					<Link href="/pricing" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
-						Pricing
+					<Link href="/support" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
+						Support
 					</Link>
 					<AccountControls signedOutSettings={false} />
 					<WorkbenchLink className={`${primaryButton} hidden sm:inline-flex items-center`}>

@@ -98,7 +98,7 @@ test("robots rules keep crawlers out of the workbench and the API and name the s
 });
 
 test("review copies keep the static policy and opt out of search discovery", () => {
-	for (const path of ["/pricing", "/terms", "/acceptable-use", "/security", "/licences", "/privacy"]) {
+	for (const path of ["/terms", "/acceptable-use", "/security", "/licences", "/privacy"]) {
 		expect(isPublicPage(path)).toBe(true);
 		expect(publicPageMetadata(path)).toMatchObject({ robots: NO_INDEX });
 		expect(SITEMAP_PATHS).not.toContain(path);

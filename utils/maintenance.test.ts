@@ -40,7 +40,7 @@ test("local development needs no Vercel credentials", async () => {
 });
 
 test("maintenance covers direct pages, API routes, server actions and HEAD without caching", async () => {
-	for (const path of ["/", "/docs", "/app", "/app/billing", "/privacy"]) {
+	for (const path of ["/", "/docs", "/app", "/support", "/privacy"]) {
 		const response = maintenanceResponse(path, "GET");
 		expect(response.status).toBe(503);
 		expect(response.headers.get("cache-control")).toContain("no-store");

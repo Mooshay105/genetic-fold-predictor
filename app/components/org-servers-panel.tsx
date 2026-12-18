@@ -443,22 +443,6 @@ export function OrgServersPanel() {
 				<p className={s.muted}>Loading...</p>
 			) : (
 				<>
-					{current.billing && (
-						<a href="/app/billing" className="self-start underline">
-							{current.billing === "test" ? "Billing (Stripe test mode)" : "Billing"}
-						</a>
-					)}
-					{current.hostedPlan && (
-						<section className={s.box}>
-							<h3 className="font-bold">Hosted predictions preview</h3>
-							<p className={s.muted}>
-								{"message" in current.hostedPlan ? current.hostedPlan.message :
-									current.hostedPlan.plan === "pro" ? "Pro has a monthly organization fee plus usage charges, with no weekly prediction limit." :
-									`Enterprise includes ${current.hostedPlan.limit} predictions per rolling seven days for this organization.`}
-							</p>
-							<p className={s.muted}>Hosted predictions are paused. An organization admin can check billing options.</p>
-						</section>
-					)}
 					{current.servers.length === 0 && (
 						<p className={s.muted}>
 							{current.isAdmin ? "No servers yet. Add one below." : "No servers yet. Ask an organization admin to add one."}

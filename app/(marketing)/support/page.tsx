@@ -16,15 +16,9 @@ export default function SupportPage() {
 						You can view earlier results in Jobs and history. New predictions are paused until screening is available.</p>
 					<p className="mt-2">Missing a shared server? Check that you selected the right organization and ask its administrator to confirm your access.</p>
 				</section>
-				<section id="billing">
-					<h2 className="mb-2 text-xl font-bold">Checking a bill</h2>
-					<p>Organization administrators can open <Link className="underline" href="/app/billing">Billing</Link> to check the usage cap.
-						It includes markup. The subscription fee and tax are separate. A hold reduces the available balance while a charge is pending.</p>
-					<p className="mt-2">If totals differ, wait a few minutes and compare again. Use Manage billing to check invoices, update a payment method or cancel. In test mode, use test cards only.</p>
-				</section>
 				<section className="border-t border-line/30 pt-6">
-					<h2 className="mb-2 text-xl font-bold">Contact Vecklab</h2>
-					<p>Tell us what you expected and what happened. Please leave out sequences, files, payment details, passwords and private links.</p>
+					<h2 className="mb-2 text-xl font-bold">Contact the maintainer</h2>
+					<p>Tell us what you expected and what happened. Please leave out sequences, files, passwords and private links.</p>
 					<div className="my-4 flex flex-wrap gap-3">
 						<a className={primaryButton} href="mailto:malcolm@malcolmjh.com?subject=Protein%20Fold%20Predictor%20bug&amp;body=Steps%20to%20repeat%0A%0AExpected%20result%0A%0AActual%20result%0A%0ABrowser%20and%20device%0A">Report a bug</a>
 						<a className={button} href="mailto:malcolm@malcolmjh.com?subject=Protein%20Fold%20Predictor%20feedback">Send feedback</a>

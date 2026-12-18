@@ -16,7 +16,6 @@ export default function TermsPage() {
 				<ul className="list-disc pl-5 flex flex-col gap-1.5">
 					<li>Who may create an account and use the workbench, alone or as part of an organization.</li>
 					<li>The split of responsibility between this site and the fold-servers that users and organizations host themselves.</li>
-					<li>Paid plans, once they exist.</li>
 					<li>Model licences, which come from each model&apos;s authors and apply on their own terms.</li>
 					<li>
 						The{" "}

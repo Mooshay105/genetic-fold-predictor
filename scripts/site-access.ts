@@ -1,5 +1,5 @@
 const domain = "protein-fold-predictor.malcolmjh.com";
-const routes = ["/", "/app", "/app/billing", "/terms", "/api/version"];
+const routes = ["/", "/app", "/support", "/terms", "/api/version"];
 
 type Probe = (url: string, init: RequestInit) => Promise<Response>;
 

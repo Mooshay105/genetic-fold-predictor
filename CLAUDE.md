@@ -59,11 +59,8 @@ sends a daily heartbeat (install id, version, channel, emergency updates on/off;
 `server/src/telemetry.ts`) to `/api/heartbeat`, which forwards it to PostHog;
 `--no-telemetry` or `FOLD_SERVER_TELEMETRY=0` stops it.
 
-Billing uses Stripe through its REST API (`utils/stripe-billing.ts`, actions in
-`utils/billing-actions.ts`, page `/app/billing`, setup in `docs/stripe-setup.md`).
-The key prefix picks test or live mode; test keys are refused in production and
-live keys need `STRIPE_LIVE_PAYMENTS=1` in production. There are no webhooks: the
-server reads the subscription from Stripe on each check.
+The site connects to personal and organization-run fold-servers only.
+Turso limits authenticated heartbeats independently of server access.
 
 Accounts use Clerk (`@clerk/nextjs`, Core 3: use `<Show>`, not `SignedIn`;
 `proxy.ts` runs `clerkMiddleware`). Users join Clerk organizations; an
