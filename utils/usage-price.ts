@@ -12,11 +12,17 @@ export function usagePrice(costCents: number): number {
 	return Math.floor((costCents * 3 + 1) / 2);
 }
 
-/** Estimates one marked-up charge from a USD hourly rate in cents and billed minutes. */
-export function estimateUsage(hourlyCents: number, minutes: number): number | null {
-	if (!Number.isSafeInteger(hourlyCents) || hourlyCents < 1 || hourlyCents > 999999999 ||
+/** Parses a USD hourly rate into thousandths of a dollar for the cost estimator. */
+export function hourlyMills(input: string): number | null {
+	const parts = /^(\d{1,7})(?:[.,](\d{1,3}))?$/.exec(input.trim());
+	return parts ? Number(parts[1]) * 1000 + Number((parts[2] ?? "").padEnd(3, "0")) : null;
+}
+
+/** Returns marked-up USD cents from thousandths of a dollar per hour and whole minutes. */
+export function estimateUsage(mills: number, minutes: number): number | null {
+	if (!Number.isSafeInteger(mills) || mills < 1 || mills > 9999999999 ||
 		!Number.isSafeInteger(minutes) || minutes < 1 || minutes > 1440) return null;
-	return Math.floor((hourlyCents * minutes + 20) / 40);
+	return Math.floor((mills * minutes + 200) / 400);
 }
 
 export type UsageSummary = {

@@ -6,7 +6,7 @@ import { useDisplayCurrency } from "@/app/components/display-currency";
 import { control, primaryButton } from "@/app/components/ui";
 import { saveUsageCap } from "@/utils/billing-actions";
 import { displayPrice, PRO_MONTHLY_USD } from "@/utils/pricing-currency";
-import { estimateUsage, usdCents, type UsageSummary } from "@/utils/usage-price";
+import { estimateUsage, hourlyMills, usdCents, type UsageSummary } from "@/utils/usage-price";
 
 type Props = { orgId: string; budget?: UsageSummary | null; test: boolean };
 
@@ -20,7 +20,7 @@ export function Spending({ orgId, budget, test }: Props) {
 	const [message, setMessage] = useState("");
 	const cap = usdCents(input);
 	const base = PRO_MONTHLY_USD * 100;
-	const quote = estimateUsage(usdCents(hourly) ?? 0, /^\d{1,4}$/.test(minutes) ? Number(minutes) : 0);
+	const quote = estimateUsage(hourlyMills(hourly) ?? 0, /^\d{1,4}$/.test(minutes) ? Number(minutes) : 0);
 
 	function money(cents: number) {
 		const usd = displayPrice(cents / 100, "USD", null, "en-US");
@@ -93,7 +93,7 @@ export function Spending({ orgId, budget, test }: Props) {
 					</label>
 				</div>
 				<p className="mt-3 font-bold" aria-live="polite">
-					{quote === null ? "Enter a positive hourly cost and 1–1,440 whole minutes." : "Including markup, before tax · " + money(quote)}
+					{quote === null ? "Enter a positive hourly cost with up to three decimal places and 1–1,440 whole minutes." : "Including markup, before tax · " + money(quote)}
 				</p>
 				{budget && quote !== null && quote > budget.remaining && <p className="text-amber-200">This exceeds your remaining cap.</p>}
 			</details>

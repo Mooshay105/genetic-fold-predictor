@@ -1,0 +1,38 @@
+{
+	"$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+	"contentVersion": "1.0.0.0",
+	"parameters": {
+		"monthlyBudgetInBillingCurrency": { "type": "int", "minValue": 1 },
+		"ownerEmail": { "type": "secureString" },
+		"monthStartUtc": { "type": "string" }
+	},
+	"resources": [
+		{
+			"type": "Microsoft.Consumption/budgets",
+			"apiVersion": "2024-08-01",
+			"name": "vecklab-monthly",
+			"properties": {
+				"category": "Cost",
+				"amount": "[parameters('monthlyBudgetInBillingCurrency')]",
+				"timeGrain": "Monthly",
+				"timePeriod": { "startDate": "[parameters('monthStartUtc')]" },
+				"notifications": {
+					"warning": {
+						"enabled": true,
+						"operator": "GreaterThanOrEqualTo",
+						"threshold": 75,
+						"thresholdType": "Actual",
+						"contactEmails": ["[parameters('ownerEmail')]"]
+					},
+					"limit": {
+						"enabled": true,
+						"operator": "GreaterThanOrEqualTo",
+						"threshold": 100,
+						"thresholdType": "Actual",
+						"contactEmails": ["[parameters('ownerEmail')]"]
+					}
+				}
+			}
+		}
+	]
+}

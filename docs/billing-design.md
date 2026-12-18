@@ -78,6 +78,22 @@ Stripe directly.
   events and invoices in Stripe. Never resend under a new ID to fix a timeout.
   Historical samples sent before this ledger and Dashboard entries are excluded.
 
+### Invoice checks and failure handling
+
+A failed test job releases the full reservation before contacting the meter.
+A failure discovered after submission requires review. Never mark a refund
+complete based only on a local update. A [meter event adjustment](https://docs.stripe.com/api/billing/meter-event-adjustment/create)
+can be pending. Finalized invoices require separate handling.
+
+Admins can compare acknowledged usage with the upcoming invoice. The check
+requires one unprorated usage line for the correct period and price. It compares
+the [line subtotal](https://docs.stripe.com/api/invoice-line-item/object)
+before tax and discounts. Differences, pending holds and partial previews
+require investigation. Scheduled cancellation displays the UTC date.
+An overdue, unpaid or expired subscription blocks new usage.
+
+See the [private beta checklist](beta-checks.md) for recovery and testing.
+
 ## 4. Access and accounting before launch
 
 Resolve hosted server identity and the active organization on the server. Apply
@@ -91,7 +107,7 @@ positive integer `hostedWeeklyLimit`. Reject invalid overrides.
 Before real hosted work, connect the spending ledger to a trusted provider
 quote and authenticated completion events. Define billing for startup, storage,
 retries, cancellations and batch jobs. Add recovery for orphaned holds, asynchronous
-meter errors, refunds and invoice reconciliation. Decide retention, grace periods,
+meter errors, refunds and finalized invoice reconciliation. Decide retention, grace periods,
 tax and proration. Do not enable live payments or hosted access during beta.
 See [cloud planning](cloud-budget.md).
 

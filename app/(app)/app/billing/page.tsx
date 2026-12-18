@@ -27,7 +27,7 @@ export default async function BillingPage() {
 	const status = await billingStatus(access.orgId);
 	const test = config.mode === "test";
 	return (
-		<main className="mx-auto flex max-w-2xl flex-col gap-5 px-5 py-10">
+		<main className="mx-auto flex max-w-2xl flex-col gap-5 px-3 py-5 sm:px-5 sm:py-10">
 			<Link href="/app" className="self-start underline">Back to the workbench</Link>
 			<div>
 				{test && <p className="font-bold text-amber-300">Stripe test mode · No real money</p>}
@@ -37,7 +37,7 @@ export default async function BillingPage() {
 				</p>
 			</div>
 			{status.ok ? (
-				<section className="flex flex-col gap-4 rounded-xl border border-line/40 p-5">
+				<section className="flex flex-col gap-4 rounded-xl border border-line/40 p-3 sm:p-5">
 					<h2 className="break-words text-xl font-bold">{status.name}</h2>
 					<dl className="flex flex-col gap-2">
 						<div className="flex flex-wrap justify-between gap-2"><dt>Monthly fee per organization</dt><dd>USD 10.00</dd></div>
@@ -46,6 +46,9 @@ export default async function BillingPage() {
 					<p className="border-t border-line/30 pt-4 font-bold">
 						{status.status ? STATUS[status.status] ?? "Subscription status: " + status.status : "No subscription"}
 					</p>
+					{status.cancelAt && (
+						<p className="text-amber-200">Cancellation scheduled for {new Date(status.cancelAt * 1000).toISOString().slice(0, 10)} (UTC). Check Manage billing for details.</p>
+					)}
 					{!status.status && (
 						<p className="text-secondary-font-color">Stripe bills the monthly fee upfront and usage at renewal.</p>
 					)}
@@ -56,7 +59,10 @@ export default async function BillingPage() {
 					<Spending key={access.orgId + "-spending"} orgId={access.orgId} budget={status.budget} test={test} />
 				</section>
 			) : <p role="alert">{status.message}</p>}
-			<a href="/app/billing" className="self-start underline">Refresh billing status</a>
+			<div className="flex flex-wrap justify-between gap-3">
+				<a href="/app/billing" className="underline">Refresh billing status</a>
+				<Link href="/support#billing" className="underline">Billing help</Link>
+			</div>
 		</main>
 	);
 }

@@ -67,7 +67,7 @@ test("builds titles, canonical paths and link previews", () => {
 });
 
 test("lists public pages for the sitemap and the static policy, never the workbench", () => {
-	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/credits"]);
+	expect(SITEMAP_PATHS).toEqual(["/", "/docs", "/support", "/credits"]);
 	expect(new Set(SITEMAP_PATHS).size).toBe(SITEMAP_PATHS.length);
 	for (const page of PUBLIC_PAGES) expect(page.description.length).toBeGreaterThan(10);
 	expect(isPublicPage("/")).toBe(true);
@@ -104,4 +104,8 @@ test("review copies keep the static policy and opt out of search discovery", () 
 		expect(SITEMAP_PATHS).not.toContain(path);
 	}
 	expect(publicPageMetadata("/docs")).not.toHaveProperty("robots");
+});
+
+test("preview disallows all crawlers and omits sitemap discovery", () => {
+	expect(robotsRules({ VERCEL_ENV: "preview" })).toEqual({ rules: [{ userAgent: "*", disallow: "/" }] });
 });

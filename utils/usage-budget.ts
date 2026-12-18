@@ -117,3 +117,29 @@ export async function reportUsage(db: LibSQLDatabase, p: UsagePeriod, id: string
 	await db.run(sql`UPDATE pro_usage SET state='reported' WHERE ${match} AND state='pending'`);
 	return true;
 }
+
+/**
+ * Settles a previously authorized hold after a trusted completion or server fault.
+ * @param db Database holding the reservation.
+ * @param period Verified organization and billing period.
+ * @param id Original server-issued event identifier.
+ * @param outcome Final amount including markup or a failure with no charge.
+ * @param send Stripe transport bound to the same customer and event.
+ * @param now Unix seconds for the retry deadline.
+ * @returns A final, previously recorded, or unresolved outcome. Never credits an unconfirmed reversal.
+ */
+export async function finishUsage(db: LibSQLDatabase, period: UsagePeriod, id: string,
+	outcome: { billed: number } | { failed: true }, send: (cents: number, created: number) => Promise<void>,
+	now = Math.floor(Date.now() / 1000)) {
+	const cents = "failed" in outcome ? 0 : outcome.billed;
+	if (!Number.isSafeInteger(cents) || cents < 0) throw new Error("Invalid charge");
+	await settleUsage(db, period, id, cents);
+	const key = await accountKey(db, period);
+	const [row] = await db.all<{ state: string; amount: number }>(sql`SELECT state,amount FROM pro_usage
+		WHERE account=${key} AND period=${period.start} AND event=${eventKey(period, id)}`);
+	if (!row) return "blocked";
+	if (row.amount !== cents) return "review";
+	if (row.state === "released") return "released";
+	if (row.state === "reported") return "reported";
+	return await reportUsage(db, period, id, send, now) ? "reported" : "review";
+}
