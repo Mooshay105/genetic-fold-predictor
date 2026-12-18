@@ -21,7 +21,7 @@ export default function AcceptableUsePage() {
 				<p>Use your own account and only the servers and records you are authorised to access. Do not share tokens, probe another user’s jobs, interfere with logs or controls, overwhelm shared resources or attempt to circumvent limits. Do not use results to identify individuals.</p>
 			</ProseSection>
 			<ProseSection title="If something goes wrong">
-				<p>Stop the affected activity. Report concerns privately to your supervisor or organisation’s security team and, if the website is involved, to the maintainer. Give the time, a general description and any non-sensitive incident reference. Keep sensitive evidence in approved systems. For immediate danger use local emergency services.</p>
+				<p>Stop the affected activity. Report concerns privately to your supervisor or organisation’s security team and, if the website is involved, to malcolm@malcolmjh.com. Keep incident details out of public issues. Give the time, a general description and any non-sensitive incident reference. Keep sensitive evidence in approved systems. For immediate danger use local emergency services.</p>
 			</ProseSection>
 			<ProseSection title="Review and enforcement">
 				<p>The responsible operator may pause submissions, preserve necessary records, restrict access or refer serious incidents to the appropriate authority. Decisions should consider the risk, evidence and impact. Request review through a private contact with your organisation or the maintainer. Review does not override mandatory screening.</p>

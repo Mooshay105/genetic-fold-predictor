@@ -1,5 +1,7 @@
 "use client";
 
+import { serverActionResult } from "@/utils/server-action-result";
+
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
@@ -46,7 +48,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 
 	const withConnection = useCallback(
 		async <T,>(run: (connection: { url: string; token: string }) => Promise<T>): Promise<T | null> => {
-			const ticket = await getServerTicket(server.id);
+			const ticket = await serverActionResult(getServerTicket(server.id));
 			if (!ticket.ok) {
 				setMessage(ticket.message);
 				return null;
@@ -123,7 +125,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 
 	return (
 		<div className="flex flex-col gap-2">
-			{message && <p className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
+			{message && <p role="status" className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
 			{status === null ? (
 				!message && <p className={s.muted}>Loading status...</p>
 			) : (
@@ -276,7 +278,7 @@ function ServerMemberPanel({ server }: { server: OrgServer }) {
 	useEffect(() => {
 		let live = true;
 		(async () => {
-			const ticket = await getServerTicket(server.id);
+			const ticket = await serverActionResult(getServerTicket(server.id));
 			if (!live) return;
 			if (!ticket.ok) {
 				setMessage(ticket.message);
@@ -294,7 +296,7 @@ function ServerMemberPanel({ server }: { server: OrgServer }) {
 		};
 	}, [server.id]);
 
-	if (message) return <p className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>;
+	if (message) return <p role="status" className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>;
 	if (!info) return <p className={s.muted}>Checking...</p>;
 	return (
 		<p>
@@ -343,7 +345,7 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 					}
 					warning = "Added, but this browser could not reach the server. Members on other networks may still reach it.";
 				}
-				const result = await addOrgServer(name, link);
+				const result = await serverActionResult(addOrgServer(name, link));
 				setBusy(false);
 				if (!result.ok) {
 					setMessage(result.message);
@@ -389,7 +391,7 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 					{busy ? "Adding..." : "Add server"}
 				</button>
 			</div>
-			{message && <p className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
+			{message && <p role="status" className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
 		</form>
 	);
 }
@@ -403,10 +405,12 @@ export function OrgServersPanel() {
 	useEffect(() => {
 		if (!isLoaded || !isSignedIn || !orgId) return;
 		let live = true;
-		listOrgServers().then((result) => {
+		serverActionResult(listOrgServers()).then((result) => {
 			if (!live) return;
-			if (result.ok && result.value.orgId === orgId) setList({ ...result.value, key });
-			else if (result.ok) setMessage("Organization changed. Please reopen Settings.");
+			if (result.ok && result.value.orgId === orgId) {
+				setMessage("");
+				setList({ ...result.value, key });
+			} else if (result.ok) setMessage("Organization changed. Please reopen Settings.");
 			else setMessage(result.message);
 		});
 		return () => {
@@ -418,7 +422,7 @@ export function OrgServersPanel() {
 
 	const remove = async (server: OrgServer) => {
 		if (!window.confirm(`Remove ${server.name} from this organization? Members cannot renew access. Existing tickets work until they expire.`)) return;
-		const result = await removeOrgServer(server.id);
+		const result = await serverActionResult(removeOrgServer(server.id));
 		if (!result.ok) setMessage(result.message);
 		else if (current) setList({ ...current, servers: result.value });
 	};
@@ -436,9 +440,9 @@ export function OrgServersPanel() {
 			<p className={s.muted}>
 				Members can view their results. New predictions are paused. Admins can check server status, jobs and logs here.
 			</p>
-			{message && <p className={s.error}>{message}</p>}
+			{message && <p role="status" className={s.error}>{message}</p>}
 			{current === null ? (
-				<p className={s.muted}>Loading...</p>
+				!message && <p className={s.muted}>Loading...</p>
 			) : (
 				<>
 					{current.servers.length === 0 && (
