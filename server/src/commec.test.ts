@@ -39,11 +39,12 @@ test("only an explicit pass clears a query", () => {
 });
 
 test("parseCommecOutput needs every query exactly once", () => {
-	expect(parseCommecOutput(output({ q1: "Pass", q2: "Flag" }), ["q1", "q2"])).toEqual(new Map([["q1", "pass"], ["q2", "refuse"]]));
-	expect(parseCommecOutput(JSON.stringify({ version: "0.6", queries: JSON.parse(output({ q1: "Pass" })) }), ["q1"])?.get("q1")).toBe("pass");
-	expect(parseCommecOutput(output({ q1: "Pass" }), ["q1", "q2"])).toBeNull();
-	expect(parseCommecOutput(JSON.stringify({ a: { query: "q1", status: { screen_status: "Pass" } }, b: { query: "q1", status: { screen_status: "Pass" } } }), ["q1"])).toBeNull();
-	for (const text of ["", "not json", "[]", "null"]) expect(parseCommecOutput(text, ["q1"])).toBeNull();
+	const query = { type: "dna", length: 50 } as const;
+	expect(parseCommecOutput(output({ q1: "Pass", q2: "Flag" }), [query, query])).toEqual(new Map([["q1", "pass"], ["q2", "refuse"]]));
+	expect(parseCommecOutput(JSON.stringify({ version: "0.6", queries: JSON.parse(output({ q1: "Pass" })) }), [query])?.get("q1")).toBe("pass");
+	expect(parseCommecOutput(output({ q1: "Pass" }), [query, query])).toBeNull();
+	expect(parseCommecOutput(JSON.stringify({ a: { query: "q1", status: { screen_status: "Pass" } }, b: { query: "q1", status: { screen_status: "Pass" } } }), [query])).toBeNull();
+	for (const text of ["", "not json", "[]", "null"]) expect(parseCommecOutput(text, [query])).toBeNull();
 });
 
 test("protein and RNA are stopped before commec runs; short DNA is blocked", () => {
@@ -65,7 +66,7 @@ test("an unscreenable chain blocks the entire job", async () => {
 
 test("a passing screen clears the job and removes every scratch file", async () => {
 	const seen: string[][] = [];
-	const decision = await provider(fakeRun(output({ q1: "Pass", q2: "Pass" }), 0, seen)).screen(request(dna(60), dna(80, "B")), signal);
+	const decision = await provider(fakeRun(output({ q1: "Pass", q2: "Pass" }), 0, seen)).screen(request(dna(50), dna(50, "B")), signal);
 	expect(decision).toEqual({ allowed: true, provider: COMMEC_PROVIDER });
 	const fasta = seen[0][1];
 	expect(seen[0].slice(2, 4)).toEqual(["--databases", "/db"]);
@@ -84,10 +85,10 @@ test("the FASTA uses neutral query names, never chain IDs", async () => {
 });
 
 test("flags refuse; errors, bad exits and missing output are outages", async () => {
-	expect(await provider(fakeRun(output({ q1: "Pass", q2: "Warning" }))).screen(request(dna(60), dna(60, "B")), signal))
-		.toMatchObject({ allowed: false, provider: COMMEC_PROVIDER });
+	expect(await provider(fakeRun(output({ q1: "Pass", q2: "Warning" }))).screen(request(dna(50), dna(50, "B")), signal))
+		.toEqual({ allowed: false, provider: COMMEC_PROVIDER, reason: expect.any(String) });
 	for (const run of [fakeRun(output({ q1: "Error" })), fakeRun(output({ q1: "Pass" }), 1), fakeRun(null), fakeRun("{}")]) {
-		expect(await provider(run).screen(request(dna(60)), signal)).toMatchObject({ allowed: false, unavailable: true });
+		expect(await provider(run).screen(request(dna(50)), signal)).toMatchObject({ allowed: false, unavailable: true });
 	}
 	expect(readdirSync(work)).toEqual([]);
 });
@@ -100,11 +101,20 @@ test("two output files are ambiguous", async () => {
 		writeFileSync(join(prefix + "_output", "other.output.json"), output({ q1: "Pass" }));
 		return 0;
 	};
-	expect(await provider(run).screen(request(dna(60)), signal)).toMatchObject({ allowed: false, unavailable: true });
+	expect(await provider(run).screen(request(dna(50)), signal)).toMatchObject({ allowed: false, unavailable: true });
 });
 
 test("spawnCommec reports exit codes and missing commands", async () => {
 	expect(await spawnCommec("true", [], signal)).toBe(0);
 	expect(await spawnCommec("false", [], signal)).toBe(1);
 	await expect(spawnCommec(join(work, "no-such-command"), [], signal)).rejects.toThrow();
+});
+
+test("a report for the wrong input cannot clear a DNA job", async () => {
+	const q1 = { query: "q1", length: 50, status: { screen_status: "Pass" } };
+	for (const entry of [{ ...q1, is_protein: true }, { ...q1, length: 51 }]) {
+		const screener = provider(fakeRun(JSON.stringify({ q1: entry })));
+		expect(await screener.screen(request(dna(50)), signal)).toMatchObject({ allowed: false, unavailable: true });
+		expect(readdirSync(work)).toEqual([]);
+	}
 });

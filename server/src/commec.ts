@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 import type { ScreeningDecision, ScreeningProvider, ScreeningRequest } from "../../utils/biosecurity";
 
 /** Provider name recorded with each commec decision. */
-export const COMMEC_PROVIDER = "commec-strict";
+export const COMMEC_PROVIDER = "commec-strict-v2";
 
 /**
  * Shortest DNA sequence commec screens. IBBIS (email, 18 December 2026): inputs must be
@@ -68,36 +68,49 @@ export function commecStatus(status: unknown): CommecQueryResult {
 	return "unknown";
 }
 
-/**
- * Reads per-query statuses from commec's JSON output. The documented example keys entries by
- * query name, each with `query` and `status.screen_status`; a top-level `queries` object is
- * also accepted. Every expected query must appear exactly once.
- * @param text The JSON file's contents.
- * @param expected Query names written to the FASTA.
- * @returns The status for each expected query, or null when the output is missing or ambiguous.
- */
-export function parseCommecOutput(text: string, expected: readonly string[]): Map<string, CommecQueryResult> | null {
+type ExpectedQuery = {
+	type: ScreeningRequest["sequences"][number]["type"];
+	length: number;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+export function parseCommecOutput(text: string, expected: readonly ExpectedQuery[]): Map<string, CommecQueryResult> | null {
 	let data: unknown;
 	try {
 		data = JSON.parse(text);
 	} catch {
 		return null;
 	}
-	if (!data || typeof data !== "object" || Array.isArray(data)) return null;
-	const root = data as Record<string, unknown>;
-	const entries = root.queries && typeof root.queries === "object" && !Array.isArray(root.queries)
-		? (root.queries as Record<string, unknown>)
-		: root;
-	const found = new Map<string, CommecQueryResult>();
-	for (const [key, value] of Object.entries(entries)) {
-		if (!value || typeof value !== "object" || Array.isArray(value)) continue;
-		const entry = value as { query?: unknown; status?: { screen_status?: unknown } };
-		const name = typeof entry.query === "string" ? entry.query : key;
-		if (!expected.includes(name)) continue;
-		if (found.has(name)) return null;
-		found.set(name, commecStatus(entry.status?.screen_status));
+	if (!isRecord(data) || !expected.length) return null;
+	const versioned = "commec_info" in data || "query_info" in data || "database_info" in data;
+	const summary = data.query_info;
+	if (versioned) {
+		if (!isRecord(data.commec_info) || data.commec_info.json_output_version !== "0.6") return null;
+		if (!isRecord(summary) || summary.number_of_queries !== expected.length) return null;
 	}
-	return expected.every((name) => found.has(name)) ? found : null;
+	const entries = versioned || "queries" in data ? data.queries : data;
+	if (!isRecord(entries) || Object.keys(entries).length !== expected.length) return null;
+	const found = new Map<string, CommecQueryResult>();
+	let screenedLength = 0;
+	for (const [index, query] of expected.entries()) {
+		const name = "q" + (index + 1);
+		const entry = entries[name];
+		if (!isRecord(entry) || entry.query !== name || entry.length !== query.length) return null;
+		if (query.type === "protein") {
+			if (!versioned || entry.is_protein !== true) return null;
+		} else if (query.type !== "dna" || ("is_protein" in entry && entry.is_protein !== false)) {
+			return null;
+		}
+		if (!isRecord(entry.status)) return null;
+		const status = entry.status.screen_status;
+		if (status !== "Skip (too short)" && status !== "Skip (too long)") screenedLength += query.length;
+		found.set(name, commecStatus(status));
+	}
+	if (isRecord(summary) && summary.total_query_length !== screenedLength) return null;
+	return found;
 }
 
 /**
@@ -153,16 +166,16 @@ export function commecProvider(options: CommecOptions): ScreeningProvider {
 			const dir = join(options.workDir, randomUUID());
 			mkdirSync(dir, { recursive: true, mode: 0o700 });
 			try {
-				const names = screenable.map((_, index) => "q" + (index + 1));
+				const expected = screenable.map(({ type, sequence }) => ({ type, length: sequence.length }));
 				const fasta = join(dir, "input.fasta");
-				writeFileSync(fasta, screenable.map((chain, index) => `>${names[index]}\n${chain.sequence.toUpperCase()}\n`).join(""), { mode: 0o600 });
+				writeFileSync(fasta, screenable.map((chain, index) => `>q${index + 1}\n${chain.sequence.toUpperCase()}\n`).join(""), { mode: 0o600 });
 				const output = join(dir, "out");
 				mkdirSync(output, { mode: 0o700 });
 				const code = await run(options.command, commecArgs(fasta, options.databases, join(output, "query"), options.threads), signal);
 				if (code !== 0) return { allowed: false, reason: "The screener did not finish.", provider: COMMEC_PROVIDER, unavailable: true };
 				const files = readdirSync(output, { recursive: true, encoding: "utf8" }).filter((file) => file.endsWith(".output.json"));
 				if (files.length !== 1) return { allowed: false, reason: "The screener gave no readable result.", provider: COMMEC_PROVIDER, unavailable: true };
-				const results = parseCommecOutput(readFileSync(join(output, files[0]), "utf8"), names);
+				const results = parseCommecOutput(readFileSync(join(output, files[0]), "utf8"), expected);
 				if (!results) return { allowed: false, reason: "The screener gave no readable result.", provider: COMMEC_PROVIDER, unavailable: true };
 				const values = [...results.values()];
 				if (values.includes("refuse")) {
