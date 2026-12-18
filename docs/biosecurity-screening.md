@@ -55,18 +55,40 @@ again; a cancelled or deleted job is dropped. Synchronous providers keep the
 45-second limit and the immediate 403 or 503.
 
 Operators turn it on with `fold-server --commec-databases <dir>` (and optionally
-`--commec <cmd>` and `--commec-threads <n>`). The website keeps submissions off
+`--commec <cmd>` and `--commec-threads <n>`). The production website keeps submissions off
 until `NEXT_PUBLIC_SCREENING_AVAILABLE=1` is set in Vercel.
 
 ### Prediction switch
 
-Keep the Boolean Vercel flag `predictions-enabled` off during review.
-Only an explicit global true value allows work. Do not use targeting or splits.
-The website checks its own environment before issuing job permits. All updated
-binaries, including betas, independently check the production endpoint described
-in the [server guide](../server/README.md#job-screening). Maintenance remains in
-force for that endpoint. Until it is deployed and reachable, jobs stay blocked.
-Updating the website alone cannot stop earlier binaries that accept direct requests.
+Leave production maintenance on during beta testing. Stable binaries use the
+production site. The protected `main` preview and updated beta binaries use only
+this project's Preview flags. Other preview branches cannot issue job permits.
+The browser receives one Boolean at page load. Refresh it to see a changed
+setting. The site rechecks each permit and the server independently checks
+permission before, during and after work.
+
+| Preview control | Effect |
+| --- | --- |
+| `maintenance-mode` | On closes Preview and stops beta work. |
+| `screening-available` | Off until the release acceptance review is complete. |
+| `predictions-enabled` | Off blocks predictions even with an approved provider. |
+
+Require explicit fixed Boolean selections. Reject targeting, reuse, rollouts,
+experiments and unknown formats. No flag substitutes for a screening decision.
+Keep both authorisation switches off during review. A beta server must have the
+[read-only Preview key](../server/README.md#job-screening). Older binaries still
+use their original permission source. Updating the website alone cannot change it.
+
+### 2.2.0 review record
+
+The release is not yet validated. Record the published artifact identity and
+licence, the reviewed input and report contract, and independent sign-off before
+changing provider support. Verify refusals, skips, malformed and incomplete
+reports, timeouts and cancellation using controlled fixtures. Verify the
+new binary recognises only clearances from the reviewed policy. Recheck that
+production still serves maintenance and unauthenticated beta requests still
+require sign-in. A version string or successful process exit alone cannot
+establish screening support.
 
 ### Release acceptance
 

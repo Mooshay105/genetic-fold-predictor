@@ -8,6 +8,7 @@ export type ScreeningWorkerHooks = {
 	audit?: AuditLog;
 	/** Called after a job is cleared and moved to the queue. */
 	onCleared: () => void;
+	onError?: () => void;
 };
 
 /**
@@ -18,6 +19,7 @@ export type ScreeningWorkerHooks = {
 export class ScreeningWorker {
 	private busy = false;
 	private closed = false;
+	private retry?: ReturnType<typeof setTimeout>;
 
 	constructor(
 		private readonly store: JobStore,
@@ -28,10 +30,9 @@ export class ScreeningWorker {
 	/** Starts screening waiting jobs unless a screen is already running. */
 	wake(): void {
 		if (this.busy || this.closed) return;
+		clearTimeout(this.retry);
 		this.busy = true;
-		void this.drain().finally(() => {
-			this.busy = false;
-		});
+		void this.drain();
 	}
 
 	/** Whether a screen is in progress. */
@@ -42,32 +43,43 @@ export class ScreeningWorker {
 	/** Stops picking up new jobs. A screen in progress finishes but its result is still applied. */
 	close(): void {
 		this.closed = true;
+		clearTimeout(this.retry);
 	}
 
 	private async drain(): Promise<void> {
-		for (let job = this.store.nextScreening(); job && !this.closed; job = this.store.nextScreening()) {
-			const decision = await screenJob(
-				{ kind: "fold", sequences: screeningSequences(job.chains), ...(job.owner ? { requester: job.owner } : {}) },
-				this.policy,
-			);
-			const current = this.store.get(job.id);
-			if (current !== job || current.status !== "screening") continue;
-			const at = new Date().toISOString();
-			if (decision.allowed) {
-				this.store.update(job.id, {
-					status: "queued",
-					screening: toScreeningClearance(decision, at),
+		try {
+			for (let job = this.store.nextScreening(); job && !this.closed; job = this.store.nextScreening()) {
+				const decision = await screenJob(
+					{ kind: "fold", sequences: screeningSequences(job.chains), ...(job.owner ? { requester: job.owner } : {}) },
+					this.policy,
+				);
+				const current = this.store.get(job.id);
+				if (current !== job || current.status !== "screening") continue;
+				const at = new Date().toISOString();
+				if (decision.allowed) {
+					this.store.update(job.id, {
+						status: "queued",
+						screening: toScreeningClearance(decision, at),
+					});
+					this.hooks.onCleared();
+					continue;
+				}
+				recordScreeningRefusal(this.hooks.audit, decision, {
+					at,
+					requester: job.owner,
+					scope: job.ownerScope,
+					jobId: job.id,
 				});
-				this.hooks.onCleared();
-				continue;
+				this.store.update(job.id, { status: "failed", error: decision.reason, finishedAt: at, screening: undefined });
 			}
-			recordScreeningRefusal(this.hooks.audit, decision, {
-				at,
-				requester: job.owner,
-				scope: job.ownerScope,
-				jobId: job.id,
-			});
-			this.store.update(job.id, { status: "failed", error: decision.reason, finishedAt: at, screening: undefined });
+		} catch {
+			if (!this.closed) {
+				this.retry = setTimeout(() => this.wake(), 30_000);
+				this.retry.unref();
+				this.hooks.onError?.();
+			}
+		} finally {
+			this.busy = false;
 		}
 	}
 }

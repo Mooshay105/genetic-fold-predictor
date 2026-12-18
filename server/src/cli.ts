@@ -248,6 +248,7 @@ function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owne
 	return raw === undefined ? undefined : parseIntFlag(raw, `--${flag}`, 1, max);
 }
 
+const checkPermission = () => checkPredictions(VERSION);
 const screeningPolicy: ScreeningPolicy = values["commec-databases"]
 	? {
 			provider: guardedProvider(commecProvider({
@@ -255,7 +256,7 @@ const screeningPolicy: ScreeningPolicy = values["commec-databases"]
 				databases: values["commec-databases"],
 				workDir: join(dir, "screening"),
 				threads: limit("commec-threads", 256),
-			})),
+			}), checkPermission),
 			background: true,
 			timeoutMs: 30 * 60_000,
 		}
@@ -638,7 +639,11 @@ async function start() {
 
 	const store = new JobStore(dir, queueLimits);
 	const audit = openAuditLog(store.retentionDays);
-	const screener = new ScreeningWorker(store, screeningPolicy, { audit, onCleared: () => queue.wake() });
+	const screener = new ScreeningWorker(store, screeningPolicy, {
+		audit,
+		onCleared: () => queue.wake(),
+		onError: () => log.info("Screening worker interrupted. Retrying in 30 seconds."),
+	});
 	const purge = () => {
 		try {
 			const count = store.purgeExpired();
@@ -660,7 +665,7 @@ async function start() {
 		memoryLimit,
 		workDir: join(dir, "work"),
 	});
-	const queue = new JobQueue(store, guardedRunner(runner), (message) => log.info(message), {
+	const queue = new JobQueue(store, guardedRunner(runner, checkPermission), (message) => log.info(message), {
 		workers,
 		defaultMsaServer: Boolean(msaServerUrl),
 		maxJobMinutes,
@@ -795,7 +800,7 @@ async function start() {
 		origins,
 		dev: values.dev,
 		screening: screeningPolicy,
-		checkPredictions: screeningPolicy.provider ? checkPredictions : undefined,
+		checkPredictions: screeningPolicy.provider ? checkPermission : undefined,
 		audit,
 		screener,
 		version: VERSION,

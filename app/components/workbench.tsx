@@ -19,7 +19,7 @@ import { UpdateDialog } from "./update-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
 import { AF3_WARNING, LOCAL_ENGINES, PredictionModel, engineMissing } from "@/utils/models";
-import { SCREENING_PAUSED, siteScreeningAvailable } from "@/utils/biosecurity";
+import { SCREENING_PAUSED } from "@/utils/biosecurity";
 import { APP_PATH } from "@/utils/site-url";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
@@ -37,6 +37,7 @@ function predictLabel(p: Predictor): string {
 }
 
 export function Workbench({
+	submissionsEnabled,
 	p,
 	designEnabled,
 	onAppTour,
@@ -44,10 +45,12 @@ export function Workbench({
 }: {
 	p: Predictor;
 	designEnabled: boolean;
+	submissionsEnabled: boolean;
 	onAppTour: () => void;
 	onLearn: () => void;
 }) {
 	const { openSettings } = useAccountDialogs();
+	const canSubmit = submissionsEnabled && p.server.info?.screening === "provider";
 	const af3Allowed = !!p.server.orgServerId && p.server.info?.allowAlphaFold3 === true;
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
 	const [designTab, setDesignTab] = useState<DesignTab>("rfdiffusion");
@@ -125,12 +128,12 @@ export function Workbench({
 							Templates...
 						</MenuItem>
 						<MenuSeparator />
-						<MenuItem disabled={!siteScreeningAvailable()} onSelect={() => p.setBatchOpen(true)}>
+						<MenuItem disabled={!canSubmit} onSelect={() => p.setBatchOpen(true)}>
 							Batch screen...
 						</MenuItem>
 						<MenuItem
 							onSelect={p.queueCurrent}
-							disabled={!siteScreeningAvailable() || !p.server.connection || p.serverBusy || p.inputs.length === 0}
+							disabled={!canSubmit || !p.server.connection || p.serverBusy || p.inputs.length === 0}
 						>
 							Queue chains on fold-server
 						</MenuItem>
@@ -327,23 +330,23 @@ export function Workbench({
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
-								disabled={!siteScreeningAvailable() || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
+								disabled={!canSubmit || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
 								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
 							</button>
 						</div>
 						{p.model === "alphafold3" && <p className="text-xs text-amber-300">{AF3_WARNING}</p>}
-						{!siteScreeningAvailable() ? (
+						{!submissionsEnabled ? (
 							<p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>
-						) : p.server.info?.screening === "unscreened" && (
+						) : p.server.info && !p.server.info.screening && (
 							<p className="text-xs text-amber-300">
-								This older fold-server reports that it skips screening. Ask the operator to update it before submitting jobs.
+								This fold-server does not report a screening policy. Ask the operator to update it before submitting jobs.
 							</p>
 						)}
-						{siteScreeningAvailable() && p.server.info?.screening === "required" && (
+						{submissionsEnabled && (p.server.info?.screening === "required" || p.server.info?.screening === "unscreened") && (
 							<p className="text-xs text-amber-300">
-								This fold-server has no biosecurity screening provider, so it refuses every job. Ask its operator to configure one.
+								This fold-server has no active biosecurity screening provider. Ask its operator to configure one.
 							</p>
 						)}
 					</div>
@@ -410,7 +413,7 @@ export function Workbench({
 							<div className="absolute inset-0 flex flex-col items-center gap-3 overflow-y-auto px-4 py-5 text-center">
 								<h2 className="mt-auto text-xl font-bold md:text-2xl">Explore the workbench</h2>
 								<p className="max-w-md text-secondary-font-color">
-									{siteScreeningAvailable() ? "Open an existing result or take the tour to get started." : SCREENING_PAUSED}
+									{submissionsEnabled ? "Open an existing result or take the tour to get started." : SCREENING_PAUSED}
 								</p>
 								<div className="mb-auto flex flex-wrap justify-center gap-2">
 									<button type="button" onClick={onAppTour} className={primaryButton}>Take the tour</button>
@@ -428,7 +431,7 @@ export function Workbench({
 			</main>
 
 			<UniprotDialog p={p} />
-			<JobsDialog p={p} />
+			<JobsDialog p={p} submissionsEnabled={canSubmit} />
 			<AdvancedDialog p={p} tab={advancedTab} setTab={setAdvancedTab} />
 			{designEnabled && <DesignDialog p={p} tab={designTab} setTab={setDesignTab} />}
 			<BatchDialog p={p} />

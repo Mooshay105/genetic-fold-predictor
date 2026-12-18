@@ -6,10 +6,10 @@ import { CrossIcon } from "./icons";
 import { button, dialogClass } from "./ui";
 import { useModal } from "./use-modal";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
-import { SCREENING_PAUSED, siteScreeningAvailable } from "@/utils/biosecurity";
+import { SCREENING_PAUSED } from "@/utils/biosecurity";
 import { describeJob, jobResidues } from "@/utils/fold-server-api";
 
-export function JobsDialog({ p }: { p: Predictor }) {
+export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submissionsEnabled: boolean }) {
 	const [deleteError, setDeleteError] = useState(false);
 	if (!p.serverOpen && deleteError) setDeleteError(false);
 	const [tab, setTab] = useState<"server" | "history">("server");
@@ -59,7 +59,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 
 				{p.serverOpen && tab === "server" && (
 					<>
-						{!siteScreeningAvailable() && <p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>}
+						{server.connection && !submissionsEnabled && <p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>}
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
 								<p className="text-secondary-font-color max-w-md">
@@ -80,7 +80,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 								<button onClick={() => server.refresh()} disabled={busy} className={button}>
 									Refresh
 								</button>
-								<button onClick={p.queueCurrent} disabled={!siteScreeningAvailable() || busy || p.inputs.length === 0} className={button}>
+								<button onClick={p.queueCurrent} disabled={!submissionsEnabled || busy || p.inputs.length === 0} className={button}>
 									Queue chains
 								</button>
 								{server.jobs.length > 0 && (
@@ -144,12 +144,12 @@ export function JobsDialog({ p }: { p: Predictor }) {
 												</button>
 											)}
 											{server.info?.supportsCancelAndRetry && (job.status === "failed" || job.status === "cancelled") && (
-												<button onClick={() => p.retryServerJob(job)} disabled={!siteScreeningAvailable() || busy} className={button}>
+												<button onClick={() => p.retryServerJob(job)} disabled={!submissionsEnabled || busy} className={button}>
 													Retry
 												</button>
 											)}
 											{job.status !== "done" && job.status !== "running" && (
-												<button onClick={() => p.editJob(job)} disabled={!siteScreeningAvailable() || busy} className={button}>
+												<button onClick={() => p.editJob(job)} disabled={!submissionsEnabled || busy} className={button}>
 													Edit
 												</button>
 											)}
