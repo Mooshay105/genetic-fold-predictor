@@ -29,6 +29,7 @@ import {
 import { EngineCommands, detectEngines, multiEngineRunner } from "./engines";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer, errorText } from "./log";
+import { checkPredictions, guardedProvider, guardedRunner } from "./prediction-control";
 import { JobQueue } from "./queue";
 import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
@@ -141,7 +142,8 @@ Options:
 
 Biosecurity screening:
   All servers require screening. Without a provider, submissions, chain edits and retries
-  are refused. Admins can review refusal metadata in Settings > Fold servers.
+  are refused. Screening and prediction require online permission from the site.
+  Admins can review refusal metadata in Settings > Fold servers.
 `;
 
 /** Shape of the parts of `Bun.serve` this file uses, since the project has no Bun types. */
@@ -248,12 +250,12 @@ function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owne
 
 const screeningPolicy: ScreeningPolicy = values["commec-databases"]
 	? {
-			provider: commecProvider({
+			provider: guardedProvider(commecProvider({
 				command: values.commec || "commec",
 				databases: values["commec-databases"],
 				workDir: join(dir, "screening"),
 				threads: limit("commec-threads", 256),
-			}),
+			})),
 			background: true,
 			timeoutMs: 30 * 60_000,
 		}
@@ -658,7 +660,7 @@ async function start() {
 		memoryLimit,
 		workDir: join(dir, "work"),
 	});
-	const queue = new JobQueue(store, runner, (message) => log.info(message), {
+	const queue = new JobQueue(store, guardedRunner(runner), (message) => log.info(message), {
 		workers,
 		defaultMsaServer: Boolean(msaServerUrl),
 		maxJobMinutes,
@@ -793,6 +795,7 @@ async function start() {
 		origins,
 		dev: values.dev,
 		screening: screeningPolicy,
+		checkPredictions: screeningPolicy.provider ? checkPredictions : undefined,
 		audit,
 		screener,
 		version: VERSION,

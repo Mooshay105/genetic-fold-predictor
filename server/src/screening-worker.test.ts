@@ -147,3 +147,17 @@ test("background servers accept jobs into screening, and edits and retries retur
 	expect(pending).toHaveLength(0);
 	await queue.close();
 });
+
+test("a model edit during screening discards the earlier decision", async () => {
+	const { store, worker, pending, waitFor, cleared } = setup();
+	const job = store.create("x", [protein], { status: "screening" });
+	worker.wake();
+	await waitFor(1);
+	store.update(job.id, { model: "boltz1" });
+	pending[0].resolve({ allowed: true, provider: "slow" });
+	await waitFor(2);
+	expect(cleared()).toBe(0);
+	pending[1].resolve({ allowed: false, reason: "refused" });
+	await flush();
+	expect(store.get(job.id)?.status).toBe("failed");
+});

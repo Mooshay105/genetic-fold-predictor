@@ -4,13 +4,13 @@
 
 IBBIS confirmed by email that direct protein input was still under development.
 Follow [the upstream change](https://github.com/ibbis-bio/common-mechanism/pull/164).
-There is no confirmed ship date. The [latest verified release](https://github.com/ibbis-bio/common-mechanism/releases/tag/v2.1.0)
+The maintainer estimates the first week of February 2027 for commec 2.2.0.
+Plan to review it for fold-server 2.0.2 once published. The development branch
+has been recommended for testing but has not been verified here. The [latest verified release](https://github.com/ibbis-bio/common-mechanism/releases/tag/v2.1.0)
 does not provide this feature. Documentation and an unreleased branch do not establish support.
 
 Keep website submissions paused for every input while the provider remains
 unverified. The server default without a provider also refuses new work.
-A separately configured adapter has a short-DNA exception described below.
-This exception is not a verified screening result or approval to launch.
 Do not substitute guessed DNA. Before enabling predictions, verify the released
 provider and document how every input is handled. IBBIS confirmed that
 per-query JSON and CSV results are intended for this purpose. The exact protein
@@ -38,9 +38,8 @@ Facts from IBBIS (email, 18 December 2026):
   `COMMEC_PROTEIN_SUPPORTED` stays `false`, so protein and RNA jobs are stopped
   as an outage before commec runs.
 - Inputs must be longer than 41 bp of DNA (or the equivalent amino acids).
-  The 18 December owner decision allows short DNA with a recorded note in
-  the configured adapter. The note identifies unscreened chains. Review this
-  exception explicitly before launch. No peptide exception is active.
+  The adapter now blocks the entire job if any chain cannot be screened.
+  Older commec clearances cannot dispatch after the policy change.
 - Per-query status from the JSON or CSV output is within recommended usage.
 - commec is MIT licensed and free for commercial use; keep its copyright notice.
 
@@ -58,6 +57,16 @@ again; a cancelled or deleted job is dropped. Synchronous providers keep the
 Operators turn it on with `fold-server --commec-databases <dir>` (and optionally
 `--commec <cmd>` and `--commec-threads <n>`). The website keeps submissions off
 until `NEXT_PUBLIC_SCREENING_AVAILABLE=1` is set in Vercel.
+
+### Prediction switch
+
+Keep the Boolean Vercel flag `predictions-enabled` off during review.
+Only an explicit global true value allows work. Do not use targeting or splits.
+The website checks its own environment before issuing job permits. All updated
+binaries, including betas, independently check the production endpoint described
+in the [server guide](../server/README.md#job-screening). Maintenance remains in
+force for that endpoint. Until it is deployed and reachable, jobs stay blocked.
+Updating the website alone cannot stop earlier binaries that accept direct requests.
 
 ### Release acceptance
 

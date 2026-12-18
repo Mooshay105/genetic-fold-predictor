@@ -1,6 +1,7 @@
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import * as control from "./prediction-control";
 import * as screening from "./biosecurity";
 import { clerkMockState, createClerkServerMock, resetClerkMock } from "./clerk-test-mock";
 import { ORG_SERVERS_KEY, StoredServer } from "./org-servers";
@@ -30,6 +31,7 @@ const stored: StoredServer = {
 };
 
 beforeEach(() => {
+	spyOn(control, "predictionsEnabled").mockResolvedValue(true);
 	resetClerkMock({
 		session: { userId: "user_1", orgId: "org_1", orgRole: "org:member" },
 		metadata: { other: true, [ORG_SERVERS_KEY]: [stored] },
@@ -255,4 +257,12 @@ test("admin access requires both the current membership and the signed session",
 		expect((await removeOrgServer("s1")).ok).toBe(false);
 	}
 	expect(clerkMockState.writes).toEqual([]);
+});
+
+test("the prediction switch blocks both personal and organisation permits without blocking reads", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
+	spyOn(control, "predictionsEnabled").mockResolvedValue(false);
+	expect(await authorizeJob()).toMatchObject({ ok: false, status: 503 });
+	expect(await authorizeJob("s1", crypto.randomUUID())).toMatchObject({ ok: false, status: 503 });
+	expect((await getServerTicket("s1")).ok).toBe(true);
 });
