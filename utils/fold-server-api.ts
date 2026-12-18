@@ -425,8 +425,8 @@ export function toJobChains(inputs: readonly PredictionInput[]): JobChain[] {
 		sequence: input.sequence,
 		...(input.copies && input.copies > 1 ? { copies: input.copies } : {}),
 		...(input.cyclic ? { cyclic: true } : {}),
-		...(input.ligandFormat ? { ligandFormat: input.ligandFormat } : {}),
-		...(input.predictAffinity ? { predictAffinity: true } : {}),
+		...(input.type === "ligand" ? { ligandFormat: input.ligandFormat ?? "smiles" } : {}),
+		...(input.type === "ligand" && input.predictAffinity ? { predictAffinity: true } : {}),
 		...(input.modifications && input.modifications.length > 0 ? { modifications: input.modifications } : {}),
 		...(input.customMsa ? { customMsa: input.customMsa } : {}),
 	}));

@@ -31,7 +31,12 @@ export function BatchDialog({ p }: { p: Predictor }) {
 	const preview: { jobs: BatchJobSpec[]; error: string } = useMemo(() => {
 		if (tab === "mutations") {
 			if (mutationSpec.trim() === "") return { jobs: [], error: "" };
-			const baseChains = toJobChains(p.inputs);
+			const baseChains = toJobChains(p.inputs).map((chain) => {
+				const copy = { ...chain };
+				delete copy.customMsa;
+				delete copy.modifications;
+				return copy;
+			});
 			const safeIdx = p.inputs[targetChainIdx]?.type === "protein" ? targetChainIdx : (proteinChains[0]?.idx ?? 0);
 			if (!baseChains[safeIdx]) return { jobs: [], error: "" };
 			const res = parseMutationScan({

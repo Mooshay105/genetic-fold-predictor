@@ -204,13 +204,13 @@ test("readOptions validates ranges and enum values", () => {
 			outputFormat: "mmcif",
 		},
 	});
+	expect(readOptions({ stepScale: 4 })).toEqual({ ok: false, message: "stepScale must be a number from 0.5 to 3.0" });
+	expect(readOptions({ recyclingSteps: 0 })).toEqual({ ok: false, message: "recyclingSteps must be an integer from 1 to 10" });
 	for (const bad of [
 		null,
 		[],
-		{ recyclingSteps: 0 },
 		{ samplingSteps: 9 },
 		{ diffusionSamples: 11 },
-		{ stepScale: 4 },
 		{ seed: -1 },
 		{ usePotentials: "yes" },
 		{ msaMode: "nvidia" },

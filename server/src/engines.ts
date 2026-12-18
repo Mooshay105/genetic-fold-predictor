@@ -623,7 +623,7 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 	});
 	const versionCache = new Map<string, string | undefined>();
 
-	return (id, chains, signal, extra) => {
+	return async (id, chains, signal, extra) => {
 		const engine: LocalEngine = extra?.model ?? "boltz2";
 		if (engine === "boltz2" || engine === "boltz1") {
 			return boltz(id, chains, signal, extra);
@@ -631,47 +631,52 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 
 		const compatibilityError = validateChainsForModel(engine, chains);
 		if (compatibilityError) {
-			return Promise.reject(new Error(compatibilityError));
+			throw new Error(compatibilityError);
 		}
 
 		const command = commandForEngine(engine, options.commands);
 		if (engine === "protenix") {
 			const version = detectCommandVersion(command);
 			if (!version || !/^(?:protenix,? (?:version )?)?v?1\.\d+\.\d+$/i.test(version)) {
-				return Promise.reject(new Error("Only Protenix v1 is permitted. Cannot verify a v1 installation."));
+				throw new Error("Only Protenix v1 is permitted. Cannot verify a v1 installation.");
 			}
 			versionCache.set(command, version);
 		}
 
 		const dir = join(options.workDir, id);
 		const outDir = join(dir, "out");
-		rmSync(dir, { recursive: true, force: true });
-		mkdirSync(outDir, { recursive: true });
-
-		const msaPaths = writeCustomMsas(dir, chains);
-		const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer, engine);
-
 		let cliArgs: string[];
-		if (engine === "chai1") {
-			const fastaPath = join(dir, `${id}.fasta`);
-			writeFileSync(fastaPath, toChaiFasta(chains));
-			cliArgs = chaiArgs(fastaPath, outDir, options, extra?.options);
-		} else if (engine === "protenix") {
-			const jsonPath = join(dir, `${id}.json`);
-			writeFileSync(jsonPath, toProtenixJson(id, chains, extra?.constraints));
-			cliArgs = protenixArgs(jsonPath, outDir, options, extra?.options);
-		} else if (engine === "openfold3") {
-			const jsonPath = join(dir, `${id}.json`);
-			writeFileSync(jsonPath, toOpenFold3Json(id, chains, useMsa, msaPaths));
-			cliArgs = openfold3Args(jsonPath, outDir, options, extra?.options);
-		} else if (engine === "esmfold") {
-			const fastaPath = join(dir, `${id}.fasta`);
-			writeFileSync(fastaPath, toEsmFoldFasta(id, chains));
-			cliArgs = esmFoldArgs(fastaPath, outDir, options, extra?.options);
-		} else {
-			const jsonPath = join(dir, `${id}.json`);
-			writeFileSync(jsonPath, toAlphaFold3Json(id, chains, extra?.options?.seed));
-			cliArgs = alphafold3Args(jsonPath, outDir);
+		try {
+			rmSync(dir, { recursive: true, force: true });
+			mkdirSync(outDir, { recursive: true });
+
+			const msaPaths = writeCustomMsas(dir, chains);
+			const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer, engine);
+
+			if (engine === "chai1") {
+				const fastaPath = join(dir, `${id}.fasta`);
+				writeFileSync(fastaPath, toChaiFasta(chains));
+				cliArgs = chaiArgs(fastaPath, outDir, options, extra?.options);
+			} else if (engine === "protenix") {
+				const jsonPath = join(dir, `${id}.json`);
+				writeFileSync(jsonPath, toProtenixJson(id, chains, extra?.constraints));
+				cliArgs = protenixArgs(jsonPath, outDir, options, extra?.options);
+			} else if (engine === "openfold3") {
+				const jsonPath = join(dir, `${id}.json`);
+				writeFileSync(jsonPath, toOpenFold3Json(id, chains, useMsa, msaPaths));
+				cliArgs = openfold3Args(jsonPath, outDir, options, extra?.options);
+			} else if (engine === "esmfold") {
+				const fastaPath = join(dir, `${id}.fasta`);
+				writeFileSync(fastaPath, toEsmFoldFasta(id, chains));
+				cliArgs = esmFoldArgs(fastaPath, outDir, options, extra?.options);
+			} else {
+				const jsonPath = join(dir, `${id}.json`);
+				writeFileSync(jsonPath, toAlphaFold3Json(id, chains, extra?.options?.seed));
+				cliArgs = alphafold3Args(jsonPath, outDir);
+			}
+		} catch (error) {
+			rmSync(dir, { recursive: true, force: true });
+			throw error;
 		}
 
 		return runEngineProcess({

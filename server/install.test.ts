@@ -34,10 +34,7 @@ function install(...args: string[]) {
 	return installWith({}, ...args);
 }
 
-function installWith(
-	env: Record<string, string>,
-	...args: string[]
-) {
+function installWith(env: Record<string, string>, ...args: string[]) {
 	return runInstaller({ env }, ...args);
 }
 

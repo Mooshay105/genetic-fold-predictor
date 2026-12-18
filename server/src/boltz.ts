@@ -512,36 +512,44 @@ export function boltzRunner(options: BoltzOptions): Runner {
 		const cache = await (options.prepareWeights ?? ensureBoltzWeights)(boltzModel, signal);
 		signal.throwIfAborted();
 		const dir = join(options.workDir, id);
-		rmSync(dir, { recursive: true, force: true });
-		mkdirSync(dir, { recursive: true });
+		let yaml: string;
+		let cliArgs: string[];
+		try {
+			rmSync(dir, { recursive: true, force: true });
+			mkdirSync(dir, { recursive: true });
 
-		const msaPaths = writeCustomMsas(dir, chains);
-		const templatePaths: { path: string; chainId?: string }[] = [];
-		(extra?.templates ?? []).forEach((tpl, idx) => {
-			const tplFile = join(dir, `template_${idx}.${tpl.format}`);
-			writeFileSync(tplFile, tpl.text);
-			templatePaths.push({ path: tplFile, ...(tpl.chainId ? { chainId: tpl.chainId } : {}) });
-		});
+			const msaPaths = writeCustomMsas(dir, chains);
+			const templatePaths: { path: string; chainId?: string }[] = [];
+			(extra?.templates ?? []).forEach((tpl, idx) => {
+				const tplFile = join(dir, `template_${idx}.${tpl.format}`);
+				writeFileSync(tplFile, tpl.text);
+				templatePaths.push({ path: tplFile, ...(tpl.chainId ? { chainId: tpl.chainId } : {}) });
+			});
 
-		const useMsaServer = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
-		const effectiveChains =
-			boltzModel === "boltz1"
-				? chains.map((c) => (c.predictAffinity ? { ...c, predictAffinity: undefined } : c))
-				: chains;
+			const useMsaServer = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
+			const effectiveChains =
+				boltzModel === "boltz1"
+					? chains.map((c) => (c.predictAffinity ? { ...c, predictAffinity: undefined } : c))
+					: chains;
 
-		const yaml = toBoltzYaml(effectiveChains, useMsaServer, {
-			constraints: extra?.constraints,
-			msaPaths,
-			templatePaths,
-		});
-		const input = join(dir, `${id}.yaml`);
-		writeFileSync(input, yaml);
+			yaml = toBoltzYaml(effectiveChains, useMsaServer, {
+				constraints: extra?.constraints,
+				msaPaths,
+				templatePaths,
+			});
+			const input = join(dir, `${id}.yaml`);
+			writeFileSync(input, yaml);
+			cliArgs = [...boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel), "--cache", cache];
+		} catch (error) {
+			rmSync(dir, { recursive: true, force: true });
+			throw error;
+		}
 
 		return runEngineProcess({
 			id,
 			label: "Boltz",
 			command: options.command,
-			cliArgs: [...boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel), "--cache", cache],
+			cliArgs,
 			dir,
 			signal,
 			memoryLimit: options.memoryLimit,
