@@ -1,22 +1,22 @@
 # Biosecurity screening (decision document; local commec chosen, not yet wired up)
 
-## Release check (2026-12-17)
+## Release check
 
-Local commec is the intended provider. The adapter and automatic installer are blocked.
-The maintenance release ships with all submissions blocked. Keep predictions disabled until the provider is verified.
+IBBIS confirmed by email that direct protein input was still under development.
+Follow [the upstream change](https://github.com/ibbis-bio/common-mechanism/pull/164).
+There is no confirmed ship date. The [latest verified release](https://github.com/ibbis-bio/common-mechanism/releases/tag/v2.1.0)
+does not provide this feature. Documentation and an unreleased branch do not establish support.
 
-- The [IBBIS CLI guide](https://github.com/ibbis-bio/common-mechanism/wiki/Command-Line-Usage)
-  lists `--protein`. The [v2.1.0 release](https://github.com/ibbis-bio/common-mechanism/releases/tag/v2.1.0)
-  [argument parser](https://github.com/ibbis-bio/common-mechanism/blob/v2.1.0/commec/screen.py)
-  lacks that option. The similarly named search-tool option does not select protein input.
-  No released protein-capable version was verified.
-- Require evidence that every submitted biological chain was screened. Refuse unsupported
-  or too-short inputs (403). Treat missing, partial or invalid reports and timeouts as
-  unavailable (503). Never infer peptide length limits from nucleotide thresholds.
-  Minimum supported protein length and the report format for skipped inputs are UNVERIFIED.
-- Ask IBBIS for a released version with protein input, its length limits, and commercial
-  use terms for the software and reference data. The [code licence](https://github.com/ibbis-bio/common-mechanism/blob/v2.1.0/LICENSE)
-  is MIT. Commercial coverage of all data is UNVERIFIED.
+Keep all submissions blocked, including short or unsupported inputs. Do not
+substitute guessed DNA. Before enabling predictions, verify the released
+provider with complete, unambiguous results for each input. IBBIS confirmed that
+per-query JSON and CSV results are intended for this purpose. The exact protein
+cutoff and skipped-input representation in a released version remain UNVERIFIED.
+An explicit refusal returns 403. A missing provider, timeout or incomplete
+report returns 503. Neither result authorizes work.
+
+IBBIS confirmed commercial use of the [MIT-licensed software](https://github.com/ibbis-bio/common-mechanism/blob/v2.1.0/LICENSE).
+Retain the copyright and licence notice. Reference data terms remain UNVERIFIED.
 
 ### Installer decision pending
 
@@ -307,5 +307,4 @@ screening also needs a provider before design can be enabled.
    TODO for the owner: ask a lawyer how long to keep it.
 6. **Design screening:** screen both design inputs and outputs. Output screening matters
    more. It can wait while `FEATURE_DESIGN` is off, but must be done before it is turned on.
-7. **Verification:** the owner emails IBBIS about protein input, short sequences and
-   commercial use (the licence is MIT, but ask anyway).
+7. **Verification:** IBBIS replied. Verify the released version and data terms before enabling screening.

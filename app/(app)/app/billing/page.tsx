@@ -5,6 +5,7 @@ import { NO_INDEX } from "@/utils/site-url";
 import { billingConfig } from "@/utils/stripe-billing";
 import { billingStatus } from "@/utils/billing-actions";
 import { workAccess } from "@/utils/work-access";
+import { Spending } from "./spending";
 import { BillingButtons } from "./billing-buttons";
 
 export const metadata: Metadata = { title: "Billing", robots: NO_INDEX };
@@ -26,7 +27,7 @@ export default async function BillingPage() {
 	const status = await billingStatus(access.orgId);
 	const test = config.mode === "test";
 	return (
-		<main className="mx-auto flex max-w-xl flex-col gap-5 px-5 py-10">
+		<main className="mx-auto flex max-w-2xl flex-col gap-5 px-5 py-10">
 			<Link href="/app" className="self-start underline">Back to the workbench</Link>
 			<div>
 				{test && <p className="font-bold text-amber-300">Stripe test mode · No real money</p>}
@@ -50,8 +51,9 @@ export default async function BillingPage() {
 					)}
 					<BillingButtons
 						key={access.orgId} orgId={access.orgId} test={test}
-						subscribed={status.status !== null} active={status.active} customer={status.customer}
+						subscribed={status.status !== null} canSample={status.active && !!status.budget} customer={status.customer}
 					/>
+					<Spending key={access.orgId + "-spending"} orgId={access.orgId} budget={status.budget} test={test} />
 				</section>
 			) : <p role="alert">{status.message}</p>}
 			<a href="/app/billing" className="self-start underline">Refresh billing status</a>

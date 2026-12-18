@@ -1,12 +1,16 @@
 "use server";
 
 import { clerkClient } from "@clerk/nextjs/server";
+import { quotaDatabase } from "./quota-db";
+import { holdUsage, reportUsage, setUsageCap, settleUsage, usageSummary, type UsagePeriod } from "./usage-budget";
+import { usdCents, usagePrice } from "./usage-price";
 import { workAccess } from "./work-access";
 import {
 	BillingRequestError, CUSTOMER_KEYS, billingConfig, recordUsage, stripeCheckout, stripeCustomer, stripePortal, stripeSubscription,
 } from "./stripe-billing";
 
 const unavailable = { ok: false, message: "Could not verify billing. Check the Stripe account and try again." } as const;
+const usageUnavailable = { ok: false, message: "We can’t check usage right now. Please try again later or contact support." } as const;
 const denied = { ok: false, message: "Select the same organization and sign in as its admin to manage billing." } as const;
 
 /**
@@ -53,7 +57,11 @@ export async function billingStatus(orgId: string) {
 		const id = admin.customer === undefined ? null : await stripeCustomer(admin.config, orgId, admin.customer);
 		step = "checking the subscription";
 		const subscription = id === null ? null : await stripeSubscription(admin.config, orgId, id);
+		const budget = subscription?.active ? await readBudget(subscription.period && {
+			...subscription.period, orgId, mode: admin.config.mode, subscription: subscription.id,
+		}) : undefined;
 		return {
+			...(budget !== undefined && { budget }),
 			ok: true, name: admin.name, mode: admin.config.mode, customer: id !== null,
 			status: subscription?.status ?? null, active: subscription?.active === true,
 		} as const;
@@ -107,25 +115,57 @@ export async function openBillingPortal(orgId: string) {
 	}
 }
 
-/**
- * Sends one fixed USD 1.50 test charge per subscription per UTC day. Test mode only.
- * @param orgId Organization shown on the billing page.
- * @returns A safe acknowledgement or an error.
- */
-export async function sendUsageSample(orgId: string) {
-	let step = "checking organization access";
+/** Returns the period summary or null so storage failures never block the portal. */
+async function readBudget(period?: UsagePeriod) {
 	try {
-		const admin = await billingAdmin(orgId);
-		if (!admin || admin.config.mode !== "test" || admin.customer === undefined) return denied;
-		step = "verifying the Stripe customer";
-		const id = await stripeCustomer(admin.config, orgId, admin.customer);
-		step = "checking the subscription";
-		const subscription = await stripeSubscription(admin.config, orgId, id);
-		if (!subscription?.active) return unavailable;
-		step = "confirming the sample usage";
-		await recordUsage(admin.config, id, 150, "pfp-sample-" + subscription.id + "-" + new Date().toISOString().slice(0, 10));
-		return { ok: true, message: "Stripe accepted today’s sample. Allow a few minutes for the upcoming invoice to update." } as const;
+		return period ? await usageSummary(quotaDatabase(), period) : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Rechecks the admin, bound customer and current metered period for a budget change or test event. */
+async function budgetContext(orgId: string, testOnly: boolean) {
+	const admin = await billingAdmin(orgId);
+	if (!admin || admin.customer === undefined || (testOnly && admin.config.mode !== "test")) return null;
+	const id = await stripeCustomer(admin.config, orgId, admin.customer);
+	const subscription = await stripeSubscription(admin.config, orgId, id);
+	if (!subscription?.active || !subscription.period) return null;
+	const period = { ...subscription.period, orgId, mode: admin.config.mode, subscription: subscription.id };
+	return { config: admin.config, id, period };
+}
+
+/** Sets an active organization's recurring hosted usage cap from a USD decimal entered by its admin. */
+export async function saveUsageCap(orgId: string, input: string) {
+	const cents = usdCents(input);
+	if (cents === null) return { ok: false, message: "Enter a USD amount from 0 to 9,999,999.99 with up to two decimal places and no thousands separators." } as const;
+	try {
+		const context = await budgetContext(orgId, false);
+		if (!context) return denied;
+		await setUsageCap(quotaDatabase(), context.period, cents);
+		return { ok: true, message: "Monthly usage cap saved." } as const;
 	} catch (error) {
-		return failure(error, step);
+		return error instanceof BillingRequestError ? failure(error, "saving the cap") : usageUnavailable;
+	}
+}
+
+/** Reserves and reports one fixed test charge per subscription per UTC day, never in live mode. */
+export async function sendUsageSample(orgId: string) {
+	try {
+		const context = await budgetContext(orgId, true);
+		if (!context) return unavailable;
+		const { config, id, period } = context;
+		const db = quotaDatabase();
+		const now = Math.floor(Date.now() / 1000);
+		const event = "pfp-sample-" + period.subscription + "-" + new Date(now * 1000).toISOString().slice(0, 10);
+		const amount = usagePrice(100);
+		await holdUsage(db, period, event, amount, now);
+		await settleUsage(db, period, event, amount);
+		const reported = await reportUsage(db, period, event,
+			(cents, created) => recordUsage(config, id, cents, event, created), now);
+		if (!reported) return { ok: false, message: "Sample blocked. Check your remaining cap and any pending charges." } as const;
+		return { ok: true, message: "Today’s test usage was reported. Repeating it does not add another charge." } as const;
+	} catch (error) {
+		return error instanceof BillingRequestError ? failure(error, "reporting test usage") : usageUnavailable;
 	}
 }
