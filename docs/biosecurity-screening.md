@@ -1,4 +1,4 @@
-# Biosecurity screening (decision document; local commec chosen, not yet wired up)
+# Biosecurity screening (decision document; local commec adapter ready, waiting for protein support)
 
 ## Release check
 
@@ -17,6 +17,56 @@ report returns 503. Neither result authorizes work.
 
 IBBIS confirmed commercial use of the [MIT-licensed software](https://github.com/ibbis-bio/common-mechanism/blob/v2.1.0/LICENSE).
 Retain the copyright and licence notice. Reference data terms remain UNVERIFIED.
+
+### commec adapter (ready, off by default)
+
+`server/src/commec.ts` runs `commec screen <fasta> --databases <dir> --output <prefix>
+[--threads n]`, flags taken from the [Command Line Usage wiki](https://github.com/ibbis-bio/common-mechanism/wiki/Command-Line-Usage).
+It writes neutral query names (`q1`, `q2`, ...), reads the single `*.output.json`,
+and removes every scratch file afterwards. Only an explicit `Pass` for every query
+clears a job. `Flag`, `Warning` and `Mixed` refuse it (403-style, logged as
+`refused`). `Error`, `Skip`, a missing query, a duplicate, a non-zero exit or
+unreadable output count as an outage (logged as `unavailable`).
+
+Facts from IBBIS (email, 18 December 2026):
+
+- Protein input is not released yet ([pull request 164](https://github.com/ibbis-bio/common-mechanism/pull/164)).
+  The wiki's `--protein` flag was premature and has been corrected.
+  `COMMEC_PROTEIN_SUPPORTED` stays `false`, so protein and RNA jobs are stopped
+  as an outage before commec runs.
+- Inputs must be longer than 41 bp of DNA (or the equivalent amino acids).
+  `COMMEC_MIN_DNA` is 42; shorter DNA chains are refused with a clear message.
+  **Owner decision pending:** whether very short peptides, once protein screening
+  exists, are refused or allowed with a notice. The adapter refuses them.
+- Per-query status from the JSON or CSV output is within recommended usage.
+- commec is MIT licensed and free for commercial use; keep its copyright notice.
+
+UNVERIFIED until checked against a real v2.1+ run: the exact output file names and
+the JSON layout. The parser accepts entries keyed by query (the documented example)
+or under a top-level `queries` object, and blocks anything else.
+
+commec takes minutes, so the policy screens **in the background**: a new, edited
+or retried job is accepted with status `screening`, `server/src/screening-worker.ts`
+screens one job at a time (30-minute limit), then moves it to `queued` or fails it
+with the refusal reason. A job whose sequences change during screening is screened
+again; a cancelled or deleted job is dropped. Synchronous providers keep the
+45-second limit and the immediate 403 or 503.
+
+Operators turn it on with `fold-server --commec-databases <dir>` (and optionally
+`--commec <cmd>` and `--commec-threads <n>`). The website keeps submissions off
+until `NEXT_PUBLIC_SCREENING_AVAILABLE=1` is set in Vercel.
+
+### Drop-in checklist (when a commec release screens protein)
+
+1. Read the release notes and `commec screen --help` for the protein option.
+   Add exactly the documented flag in `commecArgs` (protein and DNA may need
+   separate runs), and set `COMMEC_PROTEIN_SUPPORTED` to `true`.
+2. Run it once on a known-safe protein and DNA set. Save the real
+   `*.output.json` as a test fixture and confirm `parseCommecOutput` reads it.
+3. Decide the short-peptide rule and update `commecPrecheck`.
+4. Install commec and its databases on a test server, start it with
+   `--commec-databases`, and submit a job from beta.
+5. Set `NEXT_PUBLIC_SCREENING_AVAILABLE=1` in Vercel Preview, test, then Production.
 
 ### Installer decision pending
 

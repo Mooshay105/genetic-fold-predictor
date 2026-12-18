@@ -9,6 +9,8 @@ import { type Job, jobResidues, msaHost, serverLink } from "../../utils/fold-ser
 import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { readServerName } from "../../utils/org-servers";
 import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
+import { commecProvider } from "./commec";
+import { ScreeningWorker } from "./screening-worker";
 import { buildResultBundle } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
@@ -114,6 +116,9 @@ Options:
   --esmfold <cmd>     The command for ESMFold (default "esm-fold", then the installed esmfold-hf)
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
   --no-screener-install  Skip screener setup without changing screening policy
+  --commec-databases <dir>  Screen jobs with the local IBBIS commec screener using these reference databases
+  --commec <cmd>      The commec command (default "commec")
+  --commec-threads <n>  Threads for commec screen (default: commec's own)
   --no-engines        Do not ask about installing folding engines during 'fold-server update'
   --python <path>     Python used for engine venvs (default: the newest python3.X each engine supports)
   --model <engine>    Engine for 'fold-server submit' (${LOCAL_ENGINES.join(", ")})
@@ -188,6 +193,9 @@ const { values, positionals } = (() => {
 				esmfold: { type: "string" },
 				alphafold3: { type: "string" },
 				"no-screener-install": { type: "boolean", default: false },
+				"commec-databases": { type: "string" },
+				commec: { type: "string" },
+				"commec-threads": { type: "string" },
 				"no-engines": { type: "boolean", default: false },
 				python: { type: "string" },
 				model: { type: "string" },
@@ -227,7 +235,7 @@ if (pairingFlag !== undefined && pairingFlag !== "greedy" && pairingFlag !== "co
 	fail("--msa-pairing-strategy must be greedy or complete");
 }
 
-function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owner" | "max-queued", max: number) {
+function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owner" | "max-queued" | "commec-threads", max: number) {
 	const raw = values[flag];
 	if (raw === undefined) return undefined;
 	const value = Number(raw);
@@ -235,7 +243,18 @@ function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owne
 	return value;
 }
 
-const screeningPolicy: ScreeningPolicy = {};
+const screeningPolicy: ScreeningPolicy = values["commec-databases"]
+	? {
+			provider: commecProvider({
+				command: values.commec || "commec",
+				databases: values["commec-databases"],
+				workDir: join(dir, "screening"),
+				threads: limit("commec-threads", 256),
+			}),
+			background: true,
+			timeoutMs: 30 * 60_000,
+		}
+	: {};
 
 function openAuditLog(retentionDays?: number): AuditLog {
 	return new AuditLog(dir, {
@@ -617,6 +636,7 @@ async function start() {
 
 	const store = new JobStore(dir, queueLimits);
 	const audit = openAuditLog(store.retentionDays);
+	const screener = new ScreeningWorker(store, screeningPolicy, { audit, onCleared: () => queue.wake() });
 	const purge = () => {
 		try {
 			const count = store.purgeExpired();
@@ -658,6 +678,7 @@ async function start() {
 
 	async function stop() {
 		stopping = true;
+		screener.close();
 		clearInterval(retentionTimer);
 		if (emergencyTimer) clearInterval(emergencyTimer);
 		if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -773,6 +794,7 @@ async function start() {
 		dev: values.dev,
 		screening: screeningPolicy,
 		audit,
+		screener,
 		version: VERSION,
 		msaMode,
 		msaHost: msaHost(msaServerUrl),
@@ -827,6 +849,8 @@ async function start() {
 	);
 	if (process.stdout.isTTY) printLink(token, publicUrl, undefined, config.name);
 	if (screeningMode(screeningPolicy) === "required") log.info("Biosecurity screening is required. This server cannot accept jobs until a provider is configured.");
+	else log.info(`Biosecurity screening: ${screeningPolicy.provider?.name}${screeningPolicy.background ? " (in the background)" : ""}.`);
+	screener.wake();
 
 	queue.wake();
 

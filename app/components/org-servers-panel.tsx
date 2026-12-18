@@ -32,6 +32,7 @@ function since(iso: string | undefined): string {
 }
 
 function jobLabel(job: StatusJob): string {
+	if (job.status === "screening") return "Screening";
 	if (job.status === "queued") return `Queued #${(job.position ?? 0) + 1}`;
 	if (job.status === "running") return job.progress?.percent !== undefined ? `Running ${job.progress.percent}%` : "Running";
 	if (job.status === "done") return "Done";

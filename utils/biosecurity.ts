@@ -52,8 +52,10 @@ export type ScreeningProvider = {
 export type ScreeningPolicy = {
 	/** The provider to call. */
 	provider?: ScreeningProvider;
-	/** Optional shorter deadline for the provider, in milliseconds. */
+	/** Optional deadline for the provider, in milliseconds. Capped at 45 seconds, or one hour in the background. */
 	timeoutMs?: number;
+	/** Screen after the job is accepted, in the `screening` status, for providers that take minutes. */
+	background?: boolean;
 };
 
 /**
@@ -107,7 +109,8 @@ export async function screenJob(request: ScreeningRequest, policy: ScreeningPoli
 	if (!validScreeningProviderName(provider.name) || !request.sequences.length ||
 		request.sequences.some((chain) => !chain.sequence.trim())) return unavailable;
 	const controller = new AbortController();
-	const timeout = Math.min(policy.timeoutMs ?? 45_000, 45_000);
+	const cap = policy.background ? 3_600_000 : 45_000;
+	const timeout = Math.min(policy.timeoutMs ?? cap, cap);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let decision: unknown;
 	try {
@@ -144,9 +147,15 @@ export function refusalStatus(decision: { unavailable?: true }): 403 | 503 {
 	return decision.unavailable ? 503 : 403;
 }
 
-/** Returns whether a verified screening provider is available for site submissions. */
-export function siteScreeningAvailable(): boolean {
-	return false;
+/**
+ * Returns whether the website lets people submit jobs. Off until the owner sets
+ * `NEXT_PUBLIC_SCREENING_AVAILABLE=1` after verifying a screening provider; each
+ * fold-server still refuses jobs it cannot screen.
+ * @param value The setting, read from the build environment by default.
+ * @returns True only for the exact value `1`.
+ */
+export function siteScreeningAvailable(value: string | undefined = process.env.NEXT_PUBLIC_SCREENING_AVAILABLE): boolean {
+	return value === "1";
 }
 
 /** The workbench and server actions share this notice while job submission is closed. */
