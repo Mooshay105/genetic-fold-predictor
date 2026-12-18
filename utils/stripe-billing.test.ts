@@ -15,7 +15,7 @@ test("recordUsage refuses bad amounts and identifiers before calling Stripe", as
 	let called = false;
 	globalThis.fetch = (async () => { called = true; return Response.json({}); }) as unknown as typeof fetch;
 	for (const [cents, identifier] of [[0, "job-1"], [1.5, "job-1"], [-5, "job-1"], [10, ""], [10, "has space"], [10, "x".repeat(101)]] as const) {
-		await expect(recordUsage(config, "cus_1", cents, identifier)).rejects.toThrow("Invalid usage");
+		await expect(recordUsage(config, "cus_1", cents, identifier, 1700000000)).rejects.toThrow("Invalid usage");
 	}
 	expect(called).toBe(false);
 });

@@ -30,7 +30,7 @@ export type BillingConfig = {
 };
 
 /** The subscription state the billing page shows. */
-export type SubscriptionState = { id: string; status: string; active: boolean };
+export type SubscriptionState = { id: string; status: string; active: boolean; period?: { start: number; end: number } };
 
 /** Organization metadata fields holding the Stripe customer, kept apart per mode. */
 export const CUSTOMER_KEYS: Record<BillingMode, string> = {
@@ -156,7 +156,11 @@ function schemas(config: BillingConfig) {
 		subscription: z.object({
 			id: z.string().regex(/^sub_[A-Za-z0-9]+$/), customer: customerId, livemode,
 			status: z.string(), metadata: z.record(z.string(), z.string()),
-			items: z.object({ has_more: z.literal(false), data: z.array(z.object({ price, quantity: z.number().nullish() })) }),
+			items: z.object({ has_more: z.literal(false), data: z.array(z.object({
+				price, quantity: z.number().nullish(),
+				current_period_start: z.number().int().positive().optional(),
+				current_period_end: z.number().int().positive().optional(),
+			})) }),
 		}),
 		checkout: z.object({
 			id: z.string().regex(config.mode === "live" ? /^cs_live_[A-Za-z0-9]+$/ : /^cs_test_[A-Za-z0-9]+$/),
@@ -221,7 +225,10 @@ export async function stripeSubscription(config: BillingConfig, orgId: string, i
 		metered?.price.unit_amount !== 1 || metered.price.recurring.usage_type !== "metered") {
 		throw new BillingRequestError("Check the subscription and both prices in Stripe.");
 	}
-	return { id: sub.id, status: sub.status, active: ACTIVE.includes(sub.status) };
+	const { current_period_start: start, current_period_end: end } = metered;
+	const now = Math.floor(Date.now() / 1000);
+	const period = start && end && start <= now && now < end ? { start, end } : undefined;
+	return { id: sub.id, status: sub.status, active: ACTIVE.includes(sub.status), ...(period && { period }) };
 }
 
 /**
@@ -275,19 +282,20 @@ export async function stripePortal(config: BillingConfig, id: string): Promise<s
 }
 
 /**
- * Records billable usage on the customer's meter. Stripe ignores a repeated identifier.
+ * Records billable usage on the customer's meter. Retries reuse the same identifier and timestamp.
  * @param config Validated configuration.
  * @param id Verified Stripe customer ID.
  * @param cents Amount to bill in US cents, markup included.
  * @param identifier Unique, stable ID for this charge, such as the job permit.
+ * @param timestamp Original event time in Unix seconds.
  * @returns Nothing after Stripe acknowledges the event.
  */
-export async function recordUsage(config: BillingConfig, id: string, cents: number, identifier: string): Promise<void> {
-	if (!Number.isSafeInteger(cents) || cents < 1 || !/^[A-Za-z0-9_-]{1,100}$/.test(identifier)) throw new Error("Invalid usage");
+export async function recordUsage(config: BillingConfig, id: string, cents: number, identifier: string, timestamp: number): Promise<void> {
+	if (!Number.isSafeInteger(timestamp) || timestamp < 1 || !Number.isSafeInteger(cents) || cents < 1 || !/^[A-Za-z0-9_-]{1,100}$/.test(identifier)) throw new Error("Invalid usage");
 	const value = String(cents);
 	const result = schemas(config).meterEvent.parse(await stripe(config, "/billing/meter_events", {
 		key: identifier,
-		fields: { event_name: config.meter, identifier, "payload[stripe_customer_id]": customerId.parse(id), "payload[value]": value },
+		fields: { event_name: config.meter, identifier, timestamp: String(timestamp), "payload[stripe_customer_id]": customerId.parse(id), "payload[value]": value },
 	}));
 	if (result.identifier !== identifier || result.payload.stripe_customer_id !== id || result.payload.value !== value) {
 		throw new Error("Usage mismatch");

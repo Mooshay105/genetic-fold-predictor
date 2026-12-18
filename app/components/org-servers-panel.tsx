@@ -436,7 +436,7 @@ export function OrgServersPanel() {
 	return (
 		<section className="flex flex-col gap-3">
 			<p className={s.muted}>
-				Every member of this organization can send jobs to these servers. Admins see their status, jobs and logs here.
+				Members can view their results. New predictions are paused. Admins can check server status, jobs and logs here.
 			</p>
 			{message && <p className={s.error}>{message}</p>}
 			{current === null ? (
@@ -456,7 +456,7 @@ export function OrgServersPanel() {
 									current.hostedPlan.plan === "pro" ? "Pro has a monthly organization fee plus usage charges, with no weekly prediction limit." :
 									`Enterprise includes ${current.hostedPlan.limit} predictions per rolling seven days for this organization.`}
 							</p>
-							<p className={s.muted}>Hosted predictions and checkout are not yet available.</p>
+							<p className={s.muted}>Hosted predictions are paused. An organization admin can check billing options.</p>
 						</section>
 					)}
 					{current.servers.length === 0 && (

@@ -1,12 +1,14 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { button, primaryButton } from "@/app/components/ui";
 import { openBillingPortal, sendUsageSample, startCheckout } from "@/utils/billing-actions";
 
-type Props = { orgId: string; test: boolean; subscribed: boolean; active: boolean; customer: boolean };
+type Props = { orgId: string; test: boolean; subscribed: boolean; canSample: boolean; customer: boolean };
 
-export function BillingButtons({ orgId, test, subscribed, active, customer }: Props) {
+export function BillingButtons({ orgId, test, subscribed, canSample, customer }: Props) {
+	const router = useRouter();
 	const [busy, setBusy] = useState(false);
 	const [message, setMessage] = useState("");
 	const [sent, setSent] = useState(false);
@@ -20,6 +22,7 @@ export function BillingButtons({ orgId, test, subscribed, active, customer }: Pr
 			else {
 				setMessage(result.message);
 				setSent(result.ok);
+				router.refresh();
 			}
 		} catch {
 			setMessage("Check your connection and refresh the billing status.");
@@ -41,7 +44,7 @@ export function BillingButtons({ orgId, test, subscribed, active, customer }: Pr
 						Manage billing
 					</button>
 				)}
-				{test && active && (
+				{test && canSample && (
 					<button type="button" className={button} disabled={busy || sent} onClick={() => run(() => sendUsageSample(orgId))}>
 						Simulate USD 1.50 usage
 					</button>

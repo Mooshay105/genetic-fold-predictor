@@ -313,7 +313,7 @@ test("settings preview exposes only the active plan and never returns private me
 	}
 });
 
-const { billingStatus, openBillingPortal, sendUsageSample, startCheckout } = await import("./billing-actions");
+const { billingStatus, openBillingPortal, saveUsageCap, sendUsageSample, startCheckout } = await import("./billing-actions");
 const { billingConfig } = await import("./stripe-billing");
 
 describe("Stripe billing", () => {
@@ -330,7 +330,8 @@ describe("Stripe billing", () => {
 		price: { id, unit_amount, livemode: false, currency: "usd", recurring: { interval: "month", interval_count: 1, usage_type } },
 	});
 	const licensed = { ...item(pro, 1000, "licensed"), quantity: 1 };
-	const metered = item(usage, 1, "metered");
+	const now = Math.floor(Date.now() / 1000);
+	const metered = { ...item(usage, 1, "metered"), current_period_start: now - 3600, current_period_end: now + 86400 };
 	const sub = {
 		id: "sub_test1", customer: customer.id, livemode: false, metadata: customer.metadata, status: "active",
 		items: { has_more: false, data: [metered, licensed] },
@@ -403,6 +404,7 @@ describe("Stripe billing", () => {
 			expect((await billingStatus(org)).ok).toBe(false);
 			expect((await openBillingPortal(org)).ok).toBe(false);
 			expect((await sendUsageSample(org)).ok).toBe(false);
+			expect((await saveUsageCap(org, "20")).ok).toBe(false);
 		}
 		expect(calls).toHaveLength(0);
 		expect(writes).toHaveLength(0);
@@ -421,6 +423,7 @@ describe("Stripe billing", () => {
 			expect((await billingStatus(org)).ok).toBe(false);
 			expect((await openBillingPortal(org)).ok).toBe(false);
 			expect((await sendUsageSample(org)).ok).toBe(false);
+			expect((await saveUsageCap(org, "20")).ok).toBe(false);
 		}
 		expect(calls).toHaveLength(0);
 		expect(writes).toHaveLength(0);
@@ -558,6 +561,7 @@ describe("Stripe billing", () => {
 		]) {
 			replies.push(customer, { has_more: false, data: [{ ...sub, ...patch }] });
 			expect((await sendUsageSample(org)).ok).toBe(false);
+			expect((await saveUsageCap(org, "20")).ok).toBe(false);
 		}
 		replies.push(customer, { has_more: false, data: [sub, sub] });
 		expect((await billingStatus(org)).ok).toBe(false);
@@ -579,22 +583,64 @@ describe("Stripe billing", () => {
 		}
 	});
 
-	test("active test subscriptions accept only the fixed sample with a stable daily identifier", async () => {
+	test("storage outages block spending but leave customer management available", async () => {
 		metadata.pfpStripeSandboxCustomerId = customer.id;
-		replies.push(customer, subscriptions);
-		expect(await billingStatus(org)).toEqual({ ok: true, name: "Lab", mode: "test", customer: true, status: "active", active: true });
+		storageDown = true;
+		try {
+			replies.push(customer, subscriptions, customer, subscriptions, customer, subscriptions, customer, portal);
+			expect(await billingStatus(org)).toMatchObject({ ok: true, active: true, budget: null });
+			expect(await saveUsageCap(org, "5")).toEqual({ ok: false, message: "We can’t check usage right now. Please try again later or contact support." });
+			expect(await sendUsageSample(org)).toEqual({ ok: false, message: "We can’t check usage right now. Please try again later or contact support." });
+			expect((await openBillingPortal(org)).ok).toBe(true);
+			expect(calls.some(call => call.url.endsWith("/meter_events"))).toBe(false);
+		} finally {
+			storageDown = false;
+		}
+	});
+
+	test("missing periods and failed payments cannot authorize usage or changes", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		expect((await saveUsageCap(org, "1e4")).ok).toBe(false);
+		expect(calls).toHaveLength(0);
+		for (const patch of [
+			{ status: "past_due" }, { status: "unpaid" },
+			{ items: { has_more: false, data: [licensed, item(usage, 1, "metered")] } },
+			{ items: { has_more: false, data: [licensed, { ...metered, current_period_end: now - 1 }] } },
+		]) {
+			const list = { has_more: false, data: [{ ...sub, ...patch }] };
+			replies.push(customer, list, customer, list);
+			expect((await saveUsageCap(org, "99")).ok).toBe(false);
+			expect((await sendUsageSample(org)).ok).toBe(false);
+		}
+		expect(calls.every(call => call.method === "GET")).toBe(true);
+	});
+
+	test("admins must set a cap, failed responses keep funds held, and retrying never doubles a sample", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		replies.push(customer, subscriptions, customer, subscriptions, customer, subscriptions);
+		expect(await billingStatus(org)).toMatchObject({ ok: true, active: true, budget: { cap: 0, remaining: 0 } });
+		expect((await sendUsageSample(org)).ok).toBe(false);
+		expect(calls.every(call => call.method === "GET")).toBe(true);
+		expect((await saveUsageCap(org, "1.50")).ok).toBe(true);
 		const identifier = "pfp-sample-sub_test1-" + new Date().toISOString().slice(0, 10);
 		const event = { identifier, event_name: "pfp_prediction_cents", livemode: false, payload: { stripe_customer_id: customer.id, value: "150" } };
-		for (const reply of [event, event, { ...event, livemode: true }, { ...event, payload: { ...event.payload, value: "1" } }]) {
+		for (const reply of [{ ...event, livemode: true }, { ...event, payload: { ...event.payload, value: "1" } }, event]) {
 			replies.push(customer, subscriptions, reply);
 			expect((await sendUsageSample(org)).ok).toBe(reply === event);
 			const last = calls.at(-1)!;
 			expect(last.url).toBe("https://api.stripe.com/v1/billing/meter_events");
 			expect(last.headers.get("Idempotency-Key")).toBe(identifier);
 			expect(Object.fromEntries(last.form)).toEqual({
-				identifier, event_name: "pfp_prediction_cents", "payload[stripe_customer_id]": customer.id, "payload[value]": "150",
+				identifier, event_name: "pfp_prediction_cents", timestamp: expect.stringMatching(/^\d+$/),
+				"payload[stripe_customer_id]": customer.id, "payload[value]": "150",
 			});
+			replies.push(customer, subscriptions);
+			expect(await billingStatus(org)).toMatchObject({ budget: reply === event ?
+				{ reported: 150, held: 0, remaining: 0 } : { reported: 0, held: 150, remaining: 0 } });
 		}
+		replies.push(customer, subscriptions);
+		expect((await sendUsageSample(org)).ok).toBe(true);
+		expect(calls.filter(call => call.method === "POST")).toHaveLength(3);
 		const { currentHostedPlan } = await import("./hosted-plan");
 		expect((await currentHostedPlan()).plan).toBe("none");
 	});

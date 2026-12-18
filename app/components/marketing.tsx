@@ -23,11 +23,11 @@ const STEPS = [
 		body: "Paste a sequence or a FASTA file, search UniProt by name, or pull every chain out of a PDB entry.",
 	},
 	{
-		title: "Queue it on your fold-server",
-		body: "Run Boltz-2, Boltz-1, Chai-1, Protenix v1, OpenFold3, or ESMFold on a fold-server you or your organization host.",
+		title: "Explore the workbench",
+		body: "Try a guided tour or explore the model settings. New jobs and retries are paused until biosecurity screening is available.",
 	},
 	{
-		title: "Inspect the result",
+		title: "Inspect existing results",
 		body: "Colour by pLDDT, read the PAE map, superpose known PDBs, and download every model with its confidence scores.",
 	},
 ];
@@ -94,6 +94,9 @@ export function Marketing() {
 				<div className="ml-auto flex flex-row flex-wrap items-center gap-2">
 					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
 						Docs
+					</Link>
+					<Link href="/pricing" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
+						Pricing
 					</Link>
 					<AccountControls signedOutSettings={false} />
 					<WorkbenchLink className={`${primaryButton} hidden sm:inline-flex items-center`}>

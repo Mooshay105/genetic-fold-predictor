@@ -96,3 +96,14 @@ test("missing coverage and contradictory clearances fail closed", async () => {
 	const malformed = provider(async () => ({ allowed: true, reason: "incomplete", provider: "test" }));
 	expect(await screenJob(request, { provider: malformed })).toMatchObject({ allowed: false, unavailable: true });
 });
+
+test("cancellation cannot be converted into a late pass and provider errors stay private", async () => {
+	const late = provider(async (_, signal) => new Promise(resolve => {
+		signal.addEventListener("abort", () => resolve({ allowed: true, provider: "test" }), { once: true });
+	}));
+	const error = provider(async () => { throw new Error("private diagnostic"); });
+	for (const service of [late, error]) {
+		const decision = await screenJob(request, { provider: service, timeoutMs: 5 });
+		expect(decision).toEqual({ allowed: false, provider: "test", reason: SCREENING_FAILED, unavailable: true });
+	}
+});

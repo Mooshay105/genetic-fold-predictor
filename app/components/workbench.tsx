@@ -168,6 +168,7 @@ export function Workbench({
 						<MenuItem onSelect={onLearn}>Learn protein folding...</MenuItem>
 						<MenuSeparator />
 						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
+						<MenuLink href="/pricing">Pricing</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
 						<MenuLink href="/privacy">Privacy &amp; cookies</MenuLink>
 						<MenuSeparator />

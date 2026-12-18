@@ -15,8 +15,7 @@ Pro replaces the proposed weekly allowance. At USD 20 of eligible usage cost, th
 usage charge is USD 30 and the monthly total is USD 40 before any applicable taxes.
 A 50% markup means multiplying cost by 1.5. The monthly fee is separate.
 
-Let each Pro organization set a monthly spending cap and see an estimate before
-submission. Do not bill customers for failures on our servers. Personal and
+Pro admins set a monthly usage cap. The billing page shows an illustrative quote. Do not bill customers for failures on our servers. Personal and
 organization-run servers incur no platform or prediction charges.
 
 ## 2. Currency and billing
@@ -55,23 +54,29 @@ Failed payments show as inactive (`past_due` or `unpaid`); Stripe's own retry
 and email settings handle dunning. No webhook is needed because every check asks
 Stripe directly.
 
-The **Simulate USD 1.50 usage** button exists only in test mode. There is no
-automatic metering of hosted jobs, because there are no hosted servers yet.
-`recordUsage` in `utils/stripe-billing.ts` is ready for it: send the billed
-cents, markup included, with the job permit as the identifier so a retry is
-never billed twice. Keep all hosted access disabled until the safeguards below
-are complete.
+## 3. Monthly usage cap
 
-## 3. Assumptions and open decisions
-
-- Define which costs are billable, including startup, storage, screening, retries,
-  cancellations, edits and batch items. Verify the markup against measured costs.
-- Decide how to round fractional cents, handle taxes, prorate the base fee and
-  reconcile the maximum authorized amount with the final charge.
-- Define whether the cap includes the monthly fee, the billing period boundary,
-  who can raise the cap and how to handle jobs already running.
-- Confirm payment grace period, retention, Enterprise contact and contract details,
-  and future design entitlements.
+- Organization admins enter a recurring USD amount. The cap defaults to zero.
+  It covers usage including the markup. The USD 10 base fee and tax are separate.
+  Lowering it never cancels existing holds or reverses charges.
+- Use the verified [metered item's period](https://docs.stripe.com/api/subscriptions/object).
+  A missing or stale period blocks spending. Never substitute the local calendar month.
+  Read-only portal access remains independent of usage storage.
+- The server stores hashed account and event keys, cents, timestamps and status in
+  Turso. Test and live keys have separate scopes. A single conditional insert checks
+  all current holds and charges against the cap. If storage fails, block new usage.
+- Only the daily test sample exercises the complete billing path. A USD 1.00 synthetic
+  cost becomes USD 1.50. The estimate uses whole minutes and an illustrative hourly
+  rate, rounded to the nearest cent after markup. These are not provider quotes.
+- A successful settlement can reduce a hold. Settle at zero for a confirmed server
+  failure before reporting. The ledger freezes the amount and timestamp before
+  reporting. Ambiguous responses leave funds held. Retrying the same sample that
+  UTC day uses the original event and timestamp. Stop automatic retries after 23
+  hours or period end. [Stripe enforces uniqueness for at least 24 hours](https://docs.stripe.com/api/billing/meter-event/create).
+- [Stripe processes events asynchronously](https://docs.stripe.com/billing/subscriptions/usage-based/recording-usage-api).
+  Reported usage is an acknowledgement, not a finalized invoice. Review unresolved
+  events and invoices in Stripe. Never resend under a new ID to fix a timeout.
+  Historical samples sent before this ledger and Dashboard entries are excluded.
 
 ## 4. Access and accounting before launch
 
@@ -83,10 +88,12 @@ Use the weekly slot ledger in #54 only for negotiated Enterprise limits. The
 operator-managed private Clerk fields are `hostedPlan` set to `enterprise` and a
 positive integer `hostedWeeklyLimit`. Reject invalid overrides.
 
-Pro needs a separate ledger of authorized and settled USD amounts. Atomically
-reserve a maximum before admitting work. Use a unique permit and authenticated
-events to settle once, release unused holds and reverse server faults. Never
-include sequences, job names or structures in billing records.
+Before real hosted work, connect the spending ledger to a trusted provider
+quote and authenticated completion events. Define billing for startup, storage,
+retries, cancellations and batch jobs. Add recovery for orphaned holds, asynchronous
+meter errors, refunds and invoice reconciliation. Decide retention, grace periods,
+tax and proration. Do not enable live payments or hosted access during beta.
+See [cloud planning](cloud-budget.md).
 
 ## 5. Verification before launch
 

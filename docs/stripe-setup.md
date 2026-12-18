@@ -59,7 +59,16 @@ test: `price_1UnccPLjqpwoUGt3m8DRZP2J` (Pro) and `price_1UnchWLjqpwoUGt3M9b543UY
 8. **Try it.** Sign in as an organization admin, open Settings > Fold servers >
    **Billing (Stripe test mode)**, and choose **Open test checkout**. Pay with
    card `4242 4242 4242 4242`, any future date and any CVC. Back on the billing
-   page, try **Manage billing** and **Simulate USD 1.50 usage**.
+   page, try **Manage billing**. Set the monthly cap to USD 1.50, then choose
+   **Simulate USD 1.50 usage** once. Remaining usage should reach zero. Repeat
+   the request on the same UTC day to verify it does not add a second charge.
+   Compare the upcoming invoice with the base fee and all previous samples.
+   Check for asynchronous meter errors. Return the cap to zero when done.
+
+The existing Turso database URL and auth token are required for usage caps.
+Use separate Preview credentials with permission to create the tables
+`pro_caps` and `pro_usage` on first use. No database values go to the client.
+The portal and subscription status still work when usage storage is unavailable.
 
 ## Live mode (after the company, bank account and lawyer)
 
