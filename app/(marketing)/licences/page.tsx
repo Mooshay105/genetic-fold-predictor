@@ -50,7 +50,7 @@ export default function LicencesPage() {
 				</p>
 				<ul className="list-disc pl-5 flex flex-col gap-1.5 text-secondary-font-color">
 					<li>AlphaFold 3 weights and outputs are covered by separate DeepMind terms. An organisation setting cannot establish eligibility or replace permission from the rights holder.</li>
-					<li>The terms of the OpenFold3 OpenBind-0 checkpoint are not yet confirmed.</li>
+					<li><a className="underline" href="https://openbind.uk/news/blog-openbind-0-advancing-open-molecular-structure-prediction/">OpenBind’s release announcement</a> identifies Apache 2.0 for the OpenBind-0 weights. Check the notice supplied with the exact download before use.</li>
 				</ul>
 			</ProseSection>
 

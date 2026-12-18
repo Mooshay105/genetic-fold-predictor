@@ -1,5 +1,7 @@
 "use client";
 
+import { serverActionResult } from "@/utils/server-action-result";
+
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Job, ServerConnection, parseServerLink } from "@/utils/fold-server-api";
@@ -74,10 +76,11 @@ export function useFoldServer() {
 	useEffect(() => {
 		if (!orgKey) return;
 		let live = true;
-		listOrgServers().then((result) => {
+		serverActionResult(listOrgServers()).then((result) => {
 			if (!live) return;
-			if (!result.ok) {
-				setStatus(result.message);
+			if (!result.ok || result.value.orgId !== orgId) {
+				setOrg(null);
+				setStatus(result.ok ? "Organization changed. Refresh the page." : result.message);
 				return;
 			}
 			setOrg({ key: orgKey, servers: result.value.servers });
@@ -90,7 +93,7 @@ export function useFoldServer() {
 		return () => {
 			live = false;
 		};
-	}, [orgKey]);
+	}, [orgKey, orgId]);
 
 	useEffect(() => {
 		if (!orgServerId || !orgKey) return;

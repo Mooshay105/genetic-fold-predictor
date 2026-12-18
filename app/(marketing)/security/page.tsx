@@ -11,7 +11,7 @@ export default function SecurityPage() {
 			<PageIntro title="Security and reporting">How the website and independently managed fold-servers protect access, where those protections end and how to report a concern.</PageIntro>
 			<ProseSection title="Who can see a job">
 				<p>The website uses Clerk for sign-in and organisation membership. Shared server credentials are kept in private organisation metadata. Short-lived signed tickets identify an individual and role. Treat an administrator token or connection link as a password.</p>
-				<p>A member normally sees their own jobs in the active organisation. Administrators can access all jobs on that server, including other organisations using the same instance. Use separate instances for unrelated groups. After access changes, an issued ticket can remain valid until expiry.</p>
+				<p>A member normally sees their own jobs in the active organisation. Administrators can access all jobs on that server, including other organisations using the same instance. Use separate instances for unrelated groups. Before issuing a new shared ticket, the website checks current membership with Clerk. Both the session and membership must show administrator access for an administrator ticket. After removal, existing tickets can still work for up to five minutes.</p>
 			</ProseSection>
 			<ProseSection title="Where data goes">
 				<p>For standard folding, the browser connects to the selected server. A separate alignment service can receive sequences if server MSA is authorised and selected. Check with the operator before sharing information. A configured endpoint is not proof of a private network. Browser searches and optional telemetry have separate destinations described in the privacy notice.</p>

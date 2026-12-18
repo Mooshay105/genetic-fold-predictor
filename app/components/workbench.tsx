@@ -67,6 +67,7 @@ export function Workbench({
 
 	return (
 		<div className="flex flex-col md:h-dvh">
+			<a href="#main-content" className="skip-link">Skip to main content</a>
 			<SiteHeader
 				home={APP_PATH}
 				actions={
@@ -176,7 +177,7 @@ export function Workbench({
 				</nav>
 			</SiteHeader>
 
-			<main className="flex-1 min-h-0 flex flex-col md:flex-row">
+			<main id="main-content" tabIndex={-1} className="flex-1 min-h-0 flex flex-col md:flex-row">
 				<aside className="md:w-[26rem] md:shrink-0 flex flex-col border-t-2 md:border-t-0 md:border-r-2 border-line md:min-h-0 order-2 md:order-1">
 					<div className="flex flex-col gap-0.5 px-3 pt-3">
 						<input

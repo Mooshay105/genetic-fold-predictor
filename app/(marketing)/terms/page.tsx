@@ -27,7 +27,7 @@ export default function TermsPage() {
 			</ProseSection>
 			<ProseSection title="Safety, suspension and leaving">
 				<p>Access may be limited for suspected misuse, security incidents, legal obligations or loss of membership. Where safe and lawful, the maintainer will explain the decision and consider a private request for review. Refer organisation access decisions to your administrator.</p>
-				<p>You may stop using the site at any time. Account closure does not erase separate organisation records. Contact each operator about its copies.</p>
+				<p>You may stop using the site at any time. For help closing your account, email malcolm@malcolmjh.com from your account address. Do not include a password or connection link. Account closure does not erase separate organisation records, local browser history or downloads. Contact each operator about its copies.</p>
 			</ProseSection>
 			<ProseSection title="Changes, disputes and legal rights">
 				<p>Material changes will be announced before they take effect where practicable. Fresh acceptance will be sought where required. Urgent safety restrictions may apply immediately.</p>

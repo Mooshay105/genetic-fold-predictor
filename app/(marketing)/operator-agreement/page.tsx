@@ -14,7 +14,7 @@ export default function OperatorAgreementPage() {
 				<p>The maintainer provides access to the website and connection features. The operator provides its own infrastructure, administration and user support. Neither party can bind the other. No service level or continuous availability is promised.</p>
 			</ProseSection>
 			<ProseSection title="Access and supervision">
-				<p>The operator verifies membership, assigns administrators sparingly, reviews privileges and removes access when people leave. The operator gives users the rules and privacy information before access. Course teams provide appropriate supervision and an alternative if required.</p>
+				<p>The operator verifies membership, assigns administrators sparingly, reviews privileges and removes access when people leave. Before sending an invitation, the operator tells the invitee what it will share with the website, why, and how to contact both parties. The operator records when it sent the notice and provides the rules before access. The maintainer checks what notice the invitee received and provides any missing information. Course teams provide appropriate supervision and an alternative if required.</p>
 				<p>Use a dedicated deployment for each trust boundary. Server administrators may see all jobs on that server. Do not use the same deployment for unrelated organisations relying on administrator isolation. The operator must approve storage of the shared server credential in Clerk private organisation metadata and rotate it after suspected exposure.</p>
 			</ProseSection>
 			<ProseSection title="Information handling schedule">

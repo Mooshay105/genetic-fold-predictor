@@ -28,8 +28,8 @@ const MODELS = [
 	{ name: "Protenix v1.1.0", by: "ByteDance", code: "Apache 2.0", source: PROTENIX, weights: "Apache 2.0 (v1 only)", terms: PROTENIX },
 	{
 		name: "OpenFold3", by: "AlQuraishi Lab and OpenFold Consortium", code: "Apache 2.0",
-		source: "https://github.com/aqlaboratory/openfold-3/tree/0.5.1", weights: "Preview weights under Apache 2.0",
-		terms: "https://huggingface.co/OpenFold/OpenFold3", note: "OpenBind-0 terms are UNVERIFIED. Confirm the checkpoint licence before use.",
+		source: "https://github.com/aqlaboratory/openfold-3/tree/0.5.1", weights: "OpenBind-0 under Apache 2.0 per OpenBind",
+		terms: "https://openbind.uk/news/blog-openbind-0-advancing-open-molecular-structure-prediction/", note: "Check the notice supplied with your checkpoint before use.",
 	},
 	{
 		name: "ESMFold", by: "Meta Fundamental AI Research", code: "MIT", source: "https://github.com/facebookresearch/esm",
