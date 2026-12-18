@@ -66,6 +66,11 @@ test("a single-engine server without job controls still exposes its queue", asyn
 	});
 });
 
+test("server info keeps the screening types separate from a missing provider", async () => {
+	stubFetch(() => Response.json({ engine: "boltz2", screening: "required", screeningInputs: ["dna"] }));
+	expect(await getServerInfo(connection)).toMatchObject({ screening: "required", screeningInputs: ["dna"] });
+});
+
 test("worker counts indicate job controls even before engine lists were added", async () => {
 	stubFetch(() => Response.json({ engine: "boltz2", workers: 1 }));
 	expect(await getServerInfo(connection)).toMatchObject({ engines: ["boltz2"], supportsCancelAndRetry: true });

@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { BatchJobSpec, parseBatchCsv, parseFasta, parseMutationScan } from "@/utils/bio-formats";
-import { toJobChains } from "@/utils/fold-server-api";
+import { screeningInputProblem, toJobChains } from "@/utils/fold-server-api";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
 import { dialogClass, primaryButton, smallButton, smallControl, tabButton } from "./ui";
@@ -65,6 +65,7 @@ export function BatchDialog({ p }: { p: Predictor }) {
 	}, [tab, p.inputs, targetChainIdx, proteinChains, mutationSpec, includeWildType, p.name, multiFasta, csvText]);
 
 	const previewJobs = preview.jobs;
+	const screeningProblem = screeningInputProblem(p.server.info?.screeningInputs, previewJobs.flatMap((job) => job.chains));
 
 	const generateAlanineScan = () => {
 		const target = p.inputs[targetChainIdx] ?? proteinChains[0]?.chain;
@@ -196,15 +197,15 @@ export function BatchDialog({ p }: { p: Predictor }) {
 				</div>
 			)}
 
-			{preview.error && (
+			{(preview.error || screeningProblem) && (
 				<p role="alert" className="text-xs text-red-400">
-					{preview.error}
+					{preview.error || screeningProblem}
 				</p>
 			)}
 
 			<div className="flex flex-col gap-1 border border-line/30 rounded p-2 text-xs">
 				<p className="font-semibold">
-					Preview: {previewJobs.length} job{previewJobs.length === 1 ? "" : "s"} ready
+					Preview: {previewJobs.length} job{previewJobs.length === 1 ? "" : "s"}
 				</p>
 				{previewJobs.length > 0 && (
 					<ul className="max-h-28 overflow-y-auto font-mono flex flex-col gap-0.5">
@@ -224,7 +225,7 @@ export function BatchDialog({ p }: { p: Predictor }) {
 				</button>
 				<button
 					type="button"
-					disabled={p.serverBusy || !p.server.connection || previewJobs.length === 0}
+					disabled={p.serverBusy || !p.server.connection || !!screeningProblem || previewJobs.length === 0}
 					onClick={() => p.submitBatchJobs(previewJobs)}
 					className={`${primaryButton} text-sm`}
 				>

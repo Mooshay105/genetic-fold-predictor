@@ -13,6 +13,7 @@ import {
 	readName,
 	readOptions,
 	readTemplates,
+	screeningInputProblem,
 	serverLink,
 	toJobChains,
 	toServerOptions,
@@ -30,6 +31,16 @@ function job(overrides: Partial<Job>): Job {
 		...overrides,
 	};
 }
+
+test("screening compatibility checks every polymer and leaves legacy servers to enforce their policy", () => {
+	const mixed = [{ type: "dna" }, { type: "ligand" }, { type: "protein" }] as const;
+	expect(screeningInputProblem(undefined, mixed)).toBeNull();
+	expect(screeningInputProblem(["dna"], mixed)).toContain("protein");
+	expect(screeningInputProblem(["dna", "protein"], mixed)).toBeNull();
+	expect(screeningInputProblem(["dna"], [{ type: "rna" }])).toContain("RNA");
+	expect(screeningInputProblem([], [{ type: "dna" }])).toContain("DNA");
+	expect(screeningInputProblem([], [{ type: "ligand" }])).toBeNull();
+});
 
 test("reads the link the server prints", () => {
 	expect(parseServerLink(" http://localhost:8765/?token=abc ")).toEqual({

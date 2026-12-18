@@ -10,6 +10,7 @@ import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../ut
 import { readServerName } from "../../utils/org-servers";
 import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
 import { commecProvider } from "./commec";
+import { COMMEC_INPUTS } from "./commec-contract";
 import { ScreeningWorker } from "./screening-worker";
 import { buildJobArchive } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
@@ -800,6 +801,7 @@ async function start() {
 		origins,
 		dev: values.dev,
 		screening: screeningPolicy,
+		screeningInputs: COMMEC_INPUTS,
 		checkPredictions: screeningPolicy.provider ? checkPermission : undefined,
 		audit,
 		screener,

@@ -1,4 +1,4 @@
-import { MIN_SEQUENCE_LENGTH, VALID_CCD, VALID_RESIDUES } from "./chains";
+import { MIN_SEQUENCE_LENGTH, VALID_CCD, VALID_RESIDUES, moleculeName } from "./chains";
 import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "./models";
 import {
 	ConfidenceMetrics,
@@ -161,6 +161,22 @@ export type UpdateJobRequest = {
 /** MSA privacy posture reported by a fold server. */
 export type ServerMsaMode = "none" | "local" | "public-colabfold";
 
+/**
+ * Reports an input type the server cannot screen.
+ * @param supported Input types advertised by the server, absent on older builds.
+ * @param chains Chains selected for the job.
+ * @returns A compatibility warning or null when no incompatibility is known.
+ */
+export function screeningInputProblem(
+	supported: ServerInfo["screeningInputs"],
+	chains: readonly { type: MoleculeType }[],
+): string | null {
+	if (supported === undefined) return null;
+	if (!Array.isArray(supported)) return "This fold-server reported invalid screening capabilities.";
+	const unsupported = chains.find(({ type }) => type !== "ligand" && !supported.includes(type));
+	return unsupported ? "This fold-server version cannot screen " + moleculeName(unsupported.type) + " chains." : null;
+}
+
 /** What `GET /api/info` returns. */
 export type ServerInfo = {
 	/** Always `fold-server`. */
@@ -182,6 +198,8 @@ export type ServerInfo = {
 	retentionDays?: number;
 	/** Current servers report `provider` or `required`. Older servers may omit the field or report `unscreened`. */
 	screening?: "provider" | "unscreened" | "required";
+	/** Input types the server build understands. This does not indicate provider availability or clearance. */
+	screeningInputs?: readonly Exclude<MoleculeType, "ligand">[];
 	/** Whether this connection carries an explicit non-commercial classification. */
 	allowAlphaFold3?: boolean;
 	maxJobMinutes?: number;

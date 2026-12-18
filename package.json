@@ -9,6 +9,7 @@
 		"typecheck": "next typegen && tsc --noEmit",
 		"lint": "eslint",
 		"test": "bun test",
+		"test:screening": "bun test server/src/commec-report.test.ts server/src/commec.test.ts server/src/screening-worker.test.ts server/src/screener-staging.test.ts server/src/screener-update.test.ts server/src/prediction-control.test.ts server/src/queue.test.ts server/src/server.test.ts utils/biosecurity.test.ts utils/prediction-control.test.ts utils/fold-server-api.test.ts utils/fold-server-client.test.ts",
 		"test:coverage": "bun test --coverage"
 	},
 	"dependencies": {

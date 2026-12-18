@@ -60,6 +60,7 @@ export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submission
 				{p.serverOpen && tab === "server" && (
 					<>
 						{server.connection && !submissionsEnabled && <p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>}
+						{submissionsEnabled && p.screeningProblem && <p className="text-sm text-amber-300">{p.screeningProblem}</p>}
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
 								<p className="text-secondary-font-color max-w-md">
@@ -80,7 +81,7 @@ export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submission
 								<button onClick={() => server.refresh()} disabled={busy} className={button}>
 									Refresh
 								</button>
-								<button onClick={p.queueCurrent} disabled={!submissionsEnabled || busy || p.inputs.length === 0} className={button}>
+								<button onClick={p.queueCurrent} disabled={!submissionsEnabled || !!p.screeningProblem || busy || p.inputs.length === 0} className={button}>
 									Queue chains
 								</button>
 								{server.jobs.length > 0 && (

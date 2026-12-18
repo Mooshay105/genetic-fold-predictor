@@ -133,7 +133,7 @@ export function Workbench({
 						</MenuItem>
 						<MenuItem
 							onSelect={p.queueCurrent}
-							disabled={!canSubmit || !p.server.connection || p.serverBusy || p.inputs.length === 0}
+							disabled={!canSubmit || !!p.screeningProblem || !p.server.connection || p.serverBusy || p.inputs.length === 0}
 						>
 							Queue chains on fold-server
 						</MenuItem>
@@ -330,7 +330,7 @@ export function Workbench({
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
-								disabled={!canSubmit || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
+								disabled={!canSubmit || !!p.screeningProblem || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
 								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
@@ -344,9 +344,12 @@ export function Workbench({
 								This fold-server does not report a screening policy. Ask the operator to update it before submitting jobs.
 							</p>
 						)}
+						{submissionsEnabled && p.screeningProblem && (
+							<p role="status" className="text-xs text-amber-300">{p.screeningProblem}</p>
+						)}
 						{submissionsEnabled && (p.server.info?.screening === "required" || p.server.info?.screening === "unscreened") && (
 							<p className="text-xs text-amber-300">
-								This fold-server has no active biosecurity screening provider. Ask its operator to configure one.
+								This fold-server has no active biosecurity screening provider.
 							</p>
 						)}
 					</div>

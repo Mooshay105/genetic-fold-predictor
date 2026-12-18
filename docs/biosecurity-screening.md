@@ -35,8 +35,7 @@ Facts from IBBIS (email, 18 December 2026):
 
 - Protein input is not released yet ([pull request 164](https://github.com/ibbis-bio/common-mechanism/pull/164)).
   The wiki's `--protein` flag was premature and has been corrected.
-  `COMMEC_PROTEIN_SUPPORTED` stays `false`, so protein and RNA jobs are stopped
-  as an outage before commec runs.
+  The current adapter rejects protein and RNA jobs before starting a process.
 - Inputs must be longer than 41 bp of DNA (or the equivalent amino acids).
   The adapter now blocks the entire job if any chain cannot be screened.
   Older commec clearances cannot dispatch after the policy change.
@@ -94,14 +93,27 @@ use their original permission source. Updating the website alone cannot change i
 
 ### 2.2.0 review record
 
-The release is not yet validated. Record the published artifact identity and
-licence, the reviewed input and report contract, and independent sign-off before
-changing provider support. Verify refusals, skips, malformed and incomplete
-reports, timeouts and cancellation using controlled fixtures. Verify the
-new binary recognises only clearances from the reviewed policy. Recheck that
-production still serves maintenance and unauthenticated beta requests still
-require sign-in. A version string or successful process exit alone cannot
-establish screening support.
+**Pending validation.** Keep a private record of the candidate commit, upstream
+tag and digest, data revision, platforms, evidence, reviewer and date. Leave
+unverified fields open. Do not store job data or credentials in this record.
+
+| Review area | Evidence to collect |
+| --- | --- |
+| [Adapter contract](../server/src/commec-contract.ts) | Compare the published interface, input support, report schema and status meanings with the current assumptions. Keep the software version, report format and clearance policy identity separate. |
+| [Report tests](../server/src/commec-report.test.ts) | Add sanitised, sequence-free fixtures for the published format. Preserve the older DNA cases. Missing metadata, mismatched queries and partial results must block clearance. |
+| [Process boundary](../server/src/commec.ts) | Verify scratch cleanup, private diagnostics, cancellation, timeouts and handling of failed processes and missing reports. |
+| [Server compatibility](../server/README.md#job-screening) | Confirm a missing provider, unsupported input and unavailable service remain distinct. Check current and older clients. Recheck queued work against the reviewed clearance policy. |
+| [Distribution](screener-installer.md) | Review software and database rights separately, verify artifact integrity and recovery, and document whether installation is manual or managed. |
+
+Run `bun run test:screening` from the repository root. It exercises the adapter,
+worker, permissions, queue, API, client compatibility and staging with test
+doubles and temporary files. It requires no commec installation or reference
+databases. The development fixtures are examples only. Passing this suite
+does not verify a released binary or the accuracy of its screening decisions.
+
+For the release candidate, attach independent validation results and operator
+sign-off. Follow the [launch runbook](launch.md) for access, privacy, incident
+response and rollback checks. Keep the production and beta reviews separate.
 
 ### Release acceptance
 

@@ -30,6 +30,7 @@ import {
 	MAX_JOB_CHAINS,
 	MAX_JOB_NAME_LENGTH,
 	jobResidues,
+	screeningInputProblem,
 	serverMsaProblem,
 	toJobChains,
 	toServerOptions,
@@ -479,15 +480,17 @@ export function usePredictor() {
 		}
 	}, []);
 
+	const screeningInputs = server.info?.screeningInputs;
+	const selectedChains = useMemo(() => inputs.filter((input) => input.sequence !== ""), [inputs]);
+	const screeningProblem = screeningInputProblem(screeningInputs, selectedChains.length ? selectedChains : [draft]);
 	const readyChains = useCallback(() => {
-		const chains = inputs.filter((input) => input.sequence !== "");
-		const problem = checkChains(chains);
+		const problem = checkChains(selectedChains) ?? screeningProblem;
 		if (problem) {
 			setError(problem);
 			return null;
 		}
-		return chains;
-	}, [inputs]);
+		return selectedChains;
+	}, [selectedChains, screeningProblem]);
 
 	const orgServerId = server.orgServerId;
 	const instanceId = server.info?.instanceId;
@@ -741,6 +744,8 @@ export function usePredictor() {
 	const retryServerJob = useCallback(
 		(job: Job) =>
 			runServerAction("Oops! Could not retry the job.", async () => {
+				const inputProblem = screeningInputProblem(screeningInputs, job.chains);
+				if (inputProblem) throw new Error(inputProblem);
 				if (job.options?.msaMode === "server") {
 					const problem = serverMsaProblem(job.model ?? "boltz2", serverMsaMode);
 					if (problem) throw new Error(problem + " Edit the job before retrying.");
@@ -748,7 +753,7 @@ export function usePredictor() {
 				await retryJob(await jobConnection(job.model ?? "boltz2"), job.id);
 				await refreshServer();
 			}),
-		[refreshServer, serverMsaMode, jobConnection, runServerAction],
+		[refreshServer, serverMsaMode, jobConnection, runServerAction, screeningInputs],
 	);
 
 	const removeJob = useCallback(
@@ -962,6 +967,7 @@ export function usePredictor() {
 		totalResidues,
 		totalChains,
 		msaProblem,
+		screeningProblem,
 		msaHost: server.info?.msaHost,
 		isSingleSequenceWarning,
 		history,

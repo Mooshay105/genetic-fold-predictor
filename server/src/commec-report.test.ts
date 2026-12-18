@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { parseCommecOutput } from "./commec";
+import { parseCommecOutput } from "./commec-contract";
 
 const protein = [{ type: "protein", length: 50 }] as const;
 const dna = [{ type: "dna", length: 50 }] as const;
@@ -81,4 +81,13 @@ test("a length skip contributes zero to the total and preserves another query's 
 	});
 	expect(parseCommecOutput(text, [dna[0], { type: "dna", length: q2.length }]))
 		.toEqual(new Map([["q1", "refuse"], ["q2", "unknown"]]));
+});
+
+test("a software version cannot establish schema or input support", () => {
+	const data = report();
+	const commec_info = { commec_version: "2.2.0" };
+	expect(parseCommecOutput(JSON.stringify({ ...data, commec_info }), protein)).toBeNull();
+	const q1 = { ...data.queries.q1, is_protein: undefined };
+	const text = JSON.stringify({ ...data, commec_info: { ...commec_info, ...data.commec_info }, queries: { q1 } });
+	expect(parseCommecOutput(text, protein)).toBeNull();
 });

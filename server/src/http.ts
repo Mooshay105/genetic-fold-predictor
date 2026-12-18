@@ -62,6 +62,7 @@ export type HandlerOptions = {
 	admin?: AdminOptions;
 	/** Biosecurity screening run before a job is queued or requeued. Without it every job is refused. */
 	screening?: ScreeningPolicy;
+	screeningInputs?: ServerInfo["screeningInputs"];
 	checkPredictions?: () => Promise<boolean>;
 	/** Log of refused jobs (metadata only), shown and toggled through the admin API. */
 	audit?: AuditLog;
@@ -220,6 +221,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				instanceId,
 				allowAlphaFold3: identity.ticket?.commercial === false,
 				screening: screeningMode(options.screening ?? {}),
+				screeningInputs: options.screeningInputs,
 				retentionDays: store.retentionDays,
 				maxQueued: store.maxQueued,
 				maxQueuedPerOwner: store.maxQueuedPerOwner,
