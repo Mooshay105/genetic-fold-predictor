@@ -245,9 +245,9 @@ The local [IBBIS commec](https://github.com/ibbis-bio/common-mechanism) screener
 built in but off: install commec and its reference databases yourself, then start the
 server with `--commec-databases <dir>` (plus `--commec <cmd>` if `commec` is not on the
 path, and `--commec-threads <n>`). commec takes minutes, so jobs wait in a `screening`
-status and join the queue once cleared. commec cannot screen protein yet, so protein
-and RNA jobs fail as "screening unavailable" until a commec release adds it; DNA
-chains shorter than 42 bases block the entire job. Retry jobs cleared by older
+status and join the queue once cleared. This adapter supports DNA only.
+Installing a newer commec alone cannot enable protein or RNA jobs.
+DNA chains shorter than 42 bases block the entire job. Retry jobs cleared by older
 commec policies to screen them again. See `docs/biosecurity-screening.md`.
 
 Screening and prediction require an online check even with telemetry off.
@@ -276,8 +276,12 @@ and their output is discarded. Affected jobs may fail and require a retry.
 Enabling the flag never replaces screening.
 
 The authenticated `/api/info` response reports `screening` as `required` when no
-provider is configured and `provider` when one is configured. A missing or unavailable
-provider returns HTTP 503. A policy refusal returns HTTP 403. Neither queues work.
+provider is configured and `provider` when one is configured. The optional
+`screeningInputs` list describes this build's input support even if no provider
+is configured. Older servers omit it. Neither field establishes that a job has
+passed screening. A missing provider blocks submission with HTTP 503. When
+screening runs in the background, an outage or refusal fails the job before
+prediction. See the [release review](../docs/biosecurity-screening.md#220-review-record).
 
 Queued jobs need a valid clearance from the active provider. Jobs with missing,
 skipped or mismatched screening records fail before execution. Retry them after a

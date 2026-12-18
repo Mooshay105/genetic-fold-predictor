@@ -51,6 +51,20 @@ export function Workbench({
 }) {
 	const { openSettings } = useAccountDialogs();
 	const canSubmit = submissionsEnabled && p.server.info?.screening === "provider";
+	const screeningNotice = !submissionsEnabled ? (
+		<p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>
+	) : (
+		<>
+			{p.screeningProblem && <p role="status" className="text-xs text-amber-300">{p.screeningProblem}</p>}
+			{p.server.info && !canSubmit && (
+				<p className="text-xs text-amber-300">
+					{p.server.info.screening
+						? "This fold-server has no active biosecurity screening provider."
+						: "This fold-server does not report a screening policy. Ask the operator to update it before submitting jobs."}
+				</p>
+			)}
+		</>
+	);
 	const af3Allowed = !!p.server.orgServerId && p.server.info?.allowAlphaFold3 === true;
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
 	const [designTab, setDesignTab] = useState<DesignTab>("rfdiffusion");
@@ -133,7 +147,7 @@ export function Workbench({
 						</MenuItem>
 						<MenuItem
 							onSelect={p.queueCurrent}
-							disabled={!canSubmit || !p.server.connection || p.serverBusy || p.inputs.length === 0}
+							disabled={!canSubmit || !!p.screeningProblem || !p.server.connection || p.serverBusy || p.inputs.length === 0}
 						>
 							Queue chains on fold-server
 						</MenuItem>
@@ -330,25 +344,14 @@ export function Workbench({
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
-								disabled={!canSubmit || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
+								disabled={!canSubmit || !!p.screeningProblem || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
 								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
 							</button>
 						</div>
 						{p.model === "alphafold3" && <p className="text-xs text-amber-300">{AF3_WARNING}</p>}
-						{!submissionsEnabled ? (
-							<p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>
-						) : p.server.info && !p.server.info.screening && (
-							<p className="text-xs text-amber-300">
-								This fold-server does not report a screening policy. Ask the operator to update it before submitting jobs.
-							</p>
-						)}
-						{submissionsEnabled && (p.server.info?.screening === "required" || p.server.info?.screening === "unscreened") && (
-							<p className="text-xs text-amber-300">
-								This fold-server has no active biosecurity screening provider. Ask its operator to configure one.
-							</p>
-						)}
+						{screeningNotice}
 					</div>
 				</aside>
 
@@ -431,7 +434,7 @@ export function Workbench({
 			</main>
 
 			<UniprotDialog p={p} />
-			<JobsDialog p={p} submissionsEnabled={canSubmit} />
+			<JobsDialog p={p} canSubmit={canSubmit} screeningNotice={screeningNotice} />
 			<AdvancedDialog p={p} tab={advancedTab} setTab={setAdvancedTab} />
 			{designEnabled && <DesignDialog p={p} tab={designTab} setTab={setDesignTab} />}
 			<BatchDialog p={p} />

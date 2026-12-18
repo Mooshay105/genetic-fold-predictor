@@ -3,9 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ScreeningRequest } from "../../utils/biosecurity";
+import { commecProvider, spawnCommec } from "./commec";
 import {
-	COMMEC_MIN_DNA, COMMEC_PROTEIN_SUPPORTED, commecArgs, commecPrecheck, commecProvider, COMMEC_PROVIDER, commecStatus, parseCommecOutput, spawnCommec,
-} from "./commec";
+	COMMEC_INPUTS, COMMEC_MIN_DNA, commecArgs, commecPrecheck, COMMEC_PROVIDER, commecStatus, parseCommecOutput,
+} from "./commec-contract";
 
 const work = mkdtempSync(join(tmpdir(), "commec-test-"));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
@@ -48,7 +49,7 @@ test("parseCommecOutput needs every query exactly once", () => {
 });
 
 test("protein and RNA are stopped before commec runs; short DNA is blocked", () => {
-	expect(COMMEC_PROTEIN_SUPPORTED).toBe(false);
+	expect(COMMEC_INPUTS).toEqual(["dna"]);
 	expect(commecPrecheck(request({ id: "A", type: "protein", sequence: "MKV" }))).toMatchObject({ allowed: false, unavailable: true });
 	expect(commecPrecheck(request({ id: "A", type: "rna", sequence: "ACGU".repeat(20) }))).toMatchObject({ allowed: false, unavailable: true });
 	expect(commecPrecheck(request(dna(COMMEC_MIN_DNA - 1)))).toMatchObject({ allowed: false, unavailable: true });
@@ -117,4 +118,17 @@ test("a report for the wrong input cannot clear a DNA job", async () => {
 		expect(await screener.screen(request(dna(50)), signal)).toMatchObject({ allowed: false, unavailable: true });
 		expect(readdirSync(work)).toEqual([]);
 	}
+});
+
+test("a report claiming a newer release cannot start unsupported or mixed jobs", async () => {
+	const seen: string[][] = [];
+	const screener = provider(fakeRun(JSON.stringify({ commec_info: { commec_version: "2.2.0" } }), 0, seen));
+	for (const type of ["protein", "rna"] as const) {
+		const chain = { id: "B", type, sequence: "X".repeat(50) };
+		for (const input of [request(chain), request(dna(50), chain)]) {
+			expect(await screener.screen(input, signal)).toMatchObject({ allowed: false, unavailable: true });
+		}
+	}
+	expect(seen).toEqual([]);
+	expect(readdirSync(work)).toEqual([]);
 });

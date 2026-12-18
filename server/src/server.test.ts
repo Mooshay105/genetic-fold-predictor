@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NO_SCREENING_PROVIDER, SCREENING_FAILED, ScreeningPolicy, ScreeningProvider, ScreeningRequest } from "../../utils/biosecurity";
-import { Job, JobChain } from "../../utils/fold-server-api";
+import { Job, JobChain, ServerInfo } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
 import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
@@ -554,10 +554,10 @@ test("the kill switch pauses existing work and blocks admission while keeping st
 	}
 });
 
-function screenedHandler(screening?: ScreeningPolicy) {
+function screenedHandler(screening?: ScreeningPolicy, screeningInputs?: ServerInfo["screeningInputs"]) {
 	const store = new JobStore(mkdtempSync(join(dir, "screened-")));
 	const queue = new JobQueue(store, (_id, _chains, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))), undefined, { requiredProvider: screening?.provider?.name });
-	const handle = createHandler({ ...(screening ? { screening } : {}), store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screeningInputs, ...(screening ? { screening } : {}), store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -570,6 +570,20 @@ function screenedHandler(screening?: ScreeningPolicy) {
 	};
 	return { store, queue, call };
 }
+
+test("advertised input types are independent of provider configuration and never authorize jobs", async () => {
+	for (const policy of [undefined, { provider: testProvider }]) {
+		const { queue, call } = screenedHandler(policy, ["dna"]);
+		try {
+			const { body } = await call("GET", "/api/info");
+			expect(body.screeningInputs).toEqual(["dna"]);
+			expect(body.screening).toBe(policy ? "provider" : "required");
+			if (!policy) expect((await call("POST", "/api/jobs", { name: "x", chains: [dna] })).status).toBe(503);
+		} finally {
+			await queue.close();
+		}
+	}
+});
 
 test("legacy environment settings cannot authorize CLI submissions or retries", () => {
 	const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));

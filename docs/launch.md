@@ -4,6 +4,22 @@ Production stays under maintenance and the beta stays private during preparation
 Keep predictions paused. Record the commit, deployment, reviewer, date and
 evidence for each check privately. Keep credentials and real job data out of reports.
 
+## Public launch checklist
+
+Keep each item open until the release candidate has supporting evidence.
+Work on legal review, access checks and recovery can start before the provider is ready.
+
+- [ ] **IBBIS integration.** Complete the [commec 2.2.0 review](biosecurity-screening.md#220-review-record),
+  integrate the released provider and obtain independent validation of the installed software and reference data.
+- [ ] **Legal review.** Have counsel review the [privacy notice, terms, acceptable use and distribution rights](legal-review.md),
+  including model and reference database licences. Resolve open questions and update the published documents.
+- [ ] **End-to-end testing.** Complete the [private beta checks](beta-checks.md) and test the packaged server
+  with the site. Record performance under expected load, reliability over time and recovery from failed jobs.
+- [ ] **Independent security review.** Verify authentication, permissions, organisation isolation
+  and [data handling](data-handling.md). Resolve findings and retest affected controls.
+- [ ] **Operations.** Confirm monitoring alerts reach the owner. Rehearse the [incident plan](privacy-breach-plan.md),
+  restore a backup in isolation and verify an upgrade and [rollback](#stop-and-restore).
+
 ## Rehearse the candidate
 
 1. From a clean checkout with the locked dependencies, run the checks below.
