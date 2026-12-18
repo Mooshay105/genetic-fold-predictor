@@ -6,10 +6,21 @@ import { CrossIcon } from "./icons";
 import { button, dialogClass } from "./ui";
 import { useModal } from "./use-modal";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
-import { SCREENING_PAUSED } from "@/utils/biosecurity";
-import { describeJob, jobResidues } from "@/utils/fold-server-api";
+import { describeJob, jobResidues, screeningInputProblem, type Job } from "@/utils/fold-server-api";
 
-export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submissionsEnabled: boolean }) {
+function RetryJob({ p, job, disabled }: { p: Predictor; job: Job; disabled: boolean }) {
+	const problem = screeningInputProblem(p.server.info?.screeningInputs, job.chains);
+	return (
+		<>
+			<button onClick={() => p.retryServerJob(job)} disabled={disabled || !!problem} className={button}>
+				Retry
+			</button>
+			{problem && <span className="text-xs text-amber-300">{problem}</span>}
+		</>
+	);
+}
+
+export function JobsDialog({ p, canSubmit, screeningNotice }: { p: Predictor; canSubmit: boolean; screeningNotice: React.ReactNode }) {
 	const [deleteError, setDeleteError] = useState(false);
 	if (!p.serverOpen && deleteError) setDeleteError(false);
 	const [tab, setTab] = useState<"server" | "history">("server");
@@ -59,8 +70,7 @@ export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submission
 
 				{p.serverOpen && tab === "server" && (
 					<>
-						{server.connection && !submissionsEnabled && <p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>}
-						{submissionsEnabled && p.screeningProblem && <p className="text-sm text-amber-300">{p.screeningProblem}</p>}
+						{server.connection && screeningNotice}
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
 								<p className="text-secondary-font-color max-w-md">
@@ -81,7 +91,7 @@ export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submission
 								<button onClick={() => server.refresh()} disabled={busy} className={button}>
 									Refresh
 								</button>
-								<button onClick={p.queueCurrent} disabled={!submissionsEnabled || !!p.screeningProblem || busy || p.inputs.length === 0} className={button}>
+								<button onClick={p.queueCurrent} disabled={!canSubmit || !!p.screeningProblem || busy || p.inputs.length === 0} className={button}>
 									Queue chains
 								</button>
 								{server.jobs.length > 0 && (
@@ -145,12 +155,10 @@ export function JobsDialog({ p, submissionsEnabled }: { p: Predictor; submission
 												</button>
 											)}
 											{server.info?.supportsCancelAndRetry && (job.status === "failed" || job.status === "cancelled") && (
-												<button onClick={() => p.retryServerJob(job)} disabled={!submissionsEnabled || busy} className={button}>
-													Retry
-												</button>
+												<RetryJob p={p} job={job} disabled={!canSubmit || busy} />
 											)}
 											{job.status !== "done" && job.status !== "running" && (
-												<button onClick={() => p.editJob(job)} disabled={!submissionsEnabled || busy} className={button}>
+												<button onClick={() => p.editJob(job)} disabled={!canSubmit || busy} className={button}>
 													Edit
 												</button>
 											)}

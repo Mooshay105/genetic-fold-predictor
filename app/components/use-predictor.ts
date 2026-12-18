@@ -562,9 +562,10 @@ export function usePredictor() {
 				setError("Connect your fold server (Settings > Fold servers) to queue batch screening jobs.");
 				return false;
 			}
-			const engineError = serverEngineError(model, serverEngines);
-			if (engineError) {
-				setError(engineError);
+			const problem = serverEngineError(model, serverEngines)
+				|| screeningInputProblem(screeningInputs, jobs.flatMap((job) => job.chains));
+			if (problem) {
+				setError(problem);
 				return false;
 			}
 			setServerBusy(true);
@@ -593,7 +594,7 @@ export function usePredictor() {
 				setServerBusy(false);
 			}
 		},
-		[connection, model, options, refreshServer, serverEngines, serverMsaMode, jobConnection],
+		[connection, model, options, refreshServer, serverEngines, serverMsaMode, jobConnection, screeningInputs],
 	);
 
 	const queueCurrent = useCallback(async () => {
