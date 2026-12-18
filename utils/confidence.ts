@@ -44,27 +44,28 @@ const THREE_TO_ONE: Record<string, string> = {
 };
 
 /** Maps a 3-letter residue name to its 1-letter code. */
-export function threeToOne(resName: string): string {
+function threeToOne(resName: string): string {
 	return THREE_TO_ONE[resName.toUpperCase()] ?? "X";
 }
 
 /** AlphaFold standard pLDDT color bands (hex colors). */
 export const PLDDT_BANDS = [
-	{ min: 90, label: "Very high (>90)", color: "#0053D6" },
-	{ min: 70, label: "Confident (70–90)", color: "#65CBF3" },
-	{ min: 50, label: "Low (50–70)", color: "#FFDB13" },
-	{ min: 0, label: "Very low (<50)", color: "#FF7D45" },
+	{ min: 90, label: "Very high (>90)", shortLabel: "Very high", color: "#0053D6" },
+	{ min: 70, label: "Confident (70–90)", shortLabel: "Confident", color: "#65CBF3" },
+	{ min: 50, label: "Low (50–70)", shortLabel: "Low", color: "#FFDB13" },
+	{ min: 0, label: "Very low (<50)", shortLabel: "Very low", color: "#FF7D45" },
 ] as const;
+
+function plddtBand(plddt: number) {
+	return PLDDT_BANDS.find((band) => plddt >= band.min) ?? PLDDT_BANDS[PLDDT_BANDS.length - 1];
+}
 
 /**
  * Returns the AlphaFold standard hex color for a pLDDT value (0..100).
  * @param plddt Per-residue pLDDT score (0..100).
  */
 export function plddtColor(plddt: number): string {
-	if (plddt >= 90) return "#0053D6";
-	if (plddt >= 70) return "#65CBF3";
-	if (plddt >= 50) return "#FFDB13";
-	return "#FF7D45";
+	return plddtBand(plddt).color;
 }
 
 /**
@@ -72,16 +73,15 @@ export function plddtColor(plddt: number): string {
  * @param plddt Per-residue pLDDT score (0..100).
  */
 export function plddtBandLabel(plddt: number): string {
-	if (plddt >= 90) return "Very high";
-	if (plddt >= 70) return "Confident";
-	if (plddt >= 50) return "Low";
-	return "Very low";
+	return plddtBand(plddt).shortLabel;
 }
 
 /**
  * Tokenizes one mmCIF data line, handling single- and double-quoted strings.
+ * @param line Trimmed mmCIF data line.
+ * @returns Parsed field tokens.
  */
-function tokenizeCifLine(line: string): string[] {
+export function tokenizeCifLine(line: string): string[] {
 	const tokens: string[] = [];
 	let i = 0;
 	const n = line.length;
@@ -103,6 +103,60 @@ function tokenizeCifLine(line: string): string[] {
 		}
 	}
 	return tokens;
+}
+
+/**
+ * Iterates data rows in the first `_atom_site.` loop of an mmCIF file.
+ * Calls `onHeader` once with a column-index resolver (names without the `_atom_site.` prefix);
+ * returning `false` from `onHeader` or `onRow` stops iteration early.
+ * @param text Full mmCIF file text.
+ * @param onHeader Called once after the `_atom_site.` column list is read.
+ * @param onRow Called for each tokenized data row with at least as many tokens as columns.
+ */
+export function forEachCifAtomRow(
+	text: string,
+	onHeader: (colIdx: (...names: string[]) => number) => boolean | void,
+	onRow: (tokens: string[]) => boolean | void,
+): void {
+	const columns: string[] = [];
+	let inAtomLoop = false;
+	let readingData = false;
+	const colIdx = (...names: string[]) => {
+		for (const name of names) {
+			const idx = columns.indexOf(name);
+			if (idx !== -1) return idx;
+		}
+		return -1;
+	};
+
+	for (const rawLine of text.split(/\r?\n/)) {
+		const line = rawLine.trim();
+		if (line === "" || line.startsWith("#")) continue;
+		if (line === "loop_") {
+			if (readingData) break;
+			columns.length = 0;
+			inAtomLoop = true;
+			continue;
+		}
+		if (inAtomLoop && line.startsWith("_atom_site.")) {
+			columns.push(line.slice("_atom_site.".length).split(/\s+/)[0]);
+			continue;
+		}
+		if (inAtomLoop && line.startsWith("_")) {
+			if (columns.length > 0) break;
+			inAtomLoop = false;
+			continue;
+		}
+		if (!inAtomLoop || columns.length === 0) continue;
+		if (!readingData) {
+			readingData = true;
+			if (onHeader(colIdx) === false) break;
+		}
+		if (line.startsWith("data_") || line === "stop_") break;
+		const tokens = tokenizeCifLine(line);
+		if (tokens.length < columns.length) continue;
+		if (onRow(tokens) === false) break;
+	}
 }
 
 type RawResidueAcc = {
@@ -129,7 +183,6 @@ function finalizeResidues(ordered: RawResidueAcc[]): ParsedResidue[] {
 		const avg = r.bCount > 0 ? r.bSum / r.bCount : 0;
 		if (avg > maxB) maxB = avg;
 	}
-	// Some models (e.g. Boltz-2 / OpenFold3) store pLDDT in 0..1 instead of 0..100.
 	const scale = maxB > 0 && maxB <= 1.05 ? 100 : 1;
 	return ordered.map((r) => {
 		const raw = r.bCount > 0 ? r.bSum / r.bCount : 0;
@@ -185,22 +238,9 @@ function parsePdbResidues(text: string): ParsedResidue[] {
 }
 
 function parseCifResidues(text: string): ParsedResidue[] {
-	const lines = text.split(/\r?\n/);
-	const columns: string[] = [];
-	let inAtomLoop = false;
-	let readingData = false;
 	const map = new Map<string, RawResidueAcc>();
 	const ordered: RawResidueAcc[] = [];
 	let firstModel: string | null = null;
-
-	const colIdx = (names: string[]) => {
-		for (const name of names) {
-			const idx = columns.indexOf(name);
-			if (idx !== -1) return idx;
-		}
-		return -1;
-	};
-
 	let iGroup = -1;
 	let iAtom = -1;
 	let iComp = -1;
@@ -212,53 +252,32 @@ function parseCifResidues(text: string): ParsedResidue[] {
 	let iB = -1;
 	let iModel = -1;
 
-	for (const rawLine of lines) {
-		const line = rawLine.trim();
-		if (line === "" || line.startsWith("#")) continue;
-		if (line === "loop_") {
-			if (readingData) break;
-			columns.length = 0;
-			inAtomLoop = true;
-			continue;
-		}
-		if (inAtomLoop && line.startsWith("_atom_site.")) {
-			columns.push(line.slice("_atom_site.".length).split(/\s+/)[0]);
-			continue;
-		}
-		if (inAtomLoop && line.startsWith("_")) {
-			if (columns.length > 0) break;
-			inAtomLoop = false;
-			continue;
-		}
-		if (inAtomLoop && columns.length > 0) {
-			if (!readingData) {
-				readingData = true;
-				iGroup = colIdx(["group_PDB"]);
-				iAtom = colIdx(["label_atom_id", "auth_atom_id"]);
-				iComp = colIdx(["label_comp_id", "auth_comp_id"]);
-				iChain = colIdx(["auth_asym_id", "label_asym_id"]);
-				iSeq = colIdx(["auth_seq_id", "label_seq_id"]);
-				iX = colIdx(["Cartn_x"]);
-				iY = colIdx(["Cartn_y"]);
-				iZ = colIdx(["Cartn_z"]);
-				iB = colIdx(["B_iso_or_equiv"]);
-				iModel = colIdx(["pdbx_PDB_model_num"]);
-			}
-			if (line.startsWith("data_") || line === "stop_") break;
-			const tokens = tokenizeCifLine(line);
-			if (tokens.length < columns.length) continue;
+	forEachCifAtomRow(
+		text,
+		(colIdx) => {
+			iGroup = colIdx("group_PDB");
+			iAtom = colIdx("label_atom_id", "auth_atom_id");
+			iComp = colIdx("label_comp_id", "auth_comp_id");
+			iChain = colIdx("auth_asym_id", "label_asym_id");
+			iSeq = colIdx("auth_seq_id", "label_seq_id");
+			iX = colIdx("Cartn_x");
+			iY = colIdx("Cartn_y");
+			iZ = colIdx("Cartn_z");
+			iB = colIdx("B_iso_or_equiv");
+			iModel = colIdx("pdbx_PDB_model_num");
+		},
+		(tokens) => {
 			if (iModel !== -1) {
 				const modelNum = tokens[iModel];
 				if (firstModel === null) firstModel = modelNum;
-				else if (modelNum !== firstModel) break;
+				else if (modelNum !== firstModel) return false;
 			}
 			const group = iGroup !== -1 ? tokens[iGroup] : "ATOM";
-			if (group !== "ATOM" && group !== "HETATM") continue;
+			if (group !== "ATOM" && group !== "HETATM") return;
 			const resName = iComp !== -1 ? tokens[iComp] : "UNK";
-			if (resName === "HOH" || resName === "WAT") continue;
+			if (resName === "HOH" || resName === "WAT") return;
 			const chain = (iChain !== -1 ? tokens[iChain] : "A") || "A";
-			const seqToken = iSeq !== -1 ? tokens[iSeq] : "1";
-			const parsedSeq = Number.parseInt(seqToken, 10);
+			const parsedSeq = Number.parseInt(iSeq !== -1 ? tokens[iSeq] : "1", 10);
 			const resSeq = Number.isNaN(parsedSeq) ? 1 : parsedSeq;
 			const atomName = iAtom !== -1 ? tokens[iAtom] : "";
 			const x = iX !== -1 ? Number.parseFloat(tokens[iX]) : Number.NaN;
@@ -282,8 +301,8 @@ function parseCifResidues(text: string): ParsedResidue[] {
 				acc.coord = [x, y, z];
 				acc.coordPriority = prio;
 			}
-		}
-	}
+		},
+	);
 	return finalizeResidues(ordered);
 }
 
@@ -336,11 +355,10 @@ export function summarizeResidues(residues: ParsedResidue[]): {
  * Used by 3Dmol coloring so pLDDT renders identically regardless of engine conventions.
  */
 export function detectUnitScalePlddt(text: string, format: "pdb" | "cif"): boolean {
-	const lines = text.split(/\r?\n/);
 	let maxB = 0;
 	let seen = 0;
 	if (format === "pdb") {
-		for (const line of lines) {
+		for (const line of text.split(/\r?\n/)) {
 			if (line.startsWith("ATOM  ") || line.startsWith("HETATM")) {
 				const b = Number.parseFloat(line.slice(60, 66).trim());
 				if (Number.isFinite(b) && b > 0) {
@@ -350,37 +368,21 @@ export function detectUnitScalePlddt(text: string, format: "pdb" | "cif"): boole
 			}
 		}
 	} else {
-		const residues = parseCifResidues(text);
-		// parseCifResidues already scales, so check raw B directly via quick scan
-		let inLoop = false;
-		const cols: string[] = [];
 		let bCol = -1;
-		for (const raw of lines) {
-			const line = raw.trim();
-			if (line === "loop_") {
-				if (bCol !== -1) break;
-				cols.length = 0;
-				inLoop = true;
-				continue;
-			}
-			if (inLoop && line.startsWith("_atom_site.")) {
-				cols.push(line.slice("_atom_site.".length).split(/\s+/)[0]);
-				continue;
-			}
-			if (inLoop && cols.length > 0 && !line.startsWith("_") && !line.startsWith("#") && line !== "") {
-				if (bCol === -1) {
-					bCol = cols.indexOf("B_iso_or_equiv");
-					if (bCol === -1) break;
-				}
-				const tokens = tokenizeCifLine(line);
+		forEachCifAtomRow(
+			text,
+			(colIdx) => {
+				bCol = colIdx("B_iso_or_equiv");
+				return bCol !== -1;
+			},
+			(tokens) => {
 				const b = Number.parseFloat(tokens[bCol] ?? "");
 				if (Number.isFinite(b) && b > 0) {
 					if (b > maxB) maxB = b;
-					if (++seen >= 200) break;
+					if (++seen >= 200) return false;
 				}
-			}
-		}
-		if (seen === 0 && residues.length === 0) return false;
+			},
+		);
 	}
 	return maxB > 0 && maxB <= 1.05;
 }

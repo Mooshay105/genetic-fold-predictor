@@ -20,50 +20,64 @@ const ORIGIN = "https://protein-fold-predictor.malcolmjh.com";
 /** A provider whose answers the test releases one at a time. */
 function gatedProvider() {
 	const pending: { request: ScreeningRequest; resolve: (decision: ScreeningDecision) => void }[] = [];
+	const waiters: { count: number; resolve: () => void }[] = [];
 	const policy: ScreeningPolicy = {
 		background: true,
-		provider: { name: "slow", screen: (request) => new Promise((resolve) => pending.push({ request, resolve })) },
+		provider: {
+			name: "slow",
+			screen: (request) =>
+				new Promise((resolve) => {
+					pending.push({ request, resolve });
+					for (let i = waiters.length - 1; i >= 0; i--) {
+						if (pending.length >= waiters[i].count) {
+							waiters.splice(i, 1)[0].resolve();
+						}
+					}
+				}),
+		},
 	};
-	return { policy, pending };
+	const waitFor = (count: number) =>
+		pending.length >= count ? Promise.resolve() : new Promise<void>((resolve) => waiters.push({ count, resolve }));
+	return { policy, pending, waitFor };
 }
 
-async function settle() {
-	for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0));
+function flush() {
+	return new Promise<void>((resolve) => setTimeout(resolve, 0));
 }
 
 function setup() {
 	const dir = mkdtempSync(join(root, "s-"));
 	const store = new JobStore(dir);
 	const audit = new AuditLog(dir);
-	const { policy, pending } = gatedProvider();
+	const { policy, pending, waitFor } = gatedProvider();
 	let cleared = 0;
 	const worker = new ScreeningWorker(store, policy, { audit, onCleared: () => cleared++ });
-	return { dir, store, worker, pending, cleared: () => cleared };
+	return { dir, store, worker, pending, waitFor, cleared: () => cleared };
 }
 
 test("clears a screening job into the queue with its provider record", async () => {
-	const { store, worker, pending, cleared } = setup();
+	const { store, worker, pending, waitFor, cleared } = setup();
 	const job = store.create("x", [protein], { status: "screening", owner: "user_1", ownerScope: "local" });
 	worker.wake();
-	await settle();
+	await waitFor(1);
 	expect(pending[0].request).toEqual({ kind: "fold", sequences: [{ id: "A", type: "protein", sequence: protein.sequence }], requester: "user_1" });
 	pending[0].resolve({ allowed: true, provider: "slow", reference: "r1", note: "Short chain skipped." });
-	await settle();
+	await flush();
 	expect(store.get(job.id)).toMatchObject({ status: "queued", screening: { provider: "slow", reference: "r1", note: "Short chain skipped." } });
 	expect(cleared()).toBe(1);
 	expect(worker.isBusy()).toBe(false);
 });
 
 test("refusals and outages fail the job and log metadata only", async () => {
-	const { dir, store, worker, pending } = setup();
+	const { dir, store, worker, pending, waitFor } = setup();
 	const refused = store.create("secret-name", [protein], { status: "screening", owner: "user_1", ownerScope: "clerk:org_1" });
 	const down = store.create("y", [protein], { status: "screening" });
 	worker.wake();
-	await settle();
+	await waitFor(1);
 	pending[0].resolve({ allowed: false, reason: "Refused.", provider: "slow" });
-	await settle();
+	await waitFor(2);
 	pending[1].resolve({ allowed: false, reason: "private diagnostic", provider: "slow", unavailable: true });
-	await settle();
+	await flush();
 	expect(store.get(refused.id)).toMatchObject({ status: "failed", error: "Refused." });
 	expect(store.get(down.id)?.status).toBe("failed");
 	expect(store.get(down.id)?.error).not.toContain("private diagnostic");
@@ -76,18 +90,18 @@ test("refusals and outages fail the job and log metadata only", async () => {
 });
 
 test("screens again when the sequences change, and drops cancelled jobs", async () => {
-	const { store, worker, pending, cleared } = setup();
+	const { store, worker, pending, waitFor, cleared } = setup();
 	const job = store.create("x", [protein], { status: "screening" });
 	worker.wake();
-	await settle();
+	await waitFor(1);
 	store.update(job.id, { chains: [{ ...protein, sequence: "MKVLA" }] });
 	pending[0].resolve({ allowed: true, provider: "slow" });
-	await settle();
+	await waitFor(2);
 	expect(store.get(job.id)?.status).toBe("screening");
 	expect(pending[1].request.sequences[0].sequence).toBe("MKVLA");
 	store.update(job.id, { status: "cancelled" });
 	pending[1].resolve({ allowed: true, provider: "slow" });
-	await settle();
+	await flush();
 	expect(store.get(job.id)?.status).toBe("cancelled");
 	expect(cleared()).toBe(0);
 });
@@ -97,7 +111,7 @@ test("a closed worker picks up nothing new", async () => {
 	worker.close();
 	store.create("x", [protein], { status: "screening" });
 	worker.wake();
-	await settle();
+	await flush();
 	expect(pending).toHaveLength(0);
 });
 

@@ -5,13 +5,18 @@ import {
 	MAX_JOB_NAME_LENGTH,
 	describeJob,
 	jobResidues,
+	msaHost,
 	parseServerLink,
 	readChains,
+	readConstraints,
+	readModel,
+	readName,
+	readOptions,
+	readTemplates,
+	serverLink,
+	toJobChains,
 	toServerOptions,
 	wantsMsaServer,
-	msaHost,
-	readName,
-	serverLink,
 } from "./fold-server-api";
 
 function job(overrides: Partial<Job>): Job {
@@ -159,4 +164,80 @@ test("msaHost shows only the host and port of the alignment service", () => {
 	expect(msaHost(undefined)).toBeUndefined();
 	expect(msaHost("")).toBeUndefined();
 	expect(msaHost("not a url")).toBeUndefined();
+});
+
+test("toJobChains omits default copies and empty modifications while preserving real extras", () => {
+	expect(
+		toJobChains([
+			{ id: "A", type: "protein", sequence: "MGREE", copies: 1, modifications: [] },
+			{ id: "B", type: "ligand", sequence: "ATP", ligandFormat: "ccd", predictAffinity: true, copies: 2 },
+		]),
+	).toEqual([
+		{ id: "A", type: "protein", sequence: "MGREE" },
+		{ id: "B", type: "ligand", sequence: "ATP", ligandFormat: "ccd", predictAffinity: true, copies: 2 },
+	]);
+});
+
+test("readOptions validates ranges and enum values", () => {
+	expect(readOptions(undefined)).toEqual({ ok: true });
+	expect(
+		readOptions({
+			recyclingSteps: 3,
+			samplingSteps: 50,
+			diffusionSamples: 2,
+			stepScale: 1.5,
+			seed: 42,
+			usePotentials: true,
+			msaMode: "server",
+			outputFormat: "mmcif",
+		}),
+	).toEqual({
+		ok: true,
+		options: {
+			recyclingSteps: 3,
+			samplingSteps: 50,
+			diffusionSamples: 2,
+			stepScale: 1.5,
+			seed: 42,
+			usePotentials: true,
+			msaMode: "server",
+			outputFormat: "mmcif",
+		},
+	});
+	for (const bad of [
+		null,
+		[],
+		{ recyclingSteps: 0 },
+		{ samplingSteps: 9 },
+		{ diffusionSamples: 11 },
+		{ stepScale: 4 },
+		{ seed: -1 },
+		{ usePotentials: "yes" },
+		{ msaMode: "nvidia" },
+		{ outputFormat: "xyz" },
+	]) {
+		expect(readOptions(bad).ok).toBe(false);
+	}
+});
+
+test("readConstraints, readTemplates and readModel validate structured inputs", () => {
+	expect(readModel(undefined)).toEqual({ ok: true });
+	expect(readModel("chai1")).toEqual({ ok: true, model: "chai1" });
+	expect(readModel("unknown").ok).toBe(false);
+
+	expect(
+		readConstraints([
+			{ type: "pocket", binder: "B", contacts: [["A", 10]], maxDistance: 6, force: true },
+			{ type: "bond", atom1: ["A", 1, "SG"], atom2: ["B", 2, "C1"] },
+		]),
+	).toMatchObject({ ok: true });
+	expect(readConstraints("nope").ok).toBe(false);
+	expect(readConstraints([{ type: "pocket", binder: "B", contacts: [] }]).ok).toBe(false);
+	expect(readConstraints([{ type: "bond", atom1: ["A", 0, "SG"], atom2: ["B", 1, "C1"] }]).ok).toBe(false);
+	expect(readConstraints([{ type: "other" }]).ok).toBe(false);
+
+	expect(readTemplates([{ name: "t.cif", format: "cif", text: "data_t", chainId: "A" }])).toMatchObject({ ok: true });
+	expect(readTemplates("nope").ok).toBe(false);
+	expect(readTemplates([{ name: "", format: "cif", text: "data_t" }]).ok).toBe(false);
+	expect(readTemplates([{ name: "t.xyz", format: "xyz", text: "x" }]).ok).toBe(false);
 });

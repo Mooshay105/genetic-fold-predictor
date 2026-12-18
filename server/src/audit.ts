@@ -1,6 +1,7 @@
 import { appendFileSync, existsSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ScreeningKind } from "../../utils/biosecurity";
+import type { ScreeningDecision, ScreeningKind } from "../../utils/biosecurity";
+import type { Job } from "../../utils/fold-server-api";
 
 /** File in the data directory that holds the screening refusal log, one JSON object per line. */
 export const AUDIT_FILE = "audit.jsonl";
@@ -156,4 +157,40 @@ export class AuditLog {
 		renameSync(temp, this.file);
 		return removed;
 	}
+}
+
+/**
+ * Converts an allowed screening decision into the clearance record stored on a job.
+ */
+export function toScreeningClearance(
+	decision: Extract<ScreeningDecision, { allowed: true }>,
+	at = new Date().toISOString(),
+): NonNullable<Job["screening"]> {
+	return {
+		provider: decision.provider,
+		...(decision.reference ? { reference: decision.reference } : {}),
+		...(decision.note ? { note: decision.note } : {}),
+		at,
+	};
+}
+
+/**
+ * Records a fold screening refusal or outage in the audit log, ignoring write failures.
+ */
+export function recordScreeningRefusal(
+	audit: AuditLog | undefined,
+	decision: Extract<ScreeningDecision, { allowed: false }>,
+	context: { requester?: string; scope?: string; jobId?: string; at?: string },
+) {
+	try {
+		audit?.record({
+			at: context.at ?? new Date().toISOString(),
+			kind: "fold",
+			outcome: decision.unavailable ? "unavailable" : "refused",
+			provider: decision.provider,
+			requester: context.requester,
+			scope: context.scope,
+			jobId: context.jobId,
+		});
+	} catch {}
 }

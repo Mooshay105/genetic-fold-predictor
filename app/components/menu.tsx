@@ -162,15 +162,8 @@ export function MenuCheckbox({
 	);
 }
 
-export function MenuLink({ href, external, children }: { href: string; external?: boolean; children: React.ReactNode }) {
+export function MenuLink({ href, children }: { href: string; children: React.ReactNode }) {
 	const close = useContext(CloseContext);
-	if (external) {
-		return (
-			<a role="menuitem" tabIndex={-1} href={href} target="_blank" rel="noreferrer" onClick={close} className={itemClass}>
-				{children}
-			</a>
-		);
-	}
 	return (
 		<Link role="menuitem" tabIndex={-1} href={href} onClick={close} className={itemClass}>
 			{children}

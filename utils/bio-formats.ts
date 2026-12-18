@@ -1,3 +1,4 @@
+import { forEachCifAtomRow } from "./confidence";
 import {
 	Constraint,
 	LigandFormat,
@@ -382,7 +383,6 @@ export function exportBoltzYaml(params: {
 	const lines = ["version: 1", "sequences:"];
 	const affinityBinders: string[] = [];
 
-	// Build chain IDs expanding stoichiometry copies sequentially
 	let nextIdx = 0;
 	const idAt = (i: number): string => {
 		const alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz";
@@ -392,11 +392,7 @@ export function exportBoltzYaml(params: {
 	for (const chain of params.chains) {
 		const copies = Math.max(1, Math.min(26, chain.copies ?? 1));
 		const ids: string[] = [];
-		if (copies === 1 && /^[A-Za-z]$/.test(chain.id) && nextIdx === 0) {
-			ids.push(chain.id);
-			nextIdx++;
-		} else if (copies === 1 && /^[A-Za-z]$/.test(chain.id)) {
-			// Preserve explicit IDs when copies === 1 on every chain
+		if (copies === 1 && /^[A-Za-z]$/.test(chain.id)) {
 			ids.push(chain.id);
 			nextIdx++;
 		} else {
@@ -687,86 +683,15 @@ export type DesignedSequence = {
 };
 
 /**
- * Parses ProteinMPNN multi-FASTA output (`mfasta`) into structured sequence records with scores.
- * @param mfasta Raw multi-FASTA text returned by ProteinMPNN.
- * @returns Parsed sequence entries.
- */
-export function parseMpnnFasta(mfasta: string): DesignedSequence[] {
-	const results: DesignedSequence[] = [];
-	let currentHeader: string | null = null;
-	let seqParts: string[] = [];
-
-	const flush = () => {
-		if (currentHeader === null) return;
-		const sequence = seqParts.join("").replace(/[^A-Za-z:/]/g, "").toUpperCase();
-		if (sequence.length > 0) {
-			const name = currentHeader.split(",")[0]?.trim() || `design_${results.length + 1}`;
-			const scoreMatch = /(?:^|[,\s])score=([+-]?\d+(?:\.\d+)?)/i.exec(currentHeader);
-			const recoveryMatch = /(?:^|[,\s])seq_recovery=([+-]?\d+(?:\.\d+)?)/i.exec(currentHeader);
-			results.push({
-				name,
-				sequence,
-				...(scoreMatch ? { score: Number.parseFloat(scoreMatch[1]) } : {}),
-				...(recoveryMatch ? { seqRecovery: Number.parseFloat(recoveryMatch[1]) } : {}),
-			});
-		}
-		currentHeader = null;
-		seqParts = [];
-	};
-
-	for (const raw of mfasta.split(/\r?\n/)) {
-		const line = raw.trim();
-		if (!line) continue;
-		if (line.startsWith(">")) {
-			flush();
-			currentHeader = line.slice(1).trim();
-		} else {
-			seqParts.push(line);
-		}
-	}
-	flush();
-	return results;
-}
-
-function tokenizeCifRow(line: string): string[] {
-	const tokens: string[] = [];
-	let i = 0;
-	const n = line.length;
-	while (i < n) {
-		while (i < n && (line[i] === " " || line[i] === "\t")) i++;
-		if (i >= n) break;
-		const ch = line[i];
-		if (ch === "'" || ch === '"') {
-			const quote = ch;
-			i++;
-			const start = i;
-			while (i < n && !(line[i] === quote && (i + 1 === n || line[i + 1] === " " || line[i + 1] === "\t"))) i++;
-			tokens.push(line.slice(start, i));
-			if (i < n) i++;
-		} else {
-			const start = i;
-			while (i < n && line[i] !== " " && line[i] !== "\t") i++;
-			tokens.push(line.slice(start, i));
-		}
-	}
-	return tokens;
-}
-
-/**
  * Converts an mmCIF coordinate file's first model into standard PDB ATOM/HETATM records
  * for tools such as RFdiffusion and ProteinMPNN that require PDB input.
  * @param cifText Full mmCIF file text.
  * @returns PDB coordinate text, or an empty string if no atoms were found.
  */
 export function mmcifToPdb(cifText: string): string {
-	const lines = cifText.split(/\r?\n/);
 	const out: string[] = [];
-	let inLoop = false;
-	let cols: string[] = [];
-	let readingAtoms = false;
 	let serial = 0;
 	let firstModel: string | null = null;
-
 	let iGroup = -1;
 	let iAtom = -1;
 	let iComp = -1;
@@ -780,83 +705,55 @@ export function mmcifToPdb(cifText: string): string {
 	let iElem = -1;
 	let iModel = -1;
 
-	const findCol = (names: string[]) => {
-		for (const name of names) {
-			const idx = cols.indexOf(name);
-			if (idx !== -1) return idx;
-		}
-		return -1;
-	};
-
-	for (const raw of lines) {
-		const trimmed = raw.trim();
-		if (!trimmed || trimmed.startsWith("#")) continue;
-		if (trimmed === "loop_") {
-			inLoop = true;
-			cols = [];
-			readingAtoms = false;
-			continue;
-		}
-		if (inLoop && trimmed.startsWith("_")) {
-			cols.push(trimmed.split(/\s+/)[0]);
-			continue;
-		}
-		if (inLoop && cols.length > 0 && !readingAtoms) {
-			if (cols.some((c) => c.startsWith("_atom_site."))) {
-				readingAtoms = true;
-				iGroup = findCol(["_atom_site.group_PDB"]);
-				iAtom = findCol(["_atom_site.label_atom_id", "_atom_site.auth_atom_id"]);
-				iComp = findCol(["_atom_site.label_comp_id", "_atom_site.auth_comp_id"]);
-				iChain = findCol(["_atom_site.auth_asym_id", "_atom_site.label_asym_id"]);
-				iSeq = findCol(["_atom_site.auth_seq_id", "_atom_site.label_seq_id"]);
-				iX = findCol(["_atom_site.Cartn_x"]);
-				iY = findCol(["_atom_site.Cartn_y"]);
-				iZ = findCol(["_atom_site.Cartn_z"]);
-				iOcc = findCol(["_atom_site.occupancy"]);
-				iB = findCol(["_atom_site.B_iso_or_equiv"]);
-				iElem = findCol(["_atom_site.type_symbol"]);
-				iModel = findCol(["_atom_site.pdbx_PDB_model_num"]);
-			} else {
-				inLoop = false;
-				cols = [];
-				continue;
+	forEachCifAtomRow(
+		cifText,
+		(colIdx) => {
+			iGroup = colIdx("group_PDB");
+			iAtom = colIdx("label_atom_id", "auth_atom_id");
+			iComp = colIdx("label_comp_id", "auth_comp_id");
+			iChain = colIdx("auth_asym_id", "label_asym_id");
+			iSeq = colIdx("auth_seq_id", "label_seq_id");
+			iX = colIdx("Cartn_x");
+			iY = colIdx("Cartn_y");
+			iZ = colIdx("Cartn_z");
+			iOcc = colIdx("occupancy");
+			iB = colIdx("B_iso_or_equiv");
+			iElem = colIdx("type_symbol");
+			iModel = colIdx("pdbx_PDB_model_num");
+		},
+		(tokens) => {
+			if (iModel !== -1) {
+				const modelNum = tokens[iModel];
+				if (firstModel === null) firstModel = modelNum;
+				else if (modelNum !== firstModel) return false;
 			}
-		}
-		if (!readingAtoms) continue;
-		if (trimmed.startsWith("_") || trimmed.startsWith("data_") || trimmed === "loop_") {
-			break;
-		}
-		const tokens = tokenizeCifRow(trimmed);
-		if (tokens.length < cols.length) continue;
-		if (iModel !== -1) {
-			const modelNum = tokens[iModel];
-			if (firstModel === null) firstModel = modelNum;
-			else if (modelNum !== firstModel) break;
-		}
-		const group = iGroup !== -1 ? tokens[iGroup] : "ATOM";
-		if (group !== "ATOM" && group !== "HETATM") continue;
-		const x = iX !== -1 ? Number.parseFloat(tokens[iX]) : Number.NaN;
-		const y = iY !== -1 ? Number.parseFloat(tokens[iY]) : Number.NaN;
-		const z = iZ !== -1 ? Number.parseFloat(tokens[iZ]) : Number.NaN;
-		if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+			const group = iGroup !== -1 ? tokens[iGroup] : "ATOM";
+			if (group !== "ATOM" && group !== "HETATM") return;
+			const x = iX !== -1 ? Number.parseFloat(tokens[iX]) : Number.NaN;
+			const y = iY !== -1 ? Number.parseFloat(tokens[iY]) : Number.NaN;
+			const z = iZ !== -1 ? Number.parseFloat(tokens[iZ]) : Number.NaN;
+			if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) return;
 
-		serial++;
-		const rec = group.padEnd(6, " ");
-		const serialStr = String(serial % 100000).padStart(5, " ");
-		const atomRaw = (iAtom !== -1 ? tokens[iAtom] : "CA").slice(0, 4);
-		const atomStr = atomRaw.length === 4 ? atomRaw : ` ${atomRaw.padEnd(3, " ")}`;
-		const resName = (iComp !== -1 ? tokens[iComp] : "ALA").slice(0, 3).padStart(3, " ");
-		const chainId = (iChain !== -1 ? tokens[iChain] : "A").slice(0, 1) || "A";
-		const resSeqNum = iSeq !== -1 ? Number.parseInt(tokens[iSeq], 10) : 1;
-		const resSeqStr = String(Number.isFinite(resSeqNum) ? resSeqNum : 1).padStart(4, " ").slice(-4);
-		const occ = iOcc !== -1 && Number.isFinite(Number.parseFloat(tokens[iOcc])) ? Number.parseFloat(tokens[iOcc]) : 1.0;
-		const b = iB !== -1 && Number.isFinite(Number.parseFloat(tokens[iB])) ? Number.parseFloat(tokens[iB]) : 0.0;
-		const elem = (iElem !== -1 ? tokens[iElem] : atomRaw[0] ?? "C").slice(0, 2).padStart(2, " ");
+			serial++;
+			const rec = group.padEnd(6, " ");
+			const serialStr = String(serial % 100000).padStart(5, " ");
+			const atomRaw = (iAtom !== -1 ? tokens[iAtom] : "CA").slice(0, 4);
+			const atomStr = atomRaw.length === 4 ? atomRaw : ` ${atomRaw.padEnd(3, " ")}`;
+			const resName = (iComp !== -1 ? tokens[iComp] : "ALA").slice(0, 3).padStart(3, " ");
+			const chainId = (iChain !== -1 ? tokens[iChain] : "A").slice(0, 1) || "A";
+			const resSeqNum = iSeq !== -1 ? Number.parseInt(tokens[iSeq], 10) : 1;
+			const resSeqStr = String(Number.isFinite(resSeqNum) ? resSeqNum : 1).padStart(4, " ").slice(-4);
+			const parsedOcc = iOcc !== -1 ? Number.parseFloat(tokens[iOcc]) : Number.NaN;
+			const occ = Number.isFinite(parsedOcc) ? parsedOcc : 1.0;
+			const parsedB = iB !== -1 ? Number.parseFloat(tokens[iB]) : Number.NaN;
+			const b = Number.isFinite(parsedB) ? parsedB : 0.0;
+			const elem = (iElem !== -1 ? tokens[iElem] : atomRaw[0] ?? "C").slice(0, 2).padStart(2, " ");
 
-		out.push(
-			`${rec}${serialStr} ${atomStr} ${resName} ${chainId}${resSeqStr}    ${x.toFixed(3).padStart(8, " ")}${y.toFixed(3).padStart(8, " ")}${z.toFixed(3).padStart(8, " ")}${occ.toFixed(2).padStart(6, " ")}${b.toFixed(2).padStart(6, " ")}          ${elem}`,
-		);
-	}
+			out.push(
+				`${rec}${serialStr} ${atomStr} ${resName} ${chainId}${resSeqStr}    ${x.toFixed(3).padStart(8, " ")}${y.toFixed(3).padStart(8, " ")}${z.toFixed(3).padStart(8, " ")}${occ.toFixed(2).padStart(6, " ")}${b.toFixed(2).padStart(6, " ")}          ${elem}`,
+			);
+		},
+	);
 	if (out.length === 0) return "";
 	out.push("END");
 	return `${out.join("\n")}\n`;

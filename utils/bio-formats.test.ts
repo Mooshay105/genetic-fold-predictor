@@ -3,6 +3,7 @@ import {
 	detectMoleculeType,
 	exportBoltzYaml,
 	jobsToMetricsCsv,
+	mmcifToPdb,
 	parseBatchCsv,
 	parseBoltzYaml,
 	parseFasta,
@@ -148,4 +149,29 @@ test("jobsToMetricsCsv escapes fields and formats metrics", () => {
 	expect(csv).toContain("88.45");
 	expect(csv).toContain("0.912");
 	expect(csv).toContain("alice");
+});
+
+test("mmcifToPdb converts mmCIF atom_site rows to PDB ATOM lines", () => {
+	const cif = [
+		"data_test",
+		"loop_",
+		"_atom_site.group_PDB",
+		"_atom_site.label_atom_id",
+		"_atom_site.label_comp_id",
+		"_atom_site.auth_asym_id",
+		"_atom_site.auth_seq_id",
+		"_atom_site.Cartn_x",
+		"_atom_site.Cartn_y",
+		"_atom_site.Cartn_z",
+		"_atom_site.occupancy",
+		"_atom_site.B_iso_or_equiv",
+		"_atom_site.type_symbol",
+		"ATOM CA ALA A 1 1.250 2.500 3.750 1.00 90.00 C",
+		"ATOM N GLY A 2 4.000 5.000 6.000 1.00 85.00 N",
+	].join("\n");
+	const pdb = mmcifToPdb(cif);
+	expect(pdb).toContain("ATOM      1  CA  ALA A   1       1.250   2.500   3.750  1.00 90.00           C");
+	expect(pdb).toContain("ATOM      2  N   GLY A   2       4.000   5.000   6.000  1.00 85.00           N");
+	expect(pdb.trim().endsWith("END")).toBe(true);
+	expect(mmcifToPdb("data_empty\n")).toBe("");
 });

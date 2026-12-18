@@ -96,7 +96,10 @@ export class JobStore {
 
 	list(): Job[] {
 		const all = [...this.jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-		return all.map((job) => this.withPosition(job));
+		const running = this.counts().running;
+		const positions = new Map<string, number>();
+		this.queue().forEach((job, idx) => positions.set(job.id, idx + running));
+		return all.map((job) => (job.status === "queued" ? { ...job, position: positions.get(job.id) } : job));
 	}
 
 	get(id: string): Job | undefined {

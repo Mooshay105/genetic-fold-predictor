@@ -11,9 +11,69 @@ import {
 } from "@/utils/design-actions";
 import { DESIGN_MODEL_LABELS, DesignModel } from "@/utils/models";
 import { MAX_DESIGN_INPUT_CHARS } from "@/utils/features";
-import { button, control, dialogClass, primaryButton } from "./ui";
+import { dialogClass, primaryButton, smallButton, smallControl, tabButton } from "./ui";
 import { useModal } from "./use-modal";
 import { Predictor } from "./use-predictor";
+
+/** Props for the shared structure text/upload input in `DesignDialog`. */
+type StructureInputProps = {
+	label: string;
+	value: string;
+	onChange: (value: string) => void;
+	placeholder: string;
+	rows?: number;
+	useViewerDisabled: boolean;
+	onUseViewer: () => void;
+	uploadLabel: string;
+	accept: string;
+	onUpload: (file: File) => Promise<void>;
+};
+
+function StructureInput({
+	label,
+	value,
+	onChange,
+	placeholder,
+	rows = 3,
+	useViewerDisabled,
+	onUseViewer,
+	uploadLabel,
+	accept,
+	onUpload,
+}: StructureInputProps) {
+	return (
+		<div className="flex flex-col gap-1">
+			<div className="flex flex-row flex-wrap items-center justify-between gap-2">
+				<span className="font-semibold">{label}</span>
+				<div className="flex flex-row flex-wrap gap-1.5">
+					<button type="button" disabled={useViewerDisabled} onClick={onUseViewer} className={smallButton}>
+						Use viewer structure
+					</button>
+					<label className={`${smallButton} inline-flex items-center`}>
+						{uploadLabel}
+						<input
+							type="file"
+							accept={accept}
+							className="hidden"
+							onChange={async (e) => {
+								const file = e.target.files?.[0];
+								if (file) await onUpload(file);
+								e.target.value = "";
+							}}
+						/>
+					</label>
+				</div>
+			</div>
+			<textarea
+				rows={rows}
+				value={value}
+				onChange={(e) => onChange(e.target.value)}
+				placeholder={placeholder}
+				className={`${smallControl} font-mono text-xs`}
+			/>
+		</div>
+	);
+}
 
 /** Active tab inside `DesignDialog`. */
 export type DesignTab = DesignModel;
@@ -62,16 +122,14 @@ export function DesignDialog({
 	const [proteinaResults, setProteinaResults] = useState<ProteinaDesign[]>([]);
 	const [proteinaWarnings, setProteinaWarnings] = useState<string[]>([]);
 
-	const inputCls = `${control} text-sm`;
-	const btnCls = `${button} text-sm`;
-	const tabBtn = (active: boolean) =>
-		`border border-line/60 rounded-lg px-2.5 py-1 max-md:min-h-10 text-sm cursor-pointer ${active ? "bg-line text-background font-bold" : "hover:bg-line/10"}`;
+	const inputCls = smallControl;
+	const btnCls = smallButton;
+	const tabBtn = tabButton;
 
-	const viewerToPdb = (): string | null => {
-		if (!p.structure) return null;
-		if (p.structure.format === "pdb") return p.structure.text;
-		const converted = mmcifToPdb(p.structure.text);
-		return converted || null;
+	const loadViewerAsPdb = (setter: (pdb: string) => void) => {
+		const pdb = !p.structure ? null : p.structure.format === "pdb" ? p.structure.text : mmcifToPdb(p.structure.text) || null;
+		if (pdb) setter(pdb);
+		else setDesignError("Could not convert current structure to PDB.");
 	};
 
 	const readStructureFileAsPdb = async (file: File): Promise<string> => {
@@ -82,87 +140,76 @@ export function DesignDialog({
 		return text;
 	};
 
-	const tooLarge = (text: string): boolean => {
-		if (text.length <= MAX_DESIGN_INPUT_CHARS) return false;
-		setDesignError(`That structure is too large to send (the limit is about ${Math.round(MAX_DESIGN_INPUT_CHARS / 1000)} KB of text). Trim it to the chains you need.`);
-		return true;
-	};
-
-	const submitRfdiffusion = async () => {
-		if (tooLarge(rfInputPdb)) return;
+	const runDesign = async <R extends { ok: true } | { ok: false; message: string }>(
+		inputText: string,
+		fallbackError: string,
+		action: () => Promise<R>,
+		onSuccess: (res: Extract<R, { ok: true }>) => void,
+	) => {
+		if (inputText.length > MAX_DESIGN_INPUT_CHARS) {
+			setDesignError(`That structure is too large to send (the limit is about ${Math.round(MAX_DESIGN_INPUT_CHARS / 1000)} KB of text). Trim it to the chains you need.`);
+			return;
+		}
 		setBusy(true);
 		setDesignError("");
 		try {
-			const res = await runRfdiffusion({
-				contigs,
-				diffusionSteps: diffSteps,
-				inputPdb: rfInputPdb.trim() || undefined,
-				hotspotRes: hotspots
-					.split(/[\s,;]+/)
-					.map((s) => s.trim())
-					.filter(Boolean),
-			});
-			if (!res.ok) {
-				setDesignError(res.message);
-			} else {
-				setRfOutput({
-					text: res.structure.text,
-					durationMs: res.durationMs,
-				});
-			}
+			const res = await action();
+			if (!res.ok) setDesignError(res.message);
+			else onSuccess(res as Extract<R, { ok: true }>);
 		} catch {
-			setDesignError("RFdiffusion request failed. Try again.");
+			setDesignError(fallbackError);
 		} finally {
 			setBusy(false);
 		}
 	};
 
-	const submitProteinMpnn = async () => {
-		if (tooLarge(mpnnPdb)) return;
-		setBusy(true);
-		setDesignError("");
-		try {
-			const res = await runProteinMpnn({
-				inputPdb: mpnnPdb,
-				numSeqPerTarget: mpnnCount,
-				samplingTemp: mpnnTemp,
-				useSolubleModel: mpnnSoluble,
-				caOnly: mpnnCaOnly,
-			});
-			if (!res.ok) {
-				setDesignError(res.message);
-			} else {
-				setMpnnResults(res.sequences);
-			}
-		} catch {
-			setDesignError("ProteinMPNN request failed. Try again.");
-		} finally {
-			setBusy(false);
-		}
-	};
+	const submitRfdiffusion = () =>
+		runDesign(
+			rfInputPdb,
+			"RFdiffusion request failed. Try again.",
+			() =>
+				runRfdiffusion({
+					contigs,
+					diffusionSteps: diffSteps,
+					inputPdb: rfInputPdb.trim() || undefined,
+					hotspotRes: hotspots
+						.split(/[\s,;]+/)
+						.map((s) => s.trim())
+						.filter(Boolean),
+				}),
+			(res) => setRfOutput({ text: res.structure.text, durationMs: res.durationMs }),
+		);
 
-	const submitProteina = async () => {
-		if (tooLarge(proteinaCif)) return;
-		setBusy(true);
-		setDesignError("");
-		try {
-			const res = await runRfd4Proteina({
-				task: proteinaTask,
-				inputCif: proteinaCif,
-				numReplicates: proteinaReplicates,
-			});
-			if (!res.ok) {
-				setDesignError(res.message);
-			} else {
+	const submitProteinMpnn = () =>
+		runDesign(
+			mpnnPdb,
+			"ProteinMPNN request failed. Try again.",
+			() =>
+				runProteinMpnn({
+					inputPdb: mpnnPdb,
+					numSeqPerTarget: mpnnCount,
+					samplingTemp: mpnnTemp,
+					useSolubleModel: mpnnSoluble,
+					caOnly: mpnnCaOnly,
+				}),
+			(res) => setMpnnResults(res.sequences),
+		);
+
+	const submitProteina = () =>
+		runDesign(
+			proteinaCif,
+			"RFD4-Proteina request failed. Try again.",
+			() =>
+				runRfd4Proteina({
+					task: proteinaTask,
+					inputCif: proteinaCif,
+					numReplicates: proteinaReplicates,
+				}),
+			(res) => {
 				setProteinaResults(res.designs);
 				setProteinaWarnings(res.warnings ?? []);
-			}
-		} catch {
-			setDesignError("RFD4-Proteina request failed. Try again.");
-		} finally {
-			setBusy(false);
-		}
-	};
+			},
+		);
 
 	return (
 		<dialog
@@ -239,45 +286,17 @@ export function DesignDialog({
 								className={`${inputCls} font-mono`}
 							/>
 						</label>
-						<div className="flex flex-col gap-1">
-							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
-								<span className="font-semibold">Target / motif PDB (optional)</span>
-								<div className="flex flex-row flex-wrap gap-1.5">
-									<button
-										type="button"
-										disabled={!p.structure}
-										onClick={() => {
-											const pdb = viewerToPdb();
-											if (pdb) setRfInputPdb(pdb);
-											else setDesignError("Could not convert current structure to PDB.");
-										}}
-										className={btnCls}
-									>
-										Use viewer structure
-									</button>
-									<label className={`${btnCls} inline-flex items-center`}>
-										Upload .pdb / .cif
-										<input
-											type="file"
-											accept=".pdb,.cif,.mmcif"
-											className="hidden"
-											onChange={async (e) => {
-												const file = e.target.files?.[0];
-												if (file) setRfInputPdb(await readStructureFileAsPdb(file));
-												e.target.value = "";
-											}}
-										/>
-									</label>
-								</div>
-							</div>
-							<textarea
-								rows={3}
-								value={rfInputPdb}
-								onChange={(e) => setRfInputPdb(e.target.value)}
-								placeholder="Leave empty for unconditional backbone design, or paste/load a target PDB."
-								className={`${inputCls} font-mono text-xs`}
-							/>
-						</div>
+						<StructureInput
+							label="Target / motif PDB (optional)"
+							value={rfInputPdb}
+							onChange={setRfInputPdb}
+							placeholder="Leave empty for unconditional backbone design, or paste/load a target PDB."
+							useViewerDisabled={!p.structure}
+							onUseViewer={() => loadViewerAsPdb(setRfInputPdb)}
+							uploadLabel="Upload .pdb / .cif"
+							accept=".pdb,.cif,.mmcif"
+							onUpload={async (file) => setRfInputPdb(await readStructureFileAsPdb(file))}
+						/>
 						<button
 							type="button"
 							disabled={busy || contigs.trim() === ""}
@@ -323,45 +342,18 @@ export function DesignDialog({
 						<p className="text-xs text-secondary-font-color">
 							Inverse-fold a 3D protein backbone into candidate amino acid sequences, then load any sequence back into the workbench to fold and validate.
 						</p>
-						<div className="flex flex-col gap-1">
-							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
-								<span className="font-semibold">Input backbone PDB</span>
-								<div className="flex flex-row flex-wrap gap-1.5">
-									<button
-										type="button"
-										disabled={!p.structure}
-										onClick={() => {
-											const pdb = viewerToPdb();
-											if (pdb) setMpnnPdb(pdb);
-											else setDesignError("Could not convert current structure to PDB.");
-										}}
-										className={btnCls}
-									>
-										Use viewer structure
-									</button>
-									<label className={`${btnCls} inline-flex items-center`}>
-										Upload .pdb / .cif
-										<input
-											type="file"
-											accept=".pdb,.cif,.mmcif"
-											className="hidden"
-											onChange={async (e) => {
-												const file = e.target.files?.[0];
-												if (file) setMpnnPdb(await readStructureFileAsPdb(file));
-												e.target.value = "";
-											}}
-										/>
-									</label>
-								</div>
-							</div>
-							<textarea
-								rows={4}
-								value={mpnnPdb}
-								onChange={(e) => setMpnnPdb(e.target.value)}
-								placeholder="Paste PDB coordinates, load the current viewer structure, or send an RFdiffusion backbone."
-								className={`${inputCls} font-mono text-xs`}
-							/>
-						</div>
+						<StructureInput
+							label="Input backbone PDB"
+							value={mpnnPdb}
+							onChange={setMpnnPdb}
+							rows={4}
+							placeholder="Paste PDB coordinates, load the current viewer structure, or send an RFdiffusion backbone."
+							useViewerDisabled={!p.structure}
+							onUseViewer={() => loadViewerAsPdb(setMpnnPdb)}
+							uploadLabel="Upload .pdb / .cif"
+							accept=".pdb,.cif,.mmcif"
+							onUpload={async (file) => setMpnnPdb(await readStructureFileAsPdb(file))}
+						/>
 						<div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
 							<label className="flex flex-col gap-1">
 								<span>Sequences (1-20)</span>
@@ -474,43 +466,19 @@ export function DesignDialog({
 								/>
 							</label>
 						</div>
-						<div className="flex flex-col gap-1">
-							<div className="flex flex-row flex-wrap items-center justify-between gap-2">
-								<span className="font-semibold">Annotated mmCIF input</span>
-								<div className="flex flex-row flex-wrap gap-1.5">
-									<button
-										type="button"
-										disabled={p.structure?.format !== "cif"}
-										onClick={() => {
-											if (p.structure?.format === "cif") setProteinaCif(p.structure.text);
-										}}
-										className={btnCls}
-									>
-										Use viewer structure
-									</button>
-									<label className={`${btnCls} inline-flex items-center`}>
-										Upload .cif
-										<input
-											type="file"
-											accept=".cif,.mmcif"
-											className="hidden"
-											onChange={async (e) => {
-												const file = e.target.files?.[0];
-												if (file) setProteinaCif(await file.text());
-												e.target.value = "";
-											}}
-										/>
-									</label>
-								</div>
-							</div>
-							<textarea
-								rows={3}
-								value={proteinaCif}
-								onChange={(e) => setProteinaCif(e.target.value)}
-								placeholder="Paste or load the annotated mmCIF for your task. PDB files are not accepted."
-								className={`${inputCls} font-mono text-xs`}
-							/>
-						</div>
+						<StructureInput
+							label="Annotated mmCIF input"
+							value={proteinaCif}
+							onChange={setProteinaCif}
+							placeholder="Paste or load the annotated mmCIF for your task. PDB files are not accepted."
+							useViewerDisabled={p.structure?.format !== "cif"}
+							onUseViewer={() => {
+								if (p.structure?.format === "cif") setProteinaCif(p.structure.text);
+							}}
+							uploadLabel="Upload .cif"
+							accept=".cif,.mmcif"
+							onUpload={async (file) => setProteinaCif(await file.text())}
+						/>
 						<button
 							type="button"
 							disabled={busy || proteinaCif.trim() === ""}

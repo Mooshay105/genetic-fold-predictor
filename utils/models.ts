@@ -1,17 +1,10 @@
 import { MoleculeType } from "./types";
 
-/** All structure prediction models a fold-server can run. */
-export type PredictionModel =
-	| "boltz2"
-	| "boltz1"
-	| "openfold3"
-	| "chai1"
-	| "protenix"
-	| "esmfold"
-	| "alphafold3";
-
 /** Local structure prediction engines supported by `fold-server`. */
 export type LocalEngine = "boltz2" | "boltz1" | "chai1" | "protenix" | "openfold3" | "esmfold" | "alphafold3";
+
+/** All structure prediction models a fold-server can run. */
+export type PredictionModel = LocalEngine;
 
 /** Protein design models, only reachable when the `FEATURE_DESIGN` flag is on. */
 export type DesignModel = "rfdiffusion" | "proteinmpnn" | "rfd4-proteina";
@@ -20,7 +13,7 @@ export type DesignModel = "rfdiffusion" | "proteinmpnn" | "rfd4-proteina";
 export const AF3_WARNING = "AlphaFold 3 is for eligible non-commercial use only. It requires a verified non-commercial organization and separately obtained DeepMind weights.";
 
 /** Capability and display metadata for one structure prediction model. */
-export type ModelSpec = {
+type ModelSpec = {
 	/** Model identifier. */
 	id: PredictionModel;
 	/** Display label shown in UI selectors and provenance. */
@@ -29,12 +22,6 @@ export type ModelSpec = {
 	description: string;
 	/** Molecule types accepted by the model. */
 	supportedMolecules: readonly MoleculeType[];
-	/** Maximum number of total chain copies allowed, if restricted. */
-	maxChains?: number;
-	/** Minimum number of total chain copies required, if restricted. */
-	minChains?: number;
-	/** Maximum residue length per chain, if restricted. */
-	maxResidues?: number;
 	/** Whether the model can take external MSAs. */
 	supportsMsa: boolean;
 	/** Default output structure file format. */
@@ -43,17 +30,6 @@ export type ModelSpec = {
 
 /** Ordered list of all local `fold-server` prediction engines. */
 export const LOCAL_ENGINES: readonly LocalEngine[] = [
-	"boltz2",
-	"boltz1",
-	"chai1",
-	"protenix",
-	"openfold3",
-	"esmfold",
-	"alphafold3",
-];
-
-/** Ordered list of all prediction models shown in the app. */
-export const ALL_PREDICTION_MODELS: readonly PredictionModel[] = [
 	"boltz2",
 	"boltz1",
 	"chai1",
@@ -124,15 +100,9 @@ export const MODEL_CATALOG: Record<PredictionModel, ModelSpec> = {
 };
 
 /** Display labels for all structure prediction models. */
-export const MODEL_LABELS: Record<PredictionModel, string> = {
-	boltz2: MODEL_CATALOG.boltz2.label,
-	openfold3: MODEL_CATALOG.openfold3.label,
-	boltz1: MODEL_CATALOG.boltz1.label,
-	chai1: MODEL_CATALOG.chai1.label,
-	protenix: MODEL_CATALOG.protenix.label,
-	esmfold: MODEL_CATALOG.esmfold.label,
-	alphafold3: MODEL_CATALOG.alphafold3.label,
-};
+export const MODEL_LABELS = Object.fromEntries(
+	LOCAL_ENGINES.map((id) => [id, MODEL_CATALOG[id].label]),
+) as Record<PredictionModel, string>;
 
 /** Display labels for the protein design models. */
 export const DESIGN_MODEL_LABELS: Record<DesignModel, string> = {
@@ -141,17 +111,7 @@ export const DESIGN_MODEL_LABELS: Record<DesignModel, string> = {
 	"rfd4-proteina": "RFD4-Proteina",
 };
 
-const PREDICTION_MODEL_SET = new Set<string>(ALL_PREDICTION_MODELS);
 const LOCAL_ENGINE_SET = new Set<string>(LOCAL_ENGINES);
-
-/**
- * Checks whether a value is a recognized structure prediction model ID.
- * @param value Candidate value.
- * @returns True when `value` is a valid `PredictionModel`.
- */
-export function isPredictionModel(value: unknown): value is PredictionModel {
-	return typeof value === "string" && PREDICTION_MODEL_SET.has(value);
-}
 
 /**
  * Checks whether a value is a valid local `fold-server` engine ID.
@@ -218,19 +178,6 @@ export function validateChainsForModel(
 	}
 	if (model === "chai1" && chains.some((c) => c.type === "ligand" && c.ligandFormat === "ccd")) {
 		return "Chai-1 takes ligands as SMILES only (not CCD codes).";
-	}
-	const totalCopies = chains.reduce((sum, c) => sum + Math.max(1, c.copies ?? 1), 0);
-	if (spec.maxChains !== undefined && totalCopies > spec.maxChains) {
-		return `${spec.label} accepts at most ${spec.maxChains} chain.`;
-	}
-	if (spec.minChains !== undefined && totalCopies < spec.minChains) {
-		return `${spec.label} requires at least ${spec.minChains} protein chains.`;
-	}
-	if (spec.maxResidues !== undefined) {
-		const tooLong = chains.find((c) => c.type !== "ligand" && c.sequence.length > spec.maxResidues!);
-		if (tooLong) {
-			return `${spec.label} accepts chains up to ${spec.maxResidues} residues.`;
-		}
 	}
 	return null;
 }

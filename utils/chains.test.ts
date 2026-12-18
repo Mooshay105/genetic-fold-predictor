@@ -34,12 +34,10 @@ test("invalidResidues reports letters not allowed for the type", () => {
 	expect(invalidResidues("protein", "MGREE")).toEqual([]);
 });
 
-test("appendChain assigns the next ID and builds the MSA", () => {
+test("appendChain assigns the next ID without mutating the input array", () => {
 	const one = appendChain([], "protein", "MGR");
 	const two = appendChain(one, "dna", "ACGT");
 	expect(two.map((input) => input.id)).toEqual(["A", "B"]);
-	expect(two[0].msa?.main_db.csv.alignment).toBe("key,sequence\n-1,MGR");
-	expect(two[1].msa).toBeUndefined();
 	expect(one).toHaveLength(1);
 });
 
@@ -53,9 +51,9 @@ test("fileSafeName replaces path characters and falls back when empty", () => {
 	expect(fileSafeName("   ")).toBe("protein");
 });
 
-test("RNA chains get no MSA and count as nucleotides", () => {
+test("RNA chains carry no extra ligand or protein fields", () => {
 	const chains = appendChain(appendChain([], "protein", "MGR"), "rna", "ACGU");
-	expect(chains[1]).toEqual({ type: "rna", sequence: "ACGU", id: "B", output_format: "pdb" });
+	expect(chains[1]).toEqual({ type: "rna", sequence: "ACGU", id: "B" });
 });
 
 test("every molecule type has a label, unit, placeholder and alphabet", () => {
@@ -96,11 +94,27 @@ test("tells DNA and RNA apart by T and U", () => {
 	expect(invalidResidues("protein", "UOBZXJ")).toEqual([]);
 });
 
-test("only protein chains get a single-sequence MSA", () => {
-	expect(makeInput("protein", "MG", "A").msa?.main_db.csv).toEqual({ alignment: "key,sequence\n-1,MG", format: "csv" });
-	expect(makeInput("dna", "AC", "B").msa).toBeUndefined();
-	expect(makeInput("rna", "AC", "C").msa).toBeUndefined();
-	expect(makeInput("rna", "AC", "C").output_format).toBe("pdb");
+test("makeInput attaches extras only for compatible molecule types", () => {
+	const msa = { format: "a3m" as const, content: ">q\nMG" };
+	expect(makeInput("protein", "MG", "A", { customMsa: msa, copies: 2 })).toEqual({
+		type: "protein",
+		sequence: "MG",
+		id: "A",
+		copies: 2,
+		customMsa: msa,
+	});
+	expect(makeInput("dna", "AC", "B", { customMsa: msa, copies: 1 })).toEqual({
+		type: "dna",
+		sequence: "AC",
+		id: "B",
+	});
+	expect(makeInput("ligand", "CCO", "C", { cyclic: true, predictAffinity: true })).toEqual({
+		type: "ligand",
+		sequence: "CCO",
+		id: "C",
+		ligandFormat: "smiles",
+		predictAffinity: true,
+	});
 });
 
 test("relabels from A through Z and a through z, wrapping after 52 chains", () => {

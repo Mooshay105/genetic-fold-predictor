@@ -85,15 +85,9 @@ function applyStyles(
 	hasOverlay: boolean,
 ) {
 	const hidden = new Set(hiddenChains);
-	// Reset everything on model 0 (primary structure)
 	viewer.setStyle({ model: 0 }, {});
-	const visibleSel: Record<string, unknown> = { model: 0, hetflag: false };
-	const ligandSel: Record<string, unknown> = { model: 0, hetflag: true };
-	if (hidden.size > 0) {
-		visibleSel.invert = false;
-	}
-	viewer.setStyle(visibleSel, toMol3DStyle(viewerStyle, unitScalePlddt));
-	viewer.setStyle(ligandSel, toLigandMol3DStyle());
+	viewer.setStyle({ model: 0, hetflag: false }, toMol3DStyle(viewerStyle, unitScalePlddt));
+	viewer.setStyle({ model: 0, hetflag: true }, toLigandMol3DStyle());
 
 	for (const chain of hidden) {
 		viewer.setStyle({ model: 0, chain }, {});
@@ -186,16 +180,18 @@ function Viewer({
 	const containerRef = useRef<HTMLDivElement>(null);
 	const viewerRef = useRef<Mol3DViewer>(undefined);
 	const unitScaleRef = useRef(false);
-	const styleRef = useRef(viewerStyle);
-	const hiddenRef = useRef(hiddenChains);
-	const highlightRef = useRef(highlight);
-	const overlayRef = useRef(overlay);
-	const measureModeRef = useRef(measureMode);
-	const measurementsRef = useRef(measurements);
+	const latestRef = useRef({
+		viewerStyle,
+		hiddenChains,
+		highlight,
+		overlay,
+		measureMode,
+		measurements,
+		onSelectResidue,
+		onAddMeasurement,
+		onViewer,
+	});
 	const pendingAtomRef = useRef<Mol3DAtom | null>(null);
-	const onSelectRef = useRef(onSelectResidue);
-	const onMeasureRef = useRef(onAddMeasurement);
-	const onViewerRef = useRef(onViewer);
 	const [hovered, setHovered] = useState<HoveredAtom | null>(null);
 	const [pendingLabel, setPendingLabel] = useState<string>("");
 	if (!measureMode && pendingLabel) setPendingLabel("");
@@ -208,15 +204,17 @@ function Viewer({
 	const [touchInteractive, setTouchInteractive] = useState(false);
 
 	useEffect(() => {
-		styleRef.current = viewerStyle;
-		hiddenRef.current = hiddenChains;
-		highlightRef.current = highlight;
-		overlayRef.current = overlay;
-		measureModeRef.current = measureMode;
-		measurementsRef.current = measurements;
-		onSelectRef.current = onSelectResidue;
-		onMeasureRef.current = onAddMeasurement;
-		onViewerRef.current = onViewer;
+		latestRef.current = {
+			viewerStyle,
+			hiddenChains,
+			highlight,
+			overlay,
+			measureMode,
+			measurements,
+			onSelectResidue,
+			onAddMeasurement,
+			onViewer,
+		};
 		if (!measureMode) {
 			pendingAtomRef.current = null;
 		}
@@ -237,59 +235,47 @@ function Viewer({
 			const viewer = $3Dmol.createViewer(container, { backgroundColor: background });
 			viewerRef.current = viewer;
 			viewer.addModel(structure.text, structure.format);
-			if (overlayRef.current) {
-				viewer.addModel(overlayRef.current.text, overlayRef.current.format);
+			const latest = latestRef.current;
+			if (latest.overlay) {
+				viewer.addModel(latest.overlay.text, latest.overlay.format);
 			}
 			applyStyles(
 				viewer,
-				styleRef.current,
+				latest.viewerStyle,
 				unitScaleRef.current,
-				hiddenRef.current,
-				highlightRef.current,
-				Boolean(overlayRef.current),
+				latest.hiddenChains,
+				latest.highlight,
+				Boolean(latest.overlay),
 			);
-			drawMeasurements(viewer, measurementsRef.current);
+			drawMeasurements(viewer, latest.measurements);
 
 			const scale = unitScaleRef.current ? 100 : 1;
-			viewer.setHoverable(
-				{ model: 0 },
-				true,
-				(atom) => {
-					setHovered({
-						chain: atom.chain ?? "A",
-						resn: atom.resn ?? "?",
-						resi: atom.resi ?? 0,
-						atom: atom.atom ?? "",
-						plddt: Math.max(0, Math.min(100, (atom.b ?? 0) * scale)),
-					});
-				},
-				() => setHovered(null),
-			);
+			const atomHover = (atom: Mol3DAtom): HoveredAtom => ({
+				chain: atom.chain ?? "A",
+				resn: atom.resn ?? "?",
+				resi: atom.resi ?? 0,
+				atom: atom.atom ?? "",
+				plddt: Math.max(0, Math.min(100, (atom.b ?? 0) * scale)),
+			});
+			const atomLabel = (atom: Mol3DAtom) => `${atom.chain ?? "A"}:${atom.resn ?? ""}${atom.resi ?? 0}.${atom.atom ?? ""}`;
+
+			viewer.setHoverable({ model: 0 }, true, (atom) => setHovered(atomHover(atom)), () => setHovered(null));
 
 			viewer.setClickable({ model: 0 }, true, (atom) => {
-				const chain = atom.chain ?? "A";
-				const resi = atom.resi ?? 0;
-				setHovered({
-					chain,
-					resn: atom.resn ?? "?",
-					resi,
-					atom: atom.atom ?? "",
-					plddt: Math.max(0, Math.min(100, (atom.b ?? 0) * scale)),
-				});
-				const label = `${chain}:${atom.resn ?? ""}${resi}.${atom.atom ?? ""}`;
-				if (measureModeRef.current) {
+				setHovered(atomHover(atom));
+				const label = atomLabel(atom);
+				if (latestRef.current.measureMode) {
 					const first = pendingAtomRef.current;
 					if (!first) {
 						pendingAtomRef.current = atom;
 						setPendingLabel(label);
 					} else {
 						const dist = distance3D([first.x, first.y, first.z], [atom.x, atom.y, atom.z]);
-						const firstLabel = `${first.chain ?? "A"}:${first.resn ?? ""}${first.resi ?? 0}.${first.atom ?? ""}`;
 						pendingAtomRef.current = null;
 						setPendingLabel("");
-						onMeasureRef.current?.({
+						latestRef.current.onAddMeasurement?.({
 							id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
-							labelA: firstLabel,
+							labelA: atomLabel(first),
 							labelB: label,
 							distance: dist,
 							posA: { x: first.x, y: first.y, z: first.z },
@@ -298,13 +284,13 @@ function Viewer({
 					}
 					return;
 				}
-				onSelectRef.current?.({ chain, resi });
+				latestRef.current.onSelectResidue?.({ chain: atom.chain ?? "A", resi: atom.resi ?? 0 });
 			});
 
 			viewer.zoomTo();
-			viewer.spin(styleRef.current.spin ? "y" : false);
+			viewer.spin(latest.viewerStyle.spin ? "y" : false);
 			viewer.render();
-			onViewerRef.current(viewer);
+			latest.onViewer(viewer);
 			observer = new ResizeObserver(() => viewer.resize());
 			observer.observe(container);
 			setReady(true);
@@ -321,7 +307,7 @@ function Viewer({
 			} catch {}
 			viewerRef.current = undefined;
 			container.innerHTML = "";
-			onViewerRef.current(undefined);
+			latestRef.current.onViewer(undefined);
 		};
 	}, [structure, background, overlay, failed]);
 

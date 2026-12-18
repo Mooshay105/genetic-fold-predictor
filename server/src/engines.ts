@@ -1,4 +1,3 @@
-import { spawn, spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import { normalizeConfidence, parseResidues } from "../../utils/confidence";
@@ -7,14 +6,13 @@ import { LOCAL_ENGINES, LocalEngine, MODEL_LABELS, validateChainsForModel } from
 import { Constraint, PredictionOptions, StructureModel } from "../../utils/types";
 import {
 	BoltzOptions,
-	BoltzRunResult,
-	LOG_TAIL,
 	Runner,
 	boltzRunner,
-	limitMemory,
+	detectCommandVersion,
 	outputTail,
-	parseBoltzProgress,
+	runEngineProcess,
 	shebangInterpreter,
+	writeCustomMsas,
 } from "./boltz";
 import { canRun } from "./config";
 import { ESMFOLD_HF_BIN, ESMFOLD_HF_MODEL, ESMFOLD_HF_REVISION } from "./esmfold-wrapper";
@@ -69,8 +67,6 @@ const INSTALL_HINTS: Record<LocalEngine, string> = {
 	esmfold: 'Install ESMFold with "fold-server engines install esmfold" or pass --esmfold.',
 	alphafold3: "Install AlphaFold3 with your approved weights or pass --alphafold3.",
 };
-
-const ABORT_KILL_MS = 5_000;
 
 /**
  * Returns the configured CLI executable for a given local engine.
@@ -614,17 +610,6 @@ export function collectEngineOutputs(outDir: string): StructureModel[] {
 	});
 }
 
-function detectVersion(command: string): string | undefined {
-	try {
-		const res = spawnSync(command, ["--version"], { encoding: "utf8", timeout: 5000 });
-		if (res.status !== 0) return undefined;
-		const line = `${res.stdout ?? ""}\n${res.stderr ?? ""}`.trim().split(/\r?\n/)[0]?.trim();
-		return line || undefined;
-	} catch {
-		return undefined;
-	}
-}
-
 /**
  * Creates a unified `fold-server` runner that dispatches each job to Boltz-2, Boltz-1,
  * Chai-1, Protenix, OpenFold3, ESMFold, or AlphaFold3 according to `job.model`.
@@ -651,151 +636,83 @@ export function multiEngineRunner(options: MultiEngineOptions): Runner {
 
 		const command = commandForEngine(engine, options.commands);
 		if (engine === "protenix") {
-			const version = detectVersion(command);
+			const version = detectCommandVersion(command);
 			if (!version || !/^(?:protenix,? (?:version )?)?v?1\.\d+\.\d+$/i.test(version)) {
 				return Promise.reject(new Error("Only Protenix v1 is permitted. Cannot verify a v1 installation."));
 			}
 			versionCache.set(command, version);
 		}
-		return new Promise<BoltzRunResult>((resolve, reject) => {
-			const dir = join(options.workDir, id);
-			const outDir = join(dir, "out");
-			rmSync(dir, { recursive: true, force: true });
-			mkdirSync(outDir, { recursive: true });
 
-			const msaPaths: Record<string, string> = {};
-			for (const chain of chains) {
-				if (chain.type === "protein" && chain.customMsa) {
-					const msaFile = join(dir, `msa_${chain.id}.${chain.customMsa.format}`);
-					writeFileSync(msaFile, chain.customMsa.content);
-					msaPaths[chain.id] = msaFile;
+		const dir = join(options.workDir, id);
+		const outDir = join(dir, "out");
+		rmSync(dir, { recursive: true, force: true });
+		mkdirSync(outDir, { recursive: true });
+
+		const msaPaths = writeCustomMsas(dir, chains);
+		const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer, engine);
+
+		let cliArgs: string[];
+		if (engine === "chai1") {
+			const fastaPath = join(dir, `${id}.fasta`);
+			writeFileSync(fastaPath, toChaiFasta(chains));
+			cliArgs = chaiArgs(fastaPath, outDir, options, extra?.options);
+		} else if (engine === "protenix") {
+			const jsonPath = join(dir, `${id}.json`);
+			writeFileSync(jsonPath, toProtenixJson(id, chains, extra?.constraints));
+			cliArgs = protenixArgs(jsonPath, outDir, options, extra?.options);
+		} else if (engine === "openfold3") {
+			const jsonPath = join(dir, `${id}.json`);
+			writeFileSync(jsonPath, toOpenFold3Json(id, chains, useMsa, msaPaths));
+			cliArgs = openfold3Args(jsonPath, outDir, options, extra?.options);
+		} else if (engine === "esmfold") {
+			const fastaPath = join(dir, `${id}.fasta`);
+			writeFileSync(fastaPath, toEsmFoldFasta(id, chains));
+			cliArgs = esmFoldArgs(fastaPath, outDir, options, extra?.options);
+		} else {
+			const jsonPath = join(dir, `${id}.json`);
+			writeFileSync(jsonPath, toAlphaFold3Json(id, chains, extra?.options?.seed));
+			cliArgs = alphafold3Args(jsonPath, outDir);
+		}
+
+		return runEngineProcess({
+			id,
+			label: MODEL_LABELS[engine],
+			command,
+			cliArgs,
+			dir,
+			signal,
+			memoryLimit: options.memoryLimit,
+			gpuDevice: extra?.gpuDevice,
+			abortKillMs: options.abortKillMs,
+			onOutput: options.onOutput,
+			onProgress: extra?.onProgress,
+			missingMessage: () => missingEngineMessage(engine, command),
+			collectResult: (code, log) => {
+				const models =
+					code === 0
+						? engine === "chai1"
+							? collectChaiOutputs(outDir)
+							: collectEngineOutputs(outDir)
+						: [];
+				if (models.length === 0) {
+					throw new Error(`${MODEL_LABELS[engine]} exited with code ${code}. ${outputTail(log)}`.trim());
 				}
-			}
-
-			const useMsa = wantsMsaServer(extra?.options?.msaMode, options.msaServer, engine);
-
-			let cliArgs: string[];
-			if (engine === "chai1") {
-				const fastaPath = join(dir, `${id}.fasta`);
-				writeFileSync(fastaPath, toChaiFasta(chains));
-				cliArgs = chaiArgs(fastaPath, outDir, options, extra?.options);
-			} else if (engine === "protenix") {
-				const jsonPath = join(dir, `${id}.json`);
-				writeFileSync(jsonPath, toProtenixJson(id, chains, extra?.constraints));
-				cliArgs = protenixArgs(jsonPath, outDir, options, extra?.options);
-			} else if (engine === "openfold3") {
-				const jsonPath = join(dir, `${id}.json`);
-				writeFileSync(jsonPath, toOpenFold3Json(id, chains, useMsa, msaPaths));
-				cliArgs = openfold3Args(jsonPath, outDir, options, extra?.options);
-			} else if (engine === "esmfold") {
-				const fastaPath = join(dir, `${id}.fasta`);
-				writeFileSync(fastaPath, toEsmFoldFasta(id, chains));
-				cliArgs = esmFoldArgs(fastaPath, outDir, options, extra?.options);
-			} else {
-				const jsonPath = join(dir, `${id}.json`);
-				writeFileSync(jsonPath, toAlphaFold3Json(id, chains, extra?.options?.seed));
-				cliArgs = alphafold3Args(jsonPath, outDir);
-			}
-
-			let log = "";
-			const [program, args] = limitMemory(command, cliArgs, options.memoryLimit);
-			const env =
-				extra?.gpuDevice !== undefined
-					? { ...process.env, CUDA_VISIBLE_DEVICES: extra.gpuDevice }
-					: process.env;
-			const child = spawn(program, args, {
-				stdio: ["ignore", "pipe", "pipe"],
-				detached: true,
-				env,
-			});
-
-			const killDelay = options.abortKillMs ?? ABORT_KILL_MS;
-			let forceKill: ReturnType<typeof setTimeout> | undefined;
-			const kill = () => {
-				try {
-					if (child.pid) process.kill(-child.pid, "SIGTERM");
-				} catch {}
-				if (forceKill || !child.pid) return;
-				const pid = child.pid;
-				forceKill = setTimeout(() => {
-					try {
-						process.kill(-pid, "SIGKILL");
-					} catch {}
-				}, killDelay);
-				forceKill.unref();
-			};
-			if (signal.aborted) kill();
-			signal.addEventListener("abort", kill, { once: true });
-
-			const collect = (chunk: Buffer) => {
-				const text = chunk.toString();
-				log = (log + text).slice(-LOG_TAIL);
-				options.onOutput?.(id, text);
-				if (extra?.onProgress) {
-					const progress = parseBoltzProgress(text);
-					if (progress) extra.onProgress(progress);
+				if (!versionCache.has(command)) {
+					versionCache.set(command, detectCommandVersion(command));
 				}
-			};
-			child.stdout.on("data", collect);
-			child.stderr.on("data", collect);
-
-			let settled = false;
-			const finish = (error?: Error, result?: BoltzRunResult) => {
-				if (settled) return;
-				settled = true;
-				if (forceKill) clearTimeout(forceKill);
-				signal.removeEventListener("abort", kill);
-				rmSync(dir, { recursive: true, force: true });
-				if (error) reject(error);
-				else resolve(result!);
-			};
-
-			child.on("error", (error: NodeJS.ErrnoException) => {
-				if (error.code === "ENOENT") {
-					finish(new Error(missingEngineMessage(engine, command)));
-				} else {
-					finish(error);
-				}
-			});
-			child.on("close", (code, exitSignal) => {
-				if (signal.aborted) return finish(new Error("aborted"));
-				if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
-					const limit = options.memoryLimit ? ` (the RAM limit is ${options.memoryLimit})` : "";
-					return finish(
-						new Error(
-							`${MODEL_LABELS[engine]} was killed, most likely for running out of memory and swap${limit}. Add more swap, try fewer or shorter chains, or change --max-memory.`,
-						),
-					);
-				}
-				try {
-					const models =
-						code === 0
-							? engine === "chai1"
-								? collectChaiOutputs(outDir)
-								: collectEngineOutputs(outDir)
-							: [];
-					if (models.length === 0) {
-						return finish(new Error(`${MODEL_LABELS[engine]} exited with code ${code}. ${outputTail(log)}`.trim()));
-					}
-					if (!versionCache.has(command)) {
-						versionCache.set(command, detectVersion(command));
-					}
-					const version = versionCache.get(command);
-					const top = models[0];
-					finish(undefined, {
-						text: top.text,
-						format: top.format,
-						models,
-						...(top.confidence ? { confidence: top.confidence } : {}),
-						...(version ? { engineVersion: version } : {}),
-						...(engine === "esmfold" && basename(command) === ESMFOLD_HF_BIN
-							? { modelRevision: `${ESMFOLD_HF_MODEL}@${ESMFOLD_HF_REVISION}` }
-							: {}),
-					});
-				} catch (error) {
-					finish(error instanceof Error ? error : new Error(String(error)));
-				}
-			});
+				const version = versionCache.get(command);
+				const top = models[0];
+				return {
+					text: top.text,
+					format: top.format,
+					models,
+					...(top.confidence ? { confidence: top.confidence } : {}),
+					...(version ? { engineVersion: version } : {}),
+					...(engine === "esmfold" && basename(command) === ESMFOLD_HF_BIN
+						? { modelRevision: `${ESMFOLD_HF_MODEL}@${ESMFOLD_HF_REVISION}` }
+						: {}),
+				};
+			},
 		});
 	};
 }

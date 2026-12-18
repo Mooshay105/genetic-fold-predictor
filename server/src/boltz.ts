@@ -142,7 +142,7 @@ export function findModel(dir: string): string | undefined {
 /**
  * Finds all ranked model files (`_model_<idx>.cif` or `.pdb`) Boltz wrote under `dir`, sorted by rank.
  */
-export function findModels(dir: string): { index: number; path: string; format: "cif" | "pdb"; parentDir: string; stem: string }[] {
+function findModels(dir: string): { index: number; path: string; format: "cif" | "pdb"; parentDir: string; stem: string }[] {
 	if (!existsSync(dir)) return [];
 	const found: { index: number; path: string; format: "cif" | "pdb"; parentDir: string; stem: string }[] = [];
 	for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
@@ -167,7 +167,6 @@ export function collectBoltzOutputs(outDir: string): StructureModel[] {
 	const modelFiles = findModels(outDir);
 	if (modelFiles.length === 0) return [];
 
-	// Check for affinity JSON in the same prediction directory
 	let affinityRaw: Record<string, unknown> | undefined;
 	const predDir = modelFiles[0].parentDir;
 	try {
@@ -190,7 +189,6 @@ export function collectBoltzOutputs(outDir: string): StructureModel[] {
 			} catch {}
 		}
 
-		// Read PAE matrix from pae_<stem>_model_<idx>.npz when present
 		const paePath = join(item.parentDir, `pae_${item.stem}_model_${item.index}.npz`);
 		let pae: number[][] | undefined;
 		let paeSize: number | undefined;
@@ -306,9 +304,11 @@ export function canLimitMemory(run: (command: string, args: string[]) => number 
 }
 
 /**
- * Probes `boltz --version` once to record provenance, returning undefined if unavailable.
+ * Probes `<command> --version` once to record provenance, returning undefined if unavailable.
+ * @param command Executable path or name.
+ * @returns First line of version output, or undefined.
  */
-export function detectBoltzVersion(command: string): string | undefined {
+export function detectCommandVersion(command: string): string | undefined {
 	try {
 		const res = spawnSync(command, ["--version"], { encoding: "utf8", timeout: 5000 });
 		if (res.status !== 0) return undefined;
@@ -317,6 +317,134 @@ export function detectBoltzVersion(command: string): string | undefined {
 	} catch {
 		return undefined;
 	}
+}
+
+/**
+ * Writes any user-supplied protein MSA files into a job's work directory.
+ * @param dir Job work directory.
+ * @param chains Job chains.
+ * @returns Map of chain ID to written MSA file path.
+ */
+export function writeCustomMsas(dir: string, chains: readonly JobChain[]): Record<string, string> {
+	const msaPaths: Record<string, string> = {};
+	for (const chain of chains) {
+		if (chain.type === "protein" && chain.customMsa) {
+			const msaFile = join(dir, `msa_${chain.id}.${chain.customMsa.format}`);
+			writeFileSync(msaFile, chain.customMsa.content);
+			msaPaths[chain.id] = msaFile;
+		}
+	}
+	return msaPaths;
+}
+
+/** Options for `runEngineProcess`. */
+export type EngineProcessOptions = {
+	/** Job identifier for output callbacks. */
+	id: string;
+	/** Display label for error messages (e.g. "Boltz", "Chai-1"). */
+	label: string;
+	/** Engine executable. */
+	command: string;
+	/** Engine CLI arguments. */
+	cliArgs: string[];
+	/** Temporary job directory cleaned up when the process finishes. */
+	dir: string;
+	/** Abort signal cancelling the job. */
+	signal: AbortSignal;
+	/** Optional RAM limit passed to `limitMemory`. */
+	memoryLimit?: string;
+	/** Optional GPU device ID for `CUDA_VISIBLE_DEVICES`. */
+	gpuDevice?: string;
+	/** Grace period before SIGKILL after SIGTERM. */
+	abortKillMs?: number;
+	/** Callback for raw stdout/stderr chunks. */
+	onOutput?: (id: string, text: string) => void;
+	/** Callback for parsed progress updates. */
+	onProgress?: (progress: JobProgress) => void;
+	/** Error message when the command is not found (ENOENT). */
+	missingMessage: () => string;
+	/** Builds the final `BoltzRunResult` once the process exits with code 0. */
+	collectResult: (code: number | null, log: string) => BoltzRunResult;
+};
+
+/**
+ * Spawns a folding engine subprocess with memory limiting, abort escalation, log tailing,
+ * OOM detection, and automatic work-directory cleanup.
+ */
+export function runEngineProcess(opts: EngineProcessOptions): Promise<BoltzRunResult> {
+	return new Promise<BoltzRunResult>((resolve, reject) => {
+		let log = "";
+		const [program, args] = limitMemory(opts.command, opts.cliArgs, opts.memoryLimit);
+		const env =
+			opts.gpuDevice !== undefined
+				? { ...process.env, CUDA_VISIBLE_DEVICES: opts.gpuDevice }
+				: process.env;
+		const child = spawn(program, args, {
+			stdio: ["ignore", "pipe", "pipe"],
+			detached: true,
+			env,
+		});
+		const killDelay = opts.abortKillMs ?? ABORT_KILL_MS;
+		let forceKill: ReturnType<typeof setTimeout> | undefined;
+		const kill = () => {
+			try {
+				if (child.pid) process.kill(-child.pid, "SIGTERM");
+			} catch {}
+			if (forceKill || !child.pid) return;
+			const pid = child.pid;
+			forceKill = setTimeout(() => {
+				try {
+					process.kill(-pid, "SIGKILL");
+				} catch {}
+			}, killDelay);
+			forceKill.unref();
+		};
+		if (opts.signal.aborted) kill();
+		opts.signal.addEventListener("abort", kill, { once: true });
+
+		const collect = (chunk: Buffer) => {
+			const text = chunk.toString();
+			log = (log + text).slice(-LOG_TAIL);
+			opts.onOutput?.(opts.id, text);
+			if (opts.onProgress) {
+				const progress = parseBoltzProgress(text);
+				if (progress) opts.onProgress(progress);
+			}
+		};
+		child.stdout.on("data", collect);
+		child.stderr.on("data", collect);
+
+		let settled = false;
+		const finish = (error?: Error, result?: BoltzRunResult) => {
+			if (settled) return;
+			settled = true;
+			if (forceKill) clearTimeout(forceKill);
+			opts.signal.removeEventListener("abort", kill);
+			rmSync(opts.dir, { recursive: true, force: true });
+			if (error) reject(error);
+			else resolve(result!);
+		};
+
+		child.on("error", (error: NodeJS.ErrnoException) => {
+			finish(error.code === "ENOENT" ? new Error(opts.missingMessage()) : error);
+		});
+		child.on("close", (code, exitSignal) => {
+			if (opts.signal.aborted) return finish(new Error("aborted"));
+			if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
+				const limit = opts.memoryLimit ? ` (the RAM limit is ${opts.memoryLimit})` : "";
+				return finish(
+					new Error(
+						`${opts.label} was killed, most likely for running out of memory and swap${limit}. Add more swap, try fewer or shorter chains, or change --max-memory.`,
+					),
+				);
+			}
+			try {
+				finish(undefined, opts.collectResult(code, log));
+			} catch (error) {
+				finish(error instanceof Error ? error : new Error(String(error)));
+			}
+		});
+	});
 }
 
 /**
@@ -383,137 +511,64 @@ export function boltzRunner(options: BoltzOptions): Runner {
 		const boltzModel = extra?.model === "boltz1" ? "boltz1" : "boltz2";
 		const cache = await (options.prepareWeights ?? ensureBoltzWeights)(boltzModel, signal);
 		signal.throwIfAborted();
-		return new Promise<BoltzRunResult>((resolve, reject) => {
-			const dir = join(options.workDir, id);
-			rmSync(dir, { recursive: true, force: true });
-			mkdirSync(dir, { recursive: true });
+		const dir = join(options.workDir, id);
+		rmSync(dir, { recursive: true, force: true });
+		mkdirSync(dir, { recursive: true });
 
-			// Write any custom MSA files into the job work directory
-			const msaPaths: Record<string, string> = {};
-			for (const chain of chains) {
-				if (chain.type === "protein" && chain.customMsa) {
-					const msaFile = join(dir, `msa_${chain.id}.${chain.customMsa.format}`);
-					writeFileSync(msaFile, chain.customMsa.content);
-					msaPaths[chain.id] = msaFile;
+		const msaPaths = writeCustomMsas(dir, chains);
+		const templatePaths: { path: string; chainId?: string }[] = [];
+		(extra?.templates ?? []).forEach((tpl, idx) => {
+			const tplFile = join(dir, `template_${idx}.${tpl.format}`);
+			writeFileSync(tplFile, tpl.text);
+			templatePaths.push({ path: tplFile, ...(tpl.chainId ? { chainId: tpl.chainId } : {}) });
+		});
+
+		const useMsaServer = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
+		const effectiveChains =
+			boltzModel === "boltz1"
+				? chains.map((c) => (c.predictAffinity ? { ...c, predictAffinity: undefined } : c))
+				: chains;
+
+		const yaml = toBoltzYaml(effectiveChains, useMsaServer, {
+			constraints: extra?.constraints,
+			msaPaths,
+			templatePaths,
+		});
+		const input = join(dir, `${id}.yaml`);
+		writeFileSync(input, yaml);
+
+		return runEngineProcess({
+			id,
+			label: "Boltz",
+			command: options.command,
+			cliArgs: [...boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel), "--cache", cache],
+			dir,
+			signal,
+			memoryLimit: options.memoryLimit,
+			gpuDevice: extra?.gpuDevice,
+			abortKillMs: options.abortKillMs,
+			onOutput: options.onOutput,
+			onProgress: extra?.onProgress,
+			missingMessage: () => missingBoltzMessage(options.command),
+			collectResult: (code, log) => {
+				const models = code === 0 ? collectBoltzOutputs(join(dir, "out")) : [];
+				if (models.length === 0) {
+					throw new Error(`Boltz exited with code ${code}. ${outputTail(log)}`.trim());
 				}
-			}
-
-			// Write any structural templates into the job work directory
-			const templatePaths: { path: string; chainId?: string }[] = [];
-			(extra?.templates ?? []).forEach((tpl, idx) => {
-				const tplFile = join(dir, `template_${idx}.${tpl.format}`);
-				writeFileSync(tplFile, tpl.text);
-				templatePaths.push({ path: tplFile, ...(tpl.chainId ? { chainId: tpl.chainId } : {}) });
-			});
-
-			const useMsaServer = wantsMsaServer(extra?.options?.msaMode, options.msaServer);
-
-			const effectiveChains =
-				boltzModel === "boltz1"
-					? chains.map((c) => (c.predictAffinity ? { ...c, predictAffinity: undefined } : c))
-					: chains;
-
-			const yaml = toBoltzYaml(effectiveChains, useMsaServer, {
-				constraints: extra?.constraints,
-				msaPaths,
-				templatePaths,
-			});
-			const input = join(dir, `${id}.yaml`);
-			writeFileSync(input, yaml);
-
-			let log = "";
-			const [program, args] = limitMemory(
-				options.command,
-				[...boltzArgs(input, join(dir, "out"), options, extra?.options, boltzModel), "--cache", cache],
-				options.memoryLimit,
-			);
-			const env = extra?.gpuDevice !== undefined
-				? { ...process.env, CUDA_VISIBLE_DEVICES: extra.gpuDevice }
-				: process.env;
-			const child = spawn(program, args, {
-				stdio: ["ignore", "pipe", "pipe"],
-				detached: true,
-				env,
-			});
-			const killDelay = options.abortKillMs ?? ABORT_KILL_MS;
-			let forceKill: ReturnType<typeof setTimeout> | undefined;
-			const kill = () => {
-				try {
-					if (child.pid) process.kill(-child.pid, "SIGTERM");
-				} catch {}
-				if (forceKill || !child.pid) return;
-				const pid = child.pid;
-				forceKill = setTimeout(() => {
-					try {
-						process.kill(-pid, "SIGKILL");
-					} catch {}
-				}, killDelay);
-				forceKill.unref();
-			};
-			if (signal.aborted) kill();
-			signal.addEventListener("abort", kill, { once: true });
-			const collect = (chunk: Buffer) => {
-				const text = chunk.toString();
-				log = (log + text).slice(-LOG_TAIL);
-				options.onOutput?.(id, text);
-				if (extra?.onProgress) {
-					const progress = parseBoltzProgress(text);
-					if (progress) extra.onProgress(progress);
+				if (cachedVersion === null) {
+					cachedVersion = detectCommandVersion(options.command);
 				}
-			};
-			child.stdout.on("data", collect);
-			child.stderr.on("data", collect);
-
-			let settled = false;
-			const finish = (error?: Error, result?: BoltzRunResult) => {
-				if (settled) return;
-				settled = true;
-				if (forceKill) clearTimeout(forceKill);
-				signal.removeEventListener("abort", kill);
-				rmSync(dir, { recursive: true, force: true });
-				if (error) reject(error);
-				else resolve(result!);
-			};
-
-			child.on("error", (error: NodeJS.ErrnoException) => {
-				if (error.code === "ENOENT") {
-					finish(new Error(missingBoltzMessage(options.command)));
-				} else {
-					finish(error);
-				}
-			});
-			child.on("close", (code, exitSignal) => {
-				if (signal.aborted) return finish(new Error("aborted"));
-				if (exitSignal === "SIGKILL" || exitSignal === "SIGTERM" || code === 137) {
-					const limit = options.memoryLimit ? ` (the RAM limit is ${options.memoryLimit})` : "";
-					return finish(
-						new Error(
-							`Boltz was killed, most likely for running out of memory and swap${limit}. Add more swap, try fewer or shorter chains, or change --max-memory.`,
-						),
-					);
-				}
-				try {
-					const models = code === 0 ? collectBoltzOutputs(join(dir, "out")) : [];
-					if (models.length === 0) {
-						return finish(new Error(`Boltz exited with code ${code}. ${outputTail(log)}`.trim()));
-					}
-					if (cachedVersion === null) {
-						cachedVersion = detectBoltzVersion(options.command);
-					}
-					const top = models[0];
-					finish(undefined, {
-						text: top.text,
-						format: top.format,
-						models,
-						...(top.confidence ? { confidence: top.confidence } : {}),
-						yaml,
-						...(cachedVersion ? { engineVersion: cachedVersion } : {}),
-						...boltzWeightsPins(boltzModel),
-					});
-				} catch (error) {
-					finish(error instanceof Error ? error : new Error(String(error)));
-				}
-			});
+				const top = models[0];
+				return {
+					text: top.text,
+					format: top.format,
+					models,
+					...(top.confidence ? { confidence: top.confidence } : {}),
+					yaml,
+					...(cachedVersion ? { engineVersion: cachedVersion } : {}),
+					...boltzWeightsPins(boltzModel),
+				};
+			},
 		});
 	};
 }

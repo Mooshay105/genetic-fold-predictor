@@ -34,17 +34,31 @@ function install(...args: string[]) {
 	return installWith({}, ...args);
 }
 
-function installWith(env: Record<string, string>, ...args: string[]) {
-	return spawnSync("sh", [SCRIPT, ...args], {
+function installWith(
+	env: Record<string, string>,
+	...args: string[]
+) {
+	return runInstaller({ env }, ...args);
+}
+
+function runInstaller(
+	options: { env?: Record<string, string>; cwd?: string; includeInstallDir?: boolean },
+	...args: string[]
+) {
+	const command = process.platform === "linux" ? "setsid" : "sh";
+	const commandArgs = process.platform === "linux" ? ["-w", "sh", SCRIPT, ...args] : [SCRIPT, ...args];
+	const env: Record<string, string | undefined> = {
+		...process.env,
+		HOME: dir,
+		XDG_CONFIG_HOME: join(dir, "config"),
+		FOLD_SERVER_BASE_URL: `file://${release}`,
+		...(options.includeInstallDir === false ? {} : { FOLD_SERVER_INSTALL_DIR: bin }),
+		...options.env,
+	};
+	return spawnSync(command, commandArgs, {
 		encoding: "utf8",
-		env: {
-			...process.env,
-			HOME: dir,
-			XDG_CONFIG_HOME: join(dir, "config"),
-			FOLD_SERVER_BASE_URL: `file://${release}`,
-			FOLD_SERVER_INSTALL_DIR: bin,
-			...env,
-		},
+		cwd: options.cwd,
+		env,
 	});
 }
 
@@ -108,37 +122,22 @@ test("--service writes a restarting user unit and enables it", () => {
 
 test("resolves a relative install dir to an absolute path and cleans up staging files", () => {
 	publish("#!/bin/sh\necho 0.2.5\n");
-	const result = spawnSync("sh", [SCRIPT, "--dir", "nested/bin"], {
-		cwd: dir,
-		encoding: "utf8",
-		env: {
-			...process.env,
-			HOME: dir,
-			XDG_CONFIG_HOME: join(dir, "config"),
-			FOLD_SERVER_BASE_URL: `file://${release}`,
-		},
-	});
+	const result = runInstaller({ cwd: dir, includeInstallDir: false }, "--dir", "nested/bin");
 	expect(result.status).toBe(0);
 	const expectedDir = join(dir, "nested", "bin");
 	expect(result.stdout).toContain(`Installed fold-server 0.2.5 to ${expectedDir}/fold-server`);
 	expect(readdirSync(expectedDir)).toEqual(["fold-server"]);
 });
 
-test("offers fold-server engines install only on a terminal and never with --no-engines", () => {
+test("skips interactive engine prompts without a terminal and with --no-engines", () => {
 	const logFile = join(dir, "invocations.txt");
 	publish(`#!/bin/sh\nif [ "$1" = "--version" ]; then echo 0.2.5; exit 0; fi\necho "$*" >> "${logFile}"\n`);
-	const hasTerminal = spawnSync("sh", ["-c", "(: </dev/tty) 2>/dev/null"]).status === 0;
 
 	const result = install();
 	expect(result.status).toBe(0);
-	if (hasTerminal) {
-		expect(readFileSync(logFile, "utf8")).toContain("engines install");
-	} else {
-		expect(existsSync(logFile)).toBe(false);
-		expect(result.stdout).toContain("No terminal to ask on");
-	}
+	expect(existsSync(logFile)).toBe(false);
+	expect(result.stdout).toContain("No terminal to ask on");
 
-	if (existsSync(logFile)) rmSync(logFile);
 	expect(install("--no-engines").status).toBe(0);
 	expect(existsSync(logFile)).toBe(false);
 });

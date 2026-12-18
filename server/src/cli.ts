@@ -11,7 +11,7 @@ import { readServerName } from "../../utils/org-servers";
 import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
 import { commecProvider } from "./commec";
 import { ScreeningWorker } from "./screening-worker";
-import { buildResultBundle } from "../../utils/zip";
+import { buildJobArchive } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
 import {
@@ -51,7 +51,7 @@ import {
 	pendingUpdate,
 	toUpdateCheck,
 } from "./update";
-import { AuditLog } from "./audit";
+import { AuditLog, recordScreeningRefusal, toScreeningClearance } from "./audit";
 import packageJson from "../package.json";
 
 /** Version baked in by the release build, or the package version when run from source. */
@@ -160,10 +160,16 @@ function fail(message: string): never {
 	process.exit(1);
 }
 
+function parseIntFlag(raw: string, flag: string, min: number, max: number): number {
+	const value = Number(raw);
+	if (!Number.isSafeInteger(value) || value < min || value > max) {
+		fail(`${flag} must be an integer from ${min} to ${max}`);
+	}
+	return value;
+}
+
 function readPort(value: string, flag: string): number {
-	const port = Number(value);
-	if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`${flag} must be a number from 1 to 65535`);
-	return port;
+	return parseIntFlag(value, flag, 1, 65535);
 }
 
 function bracket(host: string): string {
@@ -237,10 +243,7 @@ if (pairingFlag !== undefined && pairingFlag !== "greedy" && pairingFlag !== "co
 
 function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owner" | "max-queued" | "commec-threads", max: number) {
 	const raw = values[flag];
-	if (raw === undefined) return undefined;
-	const value = Number(raw);
-	if (!Number.isSafeInteger(value) || value < 1 || value > max) fail("--" + flag + " must be an integer from 1 to " + max);
-	return value;
+	return raw === undefined ? undefined : parseIntFlag(raw, `--${flag}`, 1, max);
 }
 
 const screeningPolicy: ScreeningPolicy = values["commec-databases"]
@@ -272,25 +275,10 @@ function openAuditLog(retentionDays?: number): AuditLog {
 async function screenOrFail(chains: Job["chains"], jobId?: string): Promise<NonNullable<Job["screening"]>> {
 	const decision = await screenJob({ kind: "fold", sequences: screeningSequences(chains) }, screeningPolicy);
 	if (!decision.allowed) {
-		try {
-			openAuditLog().record({
-				at: new Date().toISOString(),
-				kind: "fold",
-				outcome: decision.unavailable ? "unavailable" : "refused",
-				provider: decision.provider,
-				requester: "cli",
-				scope: "local",
-				jobId,
-			});
-		} catch {}
+		recordScreeningRefusal(openAuditLog(), decision, { requester: "cli", scope: "local", jobId });
 		fail(decision.reason);
 	}
-	return {
-		provider: decision.provider,
-		...(decision.reference ? { reference: decision.reference } : {}),
-		...(decision.note ? { note: decision.note } : {}),
-		at: new Date().toISOString(),
-	};
+	return toScreeningClearance(decision);
 }
 
 const queueLimits = { retentionDays: limit("retention-days", 36500), maxQueued: limit("max-queued", 1_000_000), maxQueuedPerOwner: limit("max-queued-per-owner", 1_000_000) };
@@ -331,8 +319,7 @@ function resolveWorkers(): { workers: (string | undefined)[]; gpus: string[] } {
 		return { workers: gpus, gpus };
 	}
 	if (values.workers) {
-		const count = Number(values.workers);
-		if (!Number.isInteger(count) || count < 1 || count > 64) fail("--workers must be an integer from 1 to 64");
+		const count = parseIntFlag(values.workers, "--workers", 1, 64);
 		return { workers: Array.from({ length: count }, () => undefined), gpus: [] };
 	}
 	return { workers: [undefined], gpus: [] };
@@ -557,6 +544,16 @@ async function runSubmit() {
 	console.log(`Queued ${job.id}  (${job.chains.length} chains, ${jobResidues(job)} residues)`);
 }
 
+function openPendingJob(usage: string): { id: string; store: JobStore; job: Job } {
+	const id = positionals[1];
+	if (!id) fail(usage);
+	const store = new JobStore(dir, queueLimits);
+	const job = store.get(id);
+	if (!job) fail(`job "${id}" not found`);
+	if (job.status === "done") fail(`job "${id}" is already done`);
+	return { id, store, job };
+}
+
 function runExport() {
 	const id = positionals[1];
 	if (!id) fail("usage: fold-server export <job-id> [out.zip]");
@@ -566,14 +563,10 @@ function runExport() {
 	if (job.status !== "done") fail(`job "${id}" is ${job.status}, not done`);
 	const bundle = store.readBundle(id);
 	if (!bundle) fail(`result for job "${id}" is missing`);
-	const models =
-		bundle.models && bundle.models.length > 0
-			? bundle.models
-			: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
-	const zip = buildResultBundle({ name: job.name, models, yaml: bundle.yaml, provenance: bundle.provenance });
-	const outPath = positionals[2] || `${job.name.replace(/[\\/:*?"<>|\s]+/g, "_") || job.id}.zip`;
+	const { zip, safeName, modelCount } = buildJobArchive(job, bundle);
+	const outPath = positionals[2] || `${safeName}.zip`;
 	writeFileSync(outPath, zip);
-	console.log(`Exported job ${job.id} (${zip.length} bytes, ${models.length} model${models.length === 1 ? "" : "s"})`);
+	console.log(`Exported job ${job.id} (${zip.length} bytes, ${modelCount} model${modelCount === 1 ? "" : "s"})`);
 }
 
 async function start() {
@@ -582,22 +575,23 @@ async function start() {
 	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
 	const log = new LogBuffer();
 	const config = loadConfig(dir);
+	let configDirty = false;
 	if (publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "")) {
 		if (publicUrlFlag) config.publicUrl = publicUrlFlag;
 		else delete config.publicUrl;
-		saveConfig(dir, config);
+		configDirty = true;
 	}
 	const { token, users } = config;
 	if (channelFlag && channelFlag !== config.channel) {
 		config.channel = channelFlag;
-		saveConfig(dir, config);
+		configDirty = true;
 	}
 	const channel = config.channel ?? channelOf(VERSION);
 	const telemetryChange = applyTelemetryFlags(config, values["no-telemetry"], values.telemetry);
 	if (telemetryChange) {
 		if (telemetryChange.telemetry === false) config.telemetry = false;
 		else delete config.telemetry;
-		saveConfig(dir, config);
+		configDirty = true;
 	}
 	const heartbeatKey = process.env.FOLD_SERVER_HEARTBEAT_API_KEY?.trim();
 	delete process.env.FOLD_SERVER_HEARTBEAT_API_KEY;
@@ -606,9 +600,10 @@ async function start() {
 		const withId = withInstallId(config);
 		if (withId?.installId) {
 			config.installId = withId.installId;
-			saveConfig(dir, config);
+			configDirty = true;
 		}
 	}
+	if (configDirty) saveConfig(dir, config);
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const overrides = explicitEngineOverrides();
 	const engineCommands = resolveEngineCommands(dir, overrides);
@@ -921,21 +916,11 @@ if (values.version) {
 } else if (command === "export") {
 	runExport();
 } else if (command === "cancel") {
-	const id = positionals[1];
-	if (!id) fail("usage: fold-server cancel <job-id>");
-	const store = new JobStore(dir, queueLimits);
-	const job = store.get(id);
-	if (!job) fail(`job "${id}" not found`);
-	if (job.status === "done") fail(`job "${id}" is already done`);
+	const { id, store } = openPendingJob("usage: fold-server cancel <job-id>");
 	store.update(id, { status: "cancelled", finishedAt: new Date().toISOString() });
 	console.log(`Cancelled ${id}`);
 } else if (command === "retry") {
-	const id = positionals[1];
-	if (!id) fail("usage: fold-server retry <job-id>");
-	const store = new JobStore(dir, queueLimits);
-	const job = store.get(id);
-	if (!job) fail(`job "${id}" not found`);
-	if (job.status === "done") fail(`job "${id}" is already done`);
+	const { id, store, job } = openPendingJob("usage: fold-server retry <job-id>");
 	if (job.model === "alphafold3") fail(AF3_WARNING);
 	if (job.status !== "queued") checkAdmission(store, job);
 	screenOrFail(job.chains, id)

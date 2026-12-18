@@ -8,6 +8,7 @@ import {
 	LigandFormat,
 	MoleculeType,
 	MsaMode,
+	PredictionInput,
 	PredictionOptions,
 	ResidueModification,
 	RunProvenance,
@@ -413,6 +414,45 @@ export function readChains(value: unknown): { ok: true; chains: JobChain[] } | {
 }
 
 /**
+ * Converts workbench chain inputs into fold-server job chains, omitting default/empty fields.
+ * @param inputs Chains from the workbench or batch dialog.
+ * @returns Normalized job chains ready for submission.
+ */
+export function toJobChains(inputs: readonly PredictionInput[]): JobChain[] {
+	return inputs.map((input) => ({
+		id: input.id,
+		type: input.type,
+		sequence: input.sequence,
+		...(input.copies && input.copies > 1 ? { copies: input.copies } : {}),
+		...(input.cyclic ? { cyclic: true } : {}),
+		...(input.ligandFormat ? { ligandFormat: input.ligandFormat } : {}),
+		...(input.predictAffinity ? { predictAffinity: true } : {}),
+		...(input.modifications && input.modifications.length > 0 ? { modifications: input.modifications } : {}),
+		...(input.customMsa ? { customMsa: input.customMsa } : {}),
+	}));
+}
+
+/**
+ * Validates one numeric option field within an inclusive range.
+ */
+function readOptionNumber(
+	raw: Record<string, unknown>,
+	key: string,
+	min: number,
+	max: number,
+	integer: boolean,
+): { ok: true; value?: number } | { ok: false; message: string } {
+	const value = raw[key];
+	if (value === undefined) return { ok: true };
+	const valid = typeof value === "number" && (integer ? Number.isInteger(value) : Number.isFinite(value)) && value >= min && value <= max;
+	if (!valid) {
+		const maxText = integer ? String(max) : max.toFixed(1);
+		return { ok: false, message: `${key} must be ${integer ? "an integer" : "a number"} from ${min} to ${maxText}` };
+	}
+	return { ok: true, value };
+}
+
+/**
  * Validates optional inference hyperparameters.
  */
 export function readOptions(value: unknown): { ok: true; options?: PredictionOptions } | { ok: false; message: string } {
@@ -423,35 +463,17 @@ export function readOptions(value: unknown): { ok: true; options?: PredictionOpt
 	const raw = value as Record<string, unknown>;
 	const options: PredictionOptions = {};
 
-	if (raw.recyclingSteps !== undefined) {
-		if (typeof raw.recyclingSteps !== "number" || !Number.isInteger(raw.recyclingSteps) || raw.recyclingSteps < 1 || raw.recyclingSteps > 10) {
-			return { ok: false, message: "recyclingSteps must be an integer from 1 to 10" };
-		}
-		options.recyclingSteps = raw.recyclingSteps;
-	}
-	if (raw.samplingSteps !== undefined) {
-		if (typeof raw.samplingSteps !== "number" || !Number.isInteger(raw.samplingSteps) || raw.samplingSteps < 10 || raw.samplingSteps > 500) {
-			return { ok: false, message: "samplingSteps must be an integer from 10 to 500" };
-		}
-		options.samplingSteps = raw.samplingSteps;
-	}
-	if (raw.diffusionSamples !== undefined) {
-		if (typeof raw.diffusionSamples !== "number" || !Number.isInteger(raw.diffusionSamples) || raw.diffusionSamples < 1 || raw.diffusionSamples > 10) {
-			return { ok: false, message: "diffusionSamples must be an integer from 1 to 10" };
-		}
-		options.diffusionSamples = raw.diffusionSamples;
-	}
-	if (raw.stepScale !== undefined) {
-		if (typeof raw.stepScale !== "number" || !Number.isFinite(raw.stepScale) || raw.stepScale < 0.5 || raw.stepScale > 3.0) {
-			return { ok: false, message: "stepScale must be a number from 0.5 to 3.0" };
-		}
-		options.stepScale = raw.stepScale;
-	}
-	if (raw.seed !== undefined) {
-		if (typeof raw.seed !== "number" || !Number.isInteger(raw.seed) || raw.seed < 0 || raw.seed > 2_147_483_647) {
-			return { ok: false, message: "seed must be an integer from 0 to 2147483647" };
-		}
-		options.seed = raw.seed;
+	const numericFields: [keyof Pick<PredictionOptions, "recyclingSteps" | "samplingSteps" | "diffusionSamples" | "stepScale" | "seed">, number, number, boolean][] = [
+		["recyclingSteps", 1, 10, true],
+		["samplingSteps", 10, 500, true],
+		["diffusionSamples", 1, 10, true],
+		["stepScale", 0.5, 3.0, false],
+		["seed", 0, 2_147_483_647, true],
+	];
+	for (const [key, min, max, integer] of numericFields) {
+		const checked = readOptionNumber(raw, key, min, max, integer);
+		if (!checked.ok) return checked;
+		if (checked.value !== undefined) options[key] = checked.value;
 	}
 	if (raw.usePotentials !== undefined) {
 		if (typeof raw.usePotentials !== "boolean") return { ok: false, message: "usePotentials must be a boolean" };

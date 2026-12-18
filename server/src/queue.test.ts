@@ -255,7 +255,7 @@ test("logs and stays idle when store.update throws in wake, including from done.
 });
 
 test("leaves a job queued and tries again later when saving its running status fails", async () => {
-	const store = new JobStore(mkdtempSync(join(tmpdir(), "fold-queue-")));
+	const store = new JobStore(mkdtempSync(join(dir, "retry-")));
 	const pending: unknown[] = [];
 	const runner: Runner = () => new Promise((resolve) => pending.push(resolve));
 	const queue = new JobQueue(store, runner, () => {}, { requiredProvider: testProvider.name, retryMs: 5 });
