@@ -33,10 +33,15 @@ reject jobs and report the outage without logging input or diagnostic payloads.
 
 ## Current verification boundary
 
-The offline staging helper verifies byte counts and SHA-256 digests from staged
-streams before activation. Tests use memory only. No source URLs, executable
-installer, live manifest, or download backend are configured. The manual updater
-accepts the skip flag and reports this limitation without changing policy.
-The eventual backend must isolate its staging directory, enforce available space
-and download bounds, and atomically activate the verified files without executing
-anything during staging.
+The [offline staging backend](../server/src/screener-staging.ts) accepts byte
+streams from a caller. It checks the private directory and available space,
+limits bytes written, verifies staged files and atomically replaces a
+local inventory pointer only after every file passes. Reuse checks the files
+again. Tests use inert fixture strings and temporary directories.
+
+No provider reads this pointer. No source URLs, network downloader, approved
+manifest, unpacker or executable installer are configured. The manual updater
+reports this limitation. The size check covers staged bytes only. Measure
+extraction space separately before any live installation. Use one writer per
+staging root. If interrupted, retry with the same verified manifest. Keep the
+last verified bundle and inspect unused directories before manual cleanup.

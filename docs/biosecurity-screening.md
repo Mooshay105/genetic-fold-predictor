@@ -7,9 +7,12 @@ Follow [the upstream change](https://github.com/ibbis-bio/common-mechanism/pull/
 There is no confirmed ship date. The [latest verified release](https://github.com/ibbis-bio/common-mechanism/releases/tag/v2.1.0)
 does not provide this feature. Documentation and an unreleased branch do not establish support.
 
-Keep all submissions blocked, including short or unsupported inputs. Do not
-substitute guessed DNA. Before enabling predictions, verify the released
-provider with complete, unambiguous results for each input. IBBIS confirmed that
+Keep website submissions paused for every input while the provider remains
+unverified. The server default without a provider also refuses new work.
+A separately configured adapter has a short-DNA exception described below.
+This exception is not a verified screening result or approval to launch.
+Do not substitute guessed DNA. Before enabling predictions, verify the released
+provider and document how every input is handled. IBBIS confirmed that
 per-query JSON and CSV results are intended for this purpose. The exact protein
 cutoff and skipped-input representation in a released version remain UNVERIFIED.
 An explicit refusal returns 403. A missing provider, timeout or incomplete
@@ -35,11 +38,9 @@ Facts from IBBIS (email, 18 December 2026):
   `COMMEC_PROTEIN_SUPPORTED` stays `false`, so protein and RNA jobs are stopped
   as an outage before commec runs.
 - Inputs must be longer than 41 bp of DNA (or the equivalent amino acids).
-  `COMMEC_MIN_DNA` is 42. **Owner decision (18 December 2026):** chains too short
-  for commec to screen (DNA under 42 bases, and very short peptides once protein
-  screening exists) are allowed with a note recorded on `job.screening.note` and
-  shown in Jobs and history. Longer chains in the same job are still screened as
-  usual.
+  The 18 December owner decision allows short DNA with a recorded note in
+  the configured adapter. The note identifies unscreened chains. Review this
+  exception explicitly before launch. No peptide exception is active.
 - Per-query status from the JSON or CSV output is within recommended usage.
 - commec is MIT licensed and free for commercial use; keep its copyright notice.
 
@@ -58,18 +59,13 @@ Operators turn it on with `fold-server --commec-databases <dir>` (and optionally
 `--commec <cmd>` and `--commec-threads <n>`). The website keeps submissions off
 until `NEXT_PUBLIC_SCREENING_AVAILABLE=1` is set in Vercel.
 
-### Drop-in checklist (when a commec release screens protein)
+### Release acceptance
 
-1. Read the release notes and `commec screen --help` for the protein option.
-   Add exactly the documented flag in `commecArgs` (protein and DNA may need
-   separate runs), and set `COMMEC_PROTEIN_SUPPORTED` to `true`.
-2. Run it once on a known-safe protein and DNA set. Save the real
-   `*.output.json` as a test fixture and confirm `parseCommecOutput` reads it.
-3. Verify the released protein minimum length and apply the same allow-with-note
-   rule to short peptides in `commecShortNote` and `commecProvider`.
-4. Install commec and its databases on a test server, start it with
-   `--commec-databases`, and submit a job from beta.
-5. Set `NEXT_PUBLIC_SCREENING_AVAILABLE=1` in Vercel Preview, test, then Production.
+An upstream merge alone does not qualify a provider. Record the official
+release, data permissions, platform evidence and independent review. Verify
+that missing, ambiguous, unsupported or partial results never authorise work.
+Reconcile documented exceptions with the reviewed policy. Keep website
+submissions paused during this review. See the [launch runbook](launch.md).
 
 ### Installer decision pending
 
