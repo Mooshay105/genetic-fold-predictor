@@ -59,6 +59,9 @@ sends a daily heartbeat (install id, version, channel, emergency updates on/off;
 `server/src/telemetry.ts`) to `/api/heartbeat`, which forwards it to PostHog;
 `--no-telemetry` or `FOLD_SERVER_TELEMETRY=0` stops it.
 
+The site connects to personal and organization-run fold-servers only.
+Turso limits authenticated heartbeats independently of server access.
+
 Accounts use Clerk (`@clerk/nextjs`, Core 3: use `<Show>`, not `SignedIn`;
 `proxy.ts` runs `clerkMiddleware`). Users join Clerk organizations; an
 organization's fold servers (URL plus admin token) live in its private

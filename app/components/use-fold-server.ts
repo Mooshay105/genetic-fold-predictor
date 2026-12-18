@@ -1,5 +1,7 @@
 "use client";
 
+import { serverActionResult } from "@/utils/server-action-result";
+
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Job, ServerConnection, parseServerLink } from "@/utils/fold-server-api";
@@ -43,7 +45,7 @@ export function useFoldServer() {
 	const saved = useSyncExternalStore(subscribe, readSaved, () => null);
 	const { isLoaded, isSignedIn, userId, orgId, orgRole } = useAuth();
 	const orgKey = isLoaded && isSignedIn && orgId ? JSON.stringify([userId, orgId, orgRole]) : null;
-	const [org, setOrg] = useState<{ key: string; servers: OrgServer[]; isAdmin: boolean } | null>(null);
+	const [org, setOrg] = useState<{ key: string; servers: OrgServer[] } | null>(null);
 	const [ticket, setTicket] = useState<(TicketConnection & { serverId: string; orgKey: string }) | null>(null);
 	const [snapshot, setSnapshot] = useState<{
 		connection: ServerConnection;
@@ -74,13 +76,14 @@ export function useFoldServer() {
 	useEffect(() => {
 		if (!orgKey) return;
 		let live = true;
-		listOrgServers().then((result) => {
+		serverActionResult(listOrgServers()).then((result) => {
 			if (!live) return;
-			if (!result.ok) {
-				setStatus(result.message);
+			if (!result.ok || result.value.orgId !== orgId) {
+				setOrg(null);
+				setStatus(result.ok ? "Organization changed. Refresh the page." : result.message);
 				return;
 			}
-			setOrg({ key: orgKey, servers: result.value.servers, isAdmin: result.value.isAdmin });
+			setOrg({ key: orgKey, servers: result.value.servers });
 			const current = readSaved();
 			const first = result.value.servers[0];
 			const missing = current && "serverId" in current && !result.value.servers.some((server) => server.id === current.serverId);
@@ -90,7 +93,7 @@ export function useFoldServer() {
 		return () => {
 			live = false;
 		};
-	}, [orgKey]);
+	}, [orgKey, orgId]);
 
 	useEffect(() => {
 		if (!orgServerId || !orgKey) return;
@@ -192,13 +195,9 @@ export function useFoldServer() {
 		connect,
 		disconnect,
 		refresh,
-		signedIn: isLoaded && !!isSignedIn,
 		orgServerId,
 		orgServers,
 		orgServer,
 		selectOrgServer,
 	};
 }
-
-/** Everything the views get from {@link useFoldServer}. */
-export type FoldServer = ReturnType<typeof useFoldServer>;

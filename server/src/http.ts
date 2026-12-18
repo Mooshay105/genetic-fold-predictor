@@ -13,11 +13,12 @@ import {
 	serverMsaProblem,
 } from "../../utils/fold-server-api";
 import { ScreeningPolicy, refusalStatus, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
-import { AuditLog } from "./audit";
+import { AuditLog, recordScreeningRefusal, toScreeningClearance } from "./audit";
 import { AF3_WARNING, LocalEngine, MODEL_LABELS, engineInstallHint, validateChainsForModel } from "../../utils/models";
-import { buildResultBundle } from "../../utils/zip";
+import { buildJobArchive } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
 import { errorText } from "./log";
+import { PREDICTIONS_PAUSED } from "./prediction-control";
 import { JobQueue } from "./queue";
 import { AdminOptions } from "./status";
 import { JobPatch, JobStore } from "./store";
@@ -51,6 +52,8 @@ export type HandlerOptions = {
 	version: string;
 	/** Configured MSA privacy posture reported by `/api/info`. */
 	msaMode?: ServerMsaMode;
+	/** Host of the configured alignment service, shown to users before they opt in. */
+	msaHost?: string;
 	/** Configured GPU device IDs reported by `/api/info`. */
 	gpus?: string[];
 	/** Installed local prediction engines reported by `/api/info`. */
@@ -59,8 +62,12 @@ export type HandlerOptions = {
 	admin?: AdminOptions;
 	/** Biosecurity screening run before a job is queued or requeued. Without it every job is refused. */
 	screening?: ScreeningPolicy;
+	screeningInputs?: ServerInfo["screeningInputs"];
+	checkPredictions?: () => Promise<boolean>;
 	/** Log of refused jobs (metadata only), shown and toggled through the admin API. */
 	audit?: AuditLog;
+	/** Background screener woken when a job enters the `screening` status. */
+	screener?: { wake(): void };
 };
 
 class HttpError extends Error {
@@ -95,10 +102,11 @@ function json(status: number, body: unknown): Response {
  * @returns A function from request to response.
  */
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
-	const { store, queue, token, users, origins, version, msaMode, gpus, engines, admin } = options;
+	const { store, queue, token, users, origins, version, msaMode, msaHost, gpus, engines, admin } = options;
 
 	const instanceId = randomUUID();
 	const consumed = new Map<string, number>();
+	const background = options.screening?.background === true && !!options.screening.provider;
 
 	function admit(
 		identity: TokenIdentity & { ok: true },
@@ -139,26 +147,25 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 		}
 	}
 
+	function unwrap<T extends { ok: true }>(result: T | { ok: false; message: string }): T {
+		if (!result.ok) throw new HttpError(400, result.message);
+		return result;
+	}
+
 	async function screen(chains: Job["chains"], identity: TokenIdentity & { ok: true }, jobId?: string): Promise<NonNullable<Job["screening"]>> {
 		const decision = await screenJob(
 			{ kind: "fold", sequences: screeningSequences(chains), ...(identity.owner ? { requester: identity.owner } : {}) },
 			options.screening ?? {},
 		);
 		if (!decision.allowed) {
-			try {
-				options.audit?.record({
-					at: new Date().toISOString(),
-					kind: "fold",
-					outcome: decision.unavailable ? "unavailable" : "refused",
-					provider: decision.provider,
-					requester: identity.owner ?? identity.user,
-					scope: identity.ticket ? `clerk:${identity.ticket.org}` : "local",
-					jobId,
-				});
-			} catch {}
+			recordScreeningRefusal(options.audit, decision, {
+				requester: identity.owner ?? identity.user,
+				scope: identity.ticket ? `clerk:${identity.ticket.org}` : "local",
+				jobId,
+			});
 			throw new HttpError(refusalStatus(decision), decision.reason);
 		}
-		return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
+		return toScreeningClearance(decision);
 	}
 
 	function checkMsa(model: LocalEngine, options: Job["options"]) {
@@ -214,12 +221,14 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				instanceId,
 				allowAlphaFold3: identity.ticket?.commercial === false,
 				screening: screeningMode(options.screening ?? {}),
+				screeningInputs: options.screeningInputs,
 				retentionDays: store.retentionDays,
 				maxQueued: store.maxQueued,
 				maxQueuedPerOwner: store.maxQueuedPerOwner,
 				maxJobMinutes: queue.maxJobMinutes,
 				...(gpus && gpus.length > 0 ? { gpus } : {}),
 				...(msaMode ? { msaMode } : {}),
+				...(msaMode === "local" && msaHost ? { msaHost } : {}),
 				...(identity.owner ? { user: identity.user } : {}),
 				role: identity.role,
 			};
@@ -237,47 +246,49 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			return job;
 		}
 
+		const submission = path.length === 1 && method === "POST";
+		const edit = path.length === 2 && method === "PATCH";
+		const retry = path.length === 3 && path[2] === "retry" && method === "POST";
+		if ((submission || edit || retry) && options.checkPredictions && !(await options.checkPredictions())) {
+			throw new HttpError(503, PREDICTIONS_PAUSED);
+		}
 		if (path.length === 1 && method === "GET") return json(200, { jobs: store.list().filter(canAccess) });
-		if (path.length === 1 && method === "POST") {
+		if (submission) {
 			const body = await readBody(request);
 			const name = readName(body.name);
 			if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
-			const chains = readChains(body.chains);
-			if (!chains.ok) throw new HttpError(400, chains.message);
-			const jobModel = readModel(body.model);
-			if (!jobModel.ok) throw new HttpError(400, jobModel.message);
-			const modelProblem = validateChainsForModel(jobModel.model ?? "boltz2", chains.chains);
+			const { chains } = unwrap(readChains(body.chains));
+			const { model: jobModel } = unwrap(readModel(body.model));
+			const modelProblem = validateChainsForModel(jobModel ?? "boltz2", chains);
 			if (modelProblem) throw new HttpError(400, modelProblem);
-			requireEngine(jobModel.model ?? "boltz2");
-			const jobOptions = readOptions(body.options);
-			if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
-			checkMsa(jobModel.model ?? "boltz2", jobOptions.options);
-			const constraints = readConstraints(body.constraints);
-			if (!constraints.ok) throw new HttpError(400, constraints.message);
-			const templates = readTemplates(body.templates);
-			if (!templates.ok) throw new HttpError(400, templates.message);
+			requireEngine(jobModel ?? "boltz2");
+			const { options: jobOptions } = unwrap(readOptions(body.options));
+			checkMsa(jobModel ?? "boltz2", jobOptions);
+			const { constraints } = unwrap(readConstraints(body.constraints));
+			const { templates } = unwrap(readTemplates(body.templates));
 
 			const ownership = identity.owner
 				? { owner: identity.owner, ownerScope, ...(identity.ticket ? { ownerName: identity.ticket.name } : {}) }
 				: {};
-			const screening = await screen(chains.chains, identity);
-			admit(identity, ownership, jobModel.model ?? "boltz2");
-			const job = store.create(name, chains.chains, {
-				screening,
-				...(jobModel.model ? { model: jobModel.model } : {}),
-				options: jobOptions.options,
-				constraints: constraints.constraints,
-				templates: templates.templates,
+			const screening = background ? undefined : await screen(chains, identity);
+			admit(identity, ownership, jobModel ?? "boltz2");
+			const job = store.create(name, chains, {
+				...(screening ? { screening } : { status: "screening" as const }),
+				...(jobModel ? { model: jobModel } : {}),
+				options: jobOptions,
+				constraints,
+				templates,
 				...ownership,
-				...(jobModel.model === "alphafold3" ? { af3Approval: ownerScope } : {}),
+				...(jobModel === "alphafold3" ? { af3Approval: ownerScope } : {}),
 			});
 			queue.wake();
+			options.screener?.wake();
 			return json(201, findJob(job.id));
 		}
 
 		const id = path[1];
 		if (path.length === 2 && method === "GET") return json(200, findJob(id));
-		if (path.length === 2 && method === "PATCH") {
+		if (edit) {
 			findJob(id);
 			const body = await readBody(request);
 			const patch: JobPatch = {};
@@ -286,31 +297,11 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
 				patch.name = name;
 			}
-			if (body.chains !== undefined) {
-				const chains = readChains(body.chains);
-				if (!chains.ok) throw new HttpError(400, chains.message);
-				patch.chains = chains.chains;
-			}
-			if (body.model !== undefined) {
-				const jobModel = readModel(body.model);
-				if (!jobModel.ok) throw new HttpError(400, jobModel.message);
-				patch.model = jobModel.model;
-			}
-			if (body.options !== undefined) {
-				const jobOptions = readOptions(body.options);
-				if (!jobOptions.ok) throw new HttpError(400, jobOptions.message);
-				patch.options = jobOptions.options;
-			}
-			if (body.constraints !== undefined) {
-				const constraints = readConstraints(body.constraints);
-				if (!constraints.ok) throw new HttpError(400, constraints.message);
-				patch.constraints = constraints.constraints;
-			}
-			if (body.templates !== undefined) {
-				const templates = readTemplates(body.templates);
-				if (!templates.ok) throw new HttpError(400, templates.message);
-				patch.templates = templates.templates;
-			}
+			if (body.chains !== undefined) patch.chains = unwrap(readChains(body.chains)).chains;
+			if (body.model !== undefined) patch.model = unwrap(readModel(body.model)).model;
+			if (body.options !== undefined) patch.options = unwrap(readOptions(body.options)).options;
+			if (body.constraints !== undefined) patch.constraints = unwrap(readConstraints(body.constraints)).constraints;
+			if (body.templates !== undefined) patch.templates = unwrap(readTemplates(body.templates)).templates;
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			const nextModel = patch.model ?? job.model ?? "boltz2";
@@ -325,11 +316,14 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				patch.options !== undefined ||
 				patch.constraints !== undefined ||
 				patch.templates !== undefined;
-			const requeue = job.status !== "queued" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
-			if (patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening)) {
+			const requeue = job.status !== "queued" && job.status !== "screening" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
+			const rescreen = inputsChanged || requeue || (job.status === "queued" && !job.screening);
+			if (rescreen && background) patch.screening = undefined;
+			else if (rescreen) {
 				patch.screening = await screen(nextChains, identity, job.id);
 				checkScreenedJob(job);
 			}
+			const nextStatus = rescreen && background ? "screening" : "queued";
 			admit(identity, job, nextModel, !requeue);
 			patch.af3Approval = nextModel === "alphafold3" ? job.ownerScope : undefined;
 			if (requeue) {
@@ -341,7 +335,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 					if (current.status === "done") throw new HttpError(409, "this job has already been predicted");
 					store.update(id, {
 						...patch,
-						status: "queued",
+						status: nextStatus,
 						startedAt: undefined,
 						finishedAt: undefined,
 						error: undefined,
@@ -351,9 +345,10 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 					store.releaseRequeue(id);
 				}
 			} else {
-				store.update(id, patch);
+				store.update(id, rescreen ? { ...patch, status: nextStatus } : patch);
 			}
 			queue.wake();
+			options.screener?.wake();
 			return json(200, findJob(id));
 		}
 		if (path.length === 2 && method === "DELETE") {
@@ -377,25 +372,26 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			queue.wake();
 			return json(200, findJob(id));
 		}
-		if (path.length === 3 && path[2] === "retry" && method === "POST") {
+		if (retry) {
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
-			if (job.status === "running" || job.status === "queued") return json(200, job);
+			if (job.status === "running" || job.status === "queued" || job.status === "screening") return json(200, job);
 			if (queue.isRunning(id)) throw new HttpError(409, "the previous attempt is stopping");
 			checkMsa(job.model ?? "boltz2", job.options);
-			const screening = await screen(job.chains, identity, job.id);
-			checkScreenedJob(job);
+			const screening = background ? undefined : await screen(job.chains, identity, job.id);
+			if (!background) checkScreenedJob(job);
 			admit(identity, job, job.model ?? "boltz2");
 			store.update(id, {
 				screening,
 				af3Approval: job.model === "alphafold3" ? job.ownerScope : undefined,
-				status: "queued",
+				status: background ? "screening" : "queued",
 				startedAt: undefined,
 				finishedAt: undefined,
 				error: undefined,
 				progress: undefined,
 			});
 			queue.wake();
+			options.screener?.wake();
 			return json(200, findJob(id));
 		}
 		if (path.length === 3 && path[2] === "structure" && method === "GET") {
@@ -408,24 +404,12 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			const job = findJob(id);
 			const bundle = job.status === "done" ? store.readBundle(id) : undefined;
 			if (bundle === undefined) throw new HttpError(409, "this job has not been predicted yet");
-			const models =
-				bundle.models && bundle.models.length > 0
-					? bundle.models
-					: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
-			const zipBytes = buildResultBundle({
-				name: job.name,
-				models,
-				yaml: bundle.yaml,
-				provenance: bundle.provenance,
-			});
-			const safe = job.name.trim().replace(/[\\/:*?"<>|\s]+/g, "_") || job.id;
-			const copy = new Uint8Array(zipBytes.byteLength);
-			copy.set(zipBytes);
-			return new Response(copy, {
+			const { zip, safeName } = buildJobArchive(job, bundle);
+			return new Response(new Uint8Array(zip), {
 				status: 200,
 				headers: {
 					"Content-Type": "application/zip",
-					"Content-Disposition": `attachment; filename="${safe}.zip"`,
+					"Content-Disposition": `attachment; filename="${safeName}.zip"`,
 				},
 			});
 		}

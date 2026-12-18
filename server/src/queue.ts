@@ -77,19 +77,14 @@ export class JobQueue {
 		private readonly log: (message: string) => void = () => {},
 		retryOrOptions: number | JobQueueOptions = START_RETRY_MS,
 	) {
-		this.maxJobMinutes = typeof retryOrOptions === "number" ? 120 : retryOrOptions.maxJobMinutes ?? 120;
-		this.serverVersion = typeof retryOrOptions === "number" ? undefined : retryOrOptions.serverVersion;
-		this.enginePackages = typeof retryOrOptions === "number" ? {} : retryOrOptions.enginePackages ?? {};
-		this.requiredProvider = typeof retryOrOptions === "number" ? undefined : retryOrOptions.requiredProvider;
-		if (typeof retryOrOptions === "number") {
-			this.retryMs = retryOrOptions;
-			this.workers = [undefined];
-			this.defaultMsaServer = false;
-		} else {
-			this.retryMs = retryOrOptions.retryMs ?? START_RETRY_MS;
-			this.workers = retryOrOptions.workers && retryOrOptions.workers.length > 0 ? retryOrOptions.workers : [undefined];
-			this.defaultMsaServer = retryOrOptions.defaultMsaServer ?? false;
-		}
+		const opts: JobQueueOptions = typeof retryOrOptions === "number" ? { retryMs: retryOrOptions } : retryOrOptions;
+		this.maxJobMinutes = opts.maxJobMinutes ?? 120;
+		this.serverVersion = opts.serverVersion;
+		this.enginePackages = opts.enginePackages ?? {};
+		this.requiredProvider = opts.requiredProvider;
+		this.retryMs = opts.retryMs ?? START_RETRY_MS;
+		this.workers = opts.workers && opts.workers.length > 0 ? opts.workers : [undefined];
+		this.defaultMsaServer = opts.defaultMsaServer ?? false;
 	}
 
 	/** Number of concurrent worker slots configured. */

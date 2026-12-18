@@ -9,11 +9,14 @@
 		"typecheck": "next typegen && tsc --noEmit",
 		"lint": "eslint",
 		"test": "bun test",
+		"test:screening": "bun test server/src/commec-report.test.ts server/src/commec.test.ts server/src/screening-worker.test.ts server/src/screener-staging.test.ts server/src/screener-update.test.ts server/src/prediction-control.test.ts server/src/queue.test.ts server/src/server.test.ts utils/biosecurity.test.ts utils/prediction-control.test.ts utils/fold-server-api.test.ts utils/fold-server-client.test.ts",
 		"test:coverage": "bun test --coverage"
 	},
 	"dependencies": {
 		"@clerk/nextjs": "^7.10.11",
+		"@libsql/client": "^0.18.0",
 		"@vercel/flags-core": "1.12.2",
+		"drizzle-orm": "^0.45.4",
 		"next": "16.3.0",
 		"posthog-js": "^1.456.4",
 		"react": "19.2.8",

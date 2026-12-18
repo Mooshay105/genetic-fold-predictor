@@ -6,9 +6,21 @@ import { CrossIcon } from "./icons";
 import { button, dialogClass } from "./ui";
 import { useModal } from "./use-modal";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
-import { describeJob, jobResidues } from "@/utils/fold-server-api";
+import { describeJob, jobResidues, screeningInputProblem, type Job } from "@/utils/fold-server-api";
 
-export function JobsDialog({ p }: { p: Predictor }) {
+function RetryJob({ p, job, disabled }: { p: Predictor; job: Job; disabled: boolean }) {
+	const problem = screeningInputProblem(p.server.info?.screeningInputs, job.chains);
+	return (
+		<>
+			<button onClick={() => p.retryServerJob(job)} disabled={disabled || !!problem} className={button}>
+				Retry
+			</button>
+			{problem && <span className="text-xs text-amber-300">{problem}</span>}
+		</>
+	);
+}
+
+export function JobsDialog({ p, canSubmit, screeningNotice }: { p: Predictor; canSubmit: boolean; screeningNotice: React.ReactNode }) {
 	const [deleteError, setDeleteError] = useState(false);
 	if (!p.serverOpen && deleteError) setDeleteError(false);
 	const [tab, setTab] = useState<"server" | "history">("server");
@@ -58,11 +70,11 @@ export function JobsDialog({ p }: { p: Predictor }) {
 
 				{p.serverOpen && tab === "server" && (
 					<>
+						{server.connection && screeningNotice}
 						{server.connection === null ? (
 							<div className="flex flex-col gap-3 py-6 items-center text-center">
 								<p className="text-secondary-font-color max-w-md">
-									No fold-server is connected. Every prediction runs on a fold-server, on a computer you or your organization
-									control.
+									Connect a server to view its results, or choose Earlier runs to see results saved in this browser.
 								</p>
 								<button type="button" className={button} onClick={() => openSettings("fold-servers")}>
 									Connect one in Settings
@@ -79,7 +91,7 @@ export function JobsDialog({ p }: { p: Predictor }) {
 								<button onClick={() => server.refresh()} disabled={busy} className={button}>
 									Refresh
 								</button>
-								<button onClick={p.queueCurrent} disabled={busy || p.inputs.length === 0} className={button}>
+								<button onClick={p.queueCurrent} disabled={!canSubmit || !!p.screeningProblem || busy || p.inputs.length === 0} className={button}>
 									Queue chains
 								</button>
 								{server.jobs.length > 0 && (
@@ -137,18 +149,16 @@ export function JobsDialog({ p }: { p: Predictor }) {
 													Open
 												</button>
 											)}
-											{server.info?.supportsCancelAndRetry && (job.status === "queued" || job.status === "running") && (
+											{server.info?.supportsCancelAndRetry && (job.status === "screening" || job.status === "queued" || job.status === "running") && (
 												<button onClick={() => p.cancelServerJob(job)} disabled={busy} className={button}>
 													Cancel
 												</button>
 											)}
 											{server.info?.supportsCancelAndRetry && (job.status === "failed" || job.status === "cancelled") && (
-												<button onClick={() => p.retryServerJob(job)} disabled={busy} className={button}>
-													Retry
-												</button>
+												<RetryJob p={p} job={job} disabled={!canSubmit || busy} />
 											)}
 											{job.status !== "done" && job.status !== "running" && (
-												<button onClick={() => p.editJob(job)} disabled={busy} className={button}>
+												<button onClick={() => p.editJob(job)} disabled={!canSubmit || busy} className={button}>
 													Edit
 												</button>
 											)}
@@ -156,6 +166,11 @@ export function JobsDialog({ p }: { p: Predictor }) {
 												Delete
 											</button>
 										</div>
+										{job.screening?.note && (
+											<p className="text-xs text-secondary-font-color [overflow-wrap:anywhere]">
+												{job.screening.note}
+											</p>
+										)}
 										{job.error && (
 											<p className="text-xs text-red-400 max-h-24 overflow-y-auto [overflow-wrap:anywhere]">
 												{job.error}

@@ -1,32 +1,22 @@
+import { createClient } from "@libsql/client";
+import { drizzle } from "drizzle-orm/libsql";
 import { afterEach, beforeEach, expect, mock, spyOn, test } from "bun:test";
+import * as control from "./prediction-control";
 import * as screening from "./biosecurity";
+import { clerkMockState, createClerkServerMock, resetClerkMock } from "./clerk-test-mock";
 import { ORG_SERVERS_KEY, StoredServer } from "./org-servers";
 import { verifyTicket } from "./server-ticket";
 
-type Session = { userId: string | null; orgId?: string | null; orgRole?: string | null };
-
-let session: Session;
-let metadata: Record<string, unknown>;
-let writes: { orgId: string; privateMetadata: Record<string, unknown> }[];
-let failing: boolean;
+let storageDown = false;
 const realConsoleError = console.error;
 
-mock.module("@clerk/nextjs/server", () => ({
-	auth: async () => session,
-	currentUser: async () => ({ fullName: "Ada Lovelace", username: null, primaryEmailAddress: null }),
-	clerkClient: async () => ({
-		organizations: {
-			getOrganization: async ({ organizationId }: { organizationId: string }) => {
-				if (failing) throw new Error("clerk down");
-				return { id: organizationId, privateMetadata: metadata };
-			},
-			updateOrganizationMetadata: async (orgId: string, params: { privateMetadata: Record<string, unknown> }) => {
-				writes.push({ orgId, privateMetadata: params.privateMetadata });
-				metadata = { ...metadata, ...params.privateMetadata };
-			},
-		},
-	}),
-}));
+const db = drizzle(createClient({ url: "file::memory:" }));
+mock.module("./quota-db", () => ({ quotaDatabase: () => {
+	if (storageDown) throw new Error("database unavailable");
+	return db;
+} }));
+
+mock.module("@clerk/nextjs/server", () => createClerkServerMock());
 
 const { authorizeJob, addOrgServer, getServerTicket, listOrgServers, removeOrgServer } = await import("./org-server-actions");
 
@@ -41,10 +31,11 @@ const stored: StoredServer = {
 };
 
 beforeEach(() => {
-	session = { userId: "user_1", orgId: "org_1", orgRole: "org:member" };
-	metadata = { other: true, [ORG_SERVERS_KEY]: [stored] };
-	writes = [];
-	failing = false;
+	spyOn(control, "predictionsEnabled").mockResolvedValue(true);
+	resetClerkMock({
+		session: { userId: "user_1", orgId: "org_1", orgRole: "org:member" },
+		metadata: { other: true, [ORG_SERVERS_KEY]: [stored] },
+	});
 	console.error = () => {};
 });
 
@@ -68,9 +59,9 @@ test("lists the organization's servers without their tokens", async () => {
 });
 
 test("rejects guests and lists nothing for signed-in users without an organization", async () => {
-	session = { userId: null };
+	clerkMockState.session = { userId: null };
 	expect(await listOrgServers()).toMatchObject({ ok: false, status: 401 });
-	session = { userId: "user_1", orgId: null };
+	clerkMockState.session = { userId: "user_1", orgId: null };
 	expect(await listOrgServers()).toEqual({ ok: true, value: { signedIn: true, orgId: null, isAdmin: false, servers: [] } });
 });
 
@@ -84,7 +75,7 @@ test("signs member and admin tickets with the server's token", async () => {
 	expect(member.value.expiresAt).toBeLessThanOrEqual(Date.now() + 300_000);
 	expect(verifyTicket(TOKEN, member.value.connection.token, member.value.expiresAt)).toBeNull();
 
-	session.orgRole = "org:admin";
+	clerkMockState.session.orgRole = "org:admin";
 	const admin = await getServerTicket("s1");
 	if (!admin.ok) throw new Error(admin.message);
 	expect(verifyTicket(TOKEN, admin.value.connection.token)?.role).toBe("admin");
@@ -93,28 +84,28 @@ test("signs member and admin tickets with the server's token", async () => {
 
 test("refuses tickets without a session, organization or matching server", async () => {
 	expect((await getServerTicket("nope")).ok).toBe(false);
-	session = { userId: "user_1", orgId: null };
+	clerkMockState.session = { userId: "user_1", orgId: null };
 	expect((await getServerTicket("s1")).ok).toBe(false);
-	session = { userId: null };
+	clerkMockState.session = { userId: null };
 	expect((await getServerTicket("s1")).ok).toBe(false);
-	session = { userId: "user_1", orgId: "org_1" };
-	failing = true;
+	clerkMockState.session = { userId: "user_1", orgId: "org_1" };
+	clerkMockState.failing = true;
 	expect(await getServerTicket("s1")).toEqual({ ok: false, message: "Could not reach the account service. Try again in a moment." });
 });
 
 test("only admins add and remove servers, keeping other metadata", async () => {
 	expect((await addOrgServer("New", "https://new.example.ts.net/#token=abcdefghijklmnop")).ok).toBe(false);
 	expect((await removeOrgServer("s1")).ok).toBe(false);
-	expect(writes).toEqual([]);
+	expect(clerkMockState.writes).toEqual([]);
 
-	session.orgRole = "org:admin";
+	clerkMockState.session.orgRole = "org:admin";
 	const added = await addOrgServer(" New ", "https://new.example.ts.net/#token=abcdefghijklmnop");
 	if (!added.ok) throw new Error(added.message);
 	expect(added.value.map((server) => server.name)).toEqual(["Lab iMac", "New"]);
 	expect(added.value[1].addedBy).toBe("Ada Lovelace");
 	expect(JSON.stringify(added.value)).not.toContain("abcdefghijklmnop");
-	expect(metadata.other).toBe(true);
-	expect(Object.keys(writes[0].privateMetadata)).toEqual([ORG_SERVERS_KEY]);
+	expect(clerkMockState.metadata.other).toBe(true);
+	expect(Object.keys(clerkMockState.writes[0].privateMetadata)).toEqual([ORG_SERVERS_KEY]);
 
 	const replaced = await addOrgServer("iMac again", `${stored.url}/#token=fresh-token-0123456789`);
 	if (!replaced.ok) throw new Error(replaced.message);
@@ -125,22 +116,22 @@ test("only admins add and remove servers, keeping other metadata", async () => {
 });
 
 test("checks the name, link and server limit before saving", async () => {
-	session.orgRole = "org:admin";
+	clerkMockState.session.orgRole = "org:admin";
 	expect(await addOrgServer(" ", "https://x.example/#token=abc")).toMatchObject({ ok: false });
 	expect(await addOrgServer("x", "not a link")).toEqual({ ok: false, message: "That is not a valid link." });
-	metadata = {
+	clerkMockState.metadata = {
 		[ORG_SERVERS_KEY]: Array.from({ length: 20 }, (_, i) => ({ ...stored, id: `s${i}`, url: `https://s${i}.example` })),
 	};
 	expect(await addOrgServer("one more", "https://more.example/#token=abcdefghijklmnop")).toEqual({
 		ok: false,
 		message: "An organization can have at most 20 fold servers.",
 	});
-	expect(writes).toEqual([]);
+	expect(clerkMockState.writes).toEqual([]);
 });
 
 test("refuses all site job permits without screening while retaining read access", async () => {
 	for (const role of ["org:member", "org:admin"]) {
-		session.orgRole = role;
+		clerkMockState.session.orgRole = role;
 		for (const job of [authorizeJob(), authorizeJob("s1"), authorizeJob("s1", crypto.randomUUID())]) {
 			expect(await job).toEqual({ ok: false, status: 503, message: screening.SCREENING_PAUSED });
 		}
@@ -162,7 +153,7 @@ test("authorizes personal and organization attempts without exposing server cred
 });
 
 test("guests cannot use actions or API routes", async () => {
-	session = { userId: null };
+	clerkMockState.session = { userId: null };
 	const { GET } = await import("../app/api/version/route");
 	const { POST } = await import("../app/api/heartbeat/route");
 	const { runProteinMpnn, runRfdiffusion, runRfd4Proteina } = await import("./design-actions");
@@ -175,20 +166,29 @@ test("guests cannot use actions or API routes", async () => {
 	])) expect(result).toMatchObject({ ok: false, status: 401 });
 });
 
-test("kill switch blocks jobs and tickets", async () => {
+test("kill switch blocks work but Turso outages only block heartbeats", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
 	const old = process.env.WORK_KILL_SWITCH;
 	try {
 		process.env.WORK_KILL_SWITCH = "on";
 		expect(await authorizeJob()).toMatchObject({ ok: false, status: 503, message: "Work is temporarily unavailable." });
-		expect(await getServerTicket("s1")).toMatchObject({ ok: false, status: 503 });
+		delete process.env.WORK_KILL_SWITCH;
+		storageDown = true;
+		expect((await getServerTicket("s1")).ok).toBe(true);
+		expect((await authorizeJob("s1", crypto.randomUUID())).ok).toBe(true);
+		expect(await authorizeJob()).toEqual({ ok: true, value: null });
+		expect((await listOrgServers()).ok).toBe(true);
+		const { POST } = await import("../app/api/heartbeat/route");
+		expect((await POST(new Request("https://example.test", { method: "POST" }))).status).toBe(503);
 	} finally {
+		storageDown = false;
 		if (old === undefined) delete process.env.WORK_KILL_SWITCH;
 		else process.env.WORK_KILL_SWITCH = old;
 	}
 });
 
-test("heartbeat caps declared and streamed lengths before parsing", async () => {
-	session = { userId: "heartbeat" };
+test("heartbeat caps declared and streamed lengths and rate limits before parsing", async () => {
+	clerkMockState.session = { userId: "heartbeat" };
 	const { POST } = await import("../app/api/heartbeat/route");
 	const send = (body: string | ReadableStream, headers = {}) => POST(new Request("https://example.test", {
 		method: "POST", body, headers,
@@ -201,12 +201,13 @@ test("heartbeat caps declared and streamed lengths before parsing", async () => 
 			controller.close();
 		},
 	}))).status).toBe(413);
-	expect((await send("{}")).status).toBe(400);
+	for (let i = 0; i < 3; i++) expect((await send("{}")).status).toBe(400);
+	expect((await send("{}")).status).toBe(429);
 });
 
 test("AlphaFold 3 explains how an eligible organization can confirm non-commercial use", async () => {
 	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
-	session.userId = "licence-guidance";
+	clerkMockState.session.userId = "licence-guidance";
 	const result = await authorizeJob("s1", crypto.randomUUID(), "alphafold3");
 	if (result.ok) throw new Error("unexpected approval");
 	expect(result.message).toContain("organization admin");
@@ -216,19 +217,52 @@ test("AlphaFold 3 explains how an eligible organization can confirm non-commerci
 
 test("only explicitly non-commercial organizations receive AlphaFold 3 permits", async () => {
 	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
-	session.userId = "licence-check";
+	clerkMockState.session.userId = "licence-check";
 	const instance = crypto.randomUUID();
 	for (const value of [undefined, "false", true]) {
-		metadata.commercial = value;
+		clerkMockState.metadata.commercial = value;
 		expect(await authorizeJob("s1", instance, "alphafold3")).toMatchObject({ ok: false, message: expect.stringContaining("non-commercial") });
 	}
 	expect((await authorizeJob("s1", instance, "boltz2")).ok).toBe(true);
-	metadata.commercial = false;
+	clerkMockState.metadata.commercial = false;
 	expect((await authorizeJob(undefined, instance, "alphafold3")).ok).toBe(false);
 	expect((await authorizeJob("s1", undefined, "alphafold3")).ok).toBe(false);
 	const result = await authorizeJob("s1", instance, "alphafold3");
 	if (!result.ok || !result.value) throw new Error("missing approval");
 	expect(verifyTicket(TOKEN, result.value.token)).toMatchObject({ commercial: false, permit: { model: "alphafold3", instance } });
-	metadata.commercial = true;
+	clerkMockState.metadata.commercial = true;
 	expect((await authorizeJob("s1", instance, "alphafold3")).ok).toBe(false);
+});
+
+test("removed or mismatched memberships cannot read servers, obtain tickets or change metadata", async () => {
+	clerkMockState.session.orgRole = "org:admin";
+	for (const membership of [null, { ...clerkMockState.session, userId: "other" }, { ...clerkMockState.session, orgId: "other" }]) {
+		clerkMockState.membership = membership;
+		for (const result of await Promise.all([
+			listOrgServers(), getServerTicket("s1"), removeOrgServer("s1"),
+			addOrgServer("New", "https://new.example.ts.net/#token=abcdefghijklmnop"),
+		])) expect(result).toMatchObject({ ok: false, message: expect.stringContaining("access changed") });
+	}
+	expect(clerkMockState.writes).toEqual([]);
+});
+
+test("admin access requires both the current membership and the signed session", async () => {
+	for (const role of ["org:admin", "org:member"]) {
+		clerkMockState.session.orgRole = role;
+		clerkMockState.membership = { ...clerkMockState.session, orgRole: role === "org:admin" ? "org:member" : "org:admin" };
+		expect(await listOrgServers()).toMatchObject({ ok: true, value: { isAdmin: false } });
+		const ticket = await getServerTicket("s1");
+		if (!ticket.ok) throw new Error(ticket.message);
+		expect(verifyTicket(TOKEN, ticket.value.connection.token)?.role).toBe("user");
+		expect((await removeOrgServer("s1")).ok).toBe(false);
+	}
+	expect(clerkMockState.writes).toEqual([]);
+});
+
+test("the prediction switch blocks both personal and organisation permits without blocking reads", async () => {
+	spyOn(screening, "siteScreeningAvailable").mockReturnValue(true);
+	spyOn(control, "predictionsEnabled").mockResolvedValue(false);
+	expect(await authorizeJob()).toMatchObject({ ok: false, status: 503 });
+	expect(await authorizeJob("s1", crypto.randomUUID())).toMatchObject({ ok: false, status: 503 });
+	expect((await getServerTicket("s1")).ok).toBe(true);
 });

@@ -68,7 +68,6 @@ export function parseNpz(buf: Uint8Array): Record<string, NpyArray> {
 	const decoder = new TextDecoder();
 	const result: Record<string, NpyArray> = {};
 
-	// Locate End of Central Directory (EOCD)
 	let eocd = -1;
 	for (let i = buf.length - 22; i >= Math.max(0, buf.length - 65557); i--) {
 		if (view.getUint32(i, true) === 0x06054b50) {

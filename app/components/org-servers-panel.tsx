@@ -1,5 +1,7 @@
 "use client";
 
+import { serverActionResult } from "@/utils/server-action-result";
+
 import { useAuth } from "@clerk/nextjs";
 import { useCallback, useEffect, useState } from "react";
 import type { ServerStatus, StatusJob } from "@/server/src/status";
@@ -17,7 +19,6 @@ const s = {
 	button,
 	field: `${control} min-w-0`,
 	box: "border border-line/40 rounded-xl p-3 flex flex-col gap-2",
-	heading: "text-xl font-bold",
 	muted: "text-secondary-font-color",
 	error: "text-red-400",
 	table: "border border-line/30 rounded-lg",
@@ -32,6 +33,7 @@ function since(iso: string | undefined): string {
 }
 
 function jobLabel(job: StatusJob): string {
+	if (job.status === "screening") return "Screening";
 	if (job.status === "queued") return `Queued #${(job.position ?? 0) + 1}`;
 	if (job.status === "running") return job.progress?.percent !== undefined ? `Running ${job.progress.percent}%` : "Running";
 	if (job.status === "done") return "Done";
@@ -46,7 +48,7 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 
 	const withConnection = useCallback(
 		async <T,>(run: (connection: { url: string; token: string }) => Promise<T>): Promise<T | null> => {
-			const ticket = await getServerTicket(server.id);
+			const ticket = await serverActionResult(getServerTicket(server.id));
 			if (!ticket.ok) {
 				setMessage(ticket.message);
 				return null;
@@ -98,34 +100,32 @@ function ServerAdminPanel({ server }: { server: OrgServer }) {
 		};
 	}, [server.id]);
 
-	const check = async () => {
+	const runAction = async <T,>(run: (connection: { url: string; token: string }) => Promise<T>, onSuccess: (result: T) => void) => {
 		setBusy(true);
-		const result = await withConnection(checkServerUpdate);
-		if (result && status) setStatus({ ...status, available: result });
+		const result = await withConnection(run);
+		if (result) onSuccess(result);
 		setBusy(false);
 	};
 
-	const update = async () => {
+	const check = () => runAction(checkServerUpdate, (result) => status && setStatus({ ...status, available: result }));
+
+	const update = () => {
 		if (!window.confirm(`Install the newest fold-server on ${server.name} and restart it? A running job finishes first.`)) return;
-		setBusy(true);
-		const result = await withConnection(startServerUpdate);
-		if (result) setMessage(`Installing fold-server ${result.version}. The server restarts when it is done.`);
-		setBusy(false);
+		return runAction(startServerUpdate, (result) =>
+			setMessage(`Installing fold-server ${result.version}. The server restarts when it is done.`),
+		);
 	};
 
-	const toggleAudit = async (enabled: boolean) => {
+	const toggleAudit = (enabled: boolean) => {
 		if (!enabled && !window.confirm(`Stop recording refused jobs on ${server.name}? Existing entries stay until they expire.`)) return;
-		setBusy(true);
-		const result = await withConnection((connection) => setServerAudit(connection, enabled));
-		if (result && status) setStatus({ ...status, audit: result });
-		setBusy(false);
+		return runAction((connection) => setServerAudit(connection, enabled), (result) => status && setStatus({ ...status, audit: result }));
 	};
 
 	const updating = status?.update && ["installing", "waiting", "restarting"].includes(status.update.phase);
 
 	return (
 		<div className="flex flex-col gap-2">
-			{message && <p className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
+			{message && <p role="status" className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
 			{status === null ? (
 				!message && <p className={s.muted}>Loading status...</p>
 			) : (
@@ -278,7 +278,7 @@ function ServerMemberPanel({ server }: { server: OrgServer }) {
 	useEffect(() => {
 		let live = true;
 		(async () => {
-			const ticket = await getServerTicket(server.id);
+			const ticket = await serverActionResult(getServerTicket(server.id));
 			if (!live) return;
 			if (!ticket.ok) {
 				setMessage(ticket.message);
@@ -296,7 +296,7 @@ function ServerMemberPanel({ server }: { server: OrgServer }) {
 		};
 	}, [server.id]);
 
-	if (message) return <p className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>;
+	if (message) return <p role="status" className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>;
 	if (!info) return <p className={s.muted}>Checking...</p>;
 	return (
 		<p>
@@ -345,7 +345,7 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 					}
 					warning = "Added, but this browser could not reach the server. Members on other networks may still reach it.";
 				}
-				const result = await addOrgServer(name, link);
+				const result = await serverActionResult(addOrgServer(name, link));
 				setBusy(false);
 				if (!result.ok) {
 					setMessage(result.message);
@@ -391,7 +391,7 @@ function AddServerForm({ onAdded }: { onAdded: (servers: OrgServer[]) => void })
 					{busy ? "Adding..." : "Add server"}
 				</button>
 			</div>
-			{message && <p className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
+			{message && <p role="status" className={`${s.error} [overflow-wrap:anywhere]`}>{message}</p>}
 		</form>
 	);
 }
@@ -405,9 +405,12 @@ export function OrgServersPanel() {
 	useEffect(() => {
 		if (!isLoaded || !isSignedIn || !orgId) return;
 		let live = true;
-		listOrgServers().then((result) => {
+		serverActionResult(listOrgServers()).then((result) => {
 			if (!live) return;
-			if (result.ok) setList({ ...result.value, key });
+			if (result.ok && result.value.orgId === orgId) {
+				setMessage("");
+				setList({ ...result.value, key });
+			} else if (result.ok) setMessage("Organization changed. Please reopen Settings.");
 			else setMessage(result.message);
 		});
 		return () => {
@@ -419,7 +422,7 @@ export function OrgServersPanel() {
 
 	const remove = async (server: OrgServer) => {
 		if (!window.confirm(`Remove ${server.name} from this organization? Members cannot renew access. Existing tickets work until they expire.`)) return;
-		const result = await removeOrgServer(server.id);
+		const result = await serverActionResult(removeOrgServer(server.id));
 		if (!result.ok) setMessage(result.message);
 		else if (current) setList({ ...current, servers: result.value });
 	};
@@ -435,11 +438,11 @@ export function OrgServersPanel() {
 	return (
 		<section className="flex flex-col gap-3">
 			<p className={s.muted}>
-				Every member of this organization can send jobs to these servers. Admins see their status, jobs and logs here.
+				Members can view their results. New predictions are paused. Admins can check server status, jobs and logs here.
 			</p>
-			{message && <p className={s.error}>{message}</p>}
+			{message && <p role="status" className={s.error}>{message}</p>}
 			{current === null ? (
-				<p className={s.muted}>Loading...</p>
+				!message && <p className={s.muted}>Loading...</p>
 			) : (
 				<>
 					{current.servers.length === 0 && (

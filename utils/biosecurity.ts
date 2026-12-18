@@ -29,6 +29,8 @@ export type ScreeningDecision =
 			provider: string;
 			/** The provider's reference for this check, kept with the job for audits. */
 			reference?: string;
+			/** Optional note kept with the job, such as chains too short to screen. */
+			note?: string;
 	  }
 	| {
 			allowed: false;
@@ -52,8 +54,10 @@ export type ScreeningProvider = {
 export type ScreeningPolicy = {
 	/** The provider to call. */
 	provider?: ScreeningProvider;
-	/** Optional shorter deadline for the provider, in milliseconds. */
+	/** Optional deadline for the provider, in milliseconds. Capped at 45 seconds, or one hour in the background. */
 	timeoutMs?: number;
+	/** Screen after the job is accepted, in the `screening` status, for providers that take minutes. */
+	background?: boolean;
 };
 
 /**
@@ -107,7 +111,8 @@ export async function screenJob(request: ScreeningRequest, policy: ScreeningPoli
 	if (!validScreeningProviderName(provider.name) || !request.sequences.length ||
 		request.sequences.some((chain) => !chain.sequence.trim())) return unavailable;
 	const controller = new AbortController();
-	const timeout = Math.min(policy.timeoutMs ?? 45_000, 45_000);
+	const cap = policy.background ? 3_600_000 : 45_000;
+	const timeout = Math.min(policy.timeoutMs ?? cap, cap);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	let decision: unknown;
 	try {
@@ -126,7 +131,12 @@ export async function screenJob(request: ScreeningRequest, policy: ScreeningPoli
 	const answer = decision as Partial<Record<string, unknown>> | null;
 	if (controller.signal.aborted || answer?.unavailable !== undefined || (answer?.allowed === true && answer.reason !== undefined)) return unavailable;
 	if (answer?.allowed === true) {
-		return { allowed: true, provider: provider.name, ...(typeof answer.reference === "string" ? { reference: answer.reference.slice(0, 200) } : {}) };
+		return {
+			allowed: true,
+			provider: provider.name,
+			...(typeof answer.reference === "string" ? { reference: answer.reference.slice(0, 200) } : {}),
+			...(typeof answer.note === "string" && answer.note.trim() ? { note: answer.note.trim().slice(0, 500) } : {}),
+		};
 	}
 	if (answer?.allowed === false) {
 		const reason = typeof answer.reason === "string" && answer.reason.trim() ? answer.reason.trim().slice(0, 500) : "This job was refused by biosecurity screening.";
@@ -144,9 +154,15 @@ export function refusalStatus(decision: { unavailable?: true }): 403 | 503 {
 	return decision.unavailable ? 503 : 403;
 }
 
-/** Returns whether a verified screening provider is available for site submissions. */
-export function siteScreeningAvailable(): boolean {
-	return false;
+/**
+ * Returns whether the website lets people submit jobs. Off until the owner sets
+ * `NEXT_PUBLIC_SCREENING_AVAILABLE=1` after verifying a screening provider; each
+ * fold-server still refuses jobs it cannot screen.
+ * @param value The setting, read from the build environment by default.
+ * @returns True only for the exact value `1`.
+ */
+export function siteScreeningAvailable(value: string | undefined = process.env.NEXT_PUBLIC_SCREENING_AVAILABLE): boolean {
+	return value === "1";
 }
 
 /** The workbench and server actions share this notice while job submission is closed. */

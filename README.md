@@ -9,6 +9,8 @@ wanted to publish it.
 **Live site:** [protein-fold-predictor.malcolmjh.com](https://protein-fold-predictor.malcolmjh.com)
 **Docs:** [protein-fold-predictor.malcolmjh.com/docs](https://protein-fold-predictor.malcolmjh.com/docs)
 
+See the [launch and rollback checklist](docs/launch.md) before promotion.
+
 ## Tech Stack
 
 - **Framework:** Next.js 16 + React 19
@@ -19,6 +21,17 @@ wanted to publish it.
 ## Access and usage limits
 
 Sign in with Clerk to open the workbench. Public pages remain accessible without an account.
+Users connect their own fold-server or one their organization runs. The project provides
+no prediction infrastructure. Ticket issuance, settings and version checks stay available
+during a quota database outage. New predictions remain paused until mandatory screening works.
+
+Authenticated heartbeats use Turso for rate limiting. Set
+`PROTEIN_FOLD_PREDICTOR_TURSO_DATABASE_URL` and
+`PROTEIN_FOLD_PREDICTOR_TURSO_AUTH_TOKEN` server-side. The database needs permission to
+create tables and indexes and update rows. Missing storage refuses heartbeats with 503.
+The heartbeat caps are 5 per minute and 100 per UTC day per user, and 50 and 1,000
+respectively for the active organization.
+
 The workbench sends jobs directly to the connected server.
 
 Set `WORK_KILL_SWITCH=1` on the site to deny new authorizations and other protected work.

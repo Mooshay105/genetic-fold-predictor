@@ -112,8 +112,8 @@ export const TOUR_STEPS: TourStep[] = [
 	},
 	{
 		id: "predict",
-		title: "Predict",
-		body: "Pick a model and queue the job on your fold-server. Boltz-2 is the default and handles proteins, DNA, RNA and ligands. How long a job takes depends on the server's hardware and queue.",
+		title: "Why prediction is paused",
+		body: "The prediction button stays disabled until screening is available. You can finish this tour without connecting a server, submitting a job or paying a fee.",
 		courses: ALL,
 		target: "predict",
 	},
@@ -147,7 +147,7 @@ export const TOUR_STEPS: TourStep[] = [
 	{
 		id: "jobs",
 		title: "Your jobs",
-		body: "Every job runs on a fold-server you or your organization host, so sequences stay where you send them. Connect one in Settings under Fold servers, then open finished jobs here.",
+		body: "You can open existing results from a connected server here. New jobs and retries are paused. Manage connections in Settings under Fold servers.",
 		courses: ALL,
 		target: "jobs",
 	},

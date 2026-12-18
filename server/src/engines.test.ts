@@ -73,7 +73,7 @@ describe("engine formatters and argument builders", () => {
 			"/in.fasta",
 			"/out",
 			{ accelerator: "cpu", msaServer: true, msaServerUrl: "http://msa.local" },
-			{ recyclingSteps: 4, diffusionSamples: 3, samplingSteps: 100, seed: 7 },
+			{ msaMode: "server", recyclingSteps: 4, diffusionSamples: 3, samplingSteps: 100, seed: 7 },
 		);
 		expect(args).toEqual([
 			"fold",
@@ -318,4 +318,26 @@ test("a failed engine run keeps the end of its output in the job's error", async
 		"Chai-1 exited with code 2. loading weights\nCUDA out of memory",
 	);
 	expect(output.join("")).toContain("fail1:loading weights");
+});
+
+test("engine setup errors reject cleanly so JobQueue fails the job and frees the worker slot", async () => {
+	const dir = tempDir();
+	const blockedWorkDir = join(dir, "not-a-dir");
+	writeFileSync(blockedWorkDir, "file");
+	const run = multiEngineRunner({
+		commands: DEFAULT_ENGINE_COMMANDS,
+		workDir: blockedWorkDir,
+		accelerator: "cpu",
+		msaServer: false,
+	});
+	const { JobStore } = await import("./store");
+	const { JobQueue } = await import("./queue");
+	const { testClearance, testProvider } = await import("./screening-fixture");
+	const store = new JobStore(join(dir, "store"));
+	const queue = new JobQueue(store, run, () => {}, { requiredProvider: testProvider.name });
+	const job = store.create("blocked", [chains[0]], { ...testClearance, model: "chai1" });
+	queue.wake();
+	await queue.idle();
+	expect(store.get(job.id)?.status).toBe("failed");
+	expect(queue.runningId()).toBeUndefined();
 });

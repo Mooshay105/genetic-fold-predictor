@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useAccountDialogs } from "./account-dialogs";
 import { useEffect, useState } from "react";
 import { loadViewer } from "@/utils/viewer-loader";
@@ -20,7 +19,7 @@ import { UpdateDialog } from "./update-dialog";
 import { MODEL_LABELS, Predictor } from "./use-predictor";
 import { SEQUENCE_PLACEHOLDERS, moleculeName } from "@/utils/chains";
 import { AF3_WARNING, LOCAL_ENGINES, PredictionModel, engineMissing } from "@/utils/models";
-import { SCREENING_PAUSED, siteScreeningAvailable } from "@/utils/biosecurity";
+import { SCREENING_PAUSED } from "@/utils/biosecurity";
 import { APP_PATH } from "@/utils/site-url";
 import { EXAMPLE_PROTEIN } from "@/utils/tour";
 import { LigandFormat } from "@/utils/types";
@@ -38,6 +37,7 @@ function predictLabel(p: Predictor): string {
 }
 
 export function Workbench({
+	submissionsEnabled,
 	p,
 	designEnabled,
 	onAppTour,
@@ -45,10 +45,26 @@ export function Workbench({
 }: {
 	p: Predictor;
 	designEnabled: boolean;
+	submissionsEnabled: boolean;
 	onAppTour: () => void;
 	onLearn: () => void;
 }) {
 	const { openSettings } = useAccountDialogs();
+	const canSubmit = submissionsEnabled && p.server.info?.screening === "provider";
+	const screeningNotice = !submissionsEnabled ? (
+		<p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>
+	) : (
+		<>
+			{p.screeningProblem && <p role="status" className="text-xs text-amber-300">{p.screeningProblem}</p>}
+			{p.server.info && !canSubmit && (
+				<p className="text-xs text-amber-300">
+					{p.server.info.screening
+						? "This fold-server has no active biosecurity screening provider."
+						: "This fold-server does not report a screening policy. Ask the operator to update it before submitting jobs."}
+				</p>
+			)}
+		</>
+	);
 	const af3Allowed = !!p.server.orgServerId && p.server.info?.allowAlphaFold3 === true;
 	const [advancedTab, setAdvancedTab] = useState<AdvancedTab>("io");
 	const [designTab, setDesignTab] = useState<DesignTab>("rfdiffusion");
@@ -68,6 +84,7 @@ export function Workbench({
 
 	return (
 		<div className="flex flex-col md:h-dvh">
+			<a href="#main-content" className="skip-link">Skip to main content</a>
 			<SiteHeader
 				home={APP_PATH}
 				actions={
@@ -125,12 +142,12 @@ export function Workbench({
 							Templates...
 						</MenuItem>
 						<MenuSeparator />
-						<MenuItem onSelect={() => p.setBatchOpen(true)}>
+						<MenuItem disabled={!canSubmit} onSelect={() => p.setBatchOpen(true)}>
 							Batch screen...
 						</MenuItem>
 						<MenuItem
 							onSelect={p.queueCurrent}
-							disabled={!p.server.connection || p.serverBusy || p.inputs.length === 0}
+							disabled={!canSubmit || !!p.screeningProblem || !p.server.connection || p.serverBusy || p.inputs.length === 0}
 						>
 							Queue chains on fold-server
 						</MenuItem>
@@ -168,6 +185,7 @@ export function Workbench({
 						<MenuItem onSelect={onLearn}>Learn protein folding...</MenuItem>
 						<MenuSeparator />
 						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
+						<MenuLink href="/support">Support &amp; feedback</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
 						<MenuLink href="/privacy">Privacy &amp; cookies</MenuLink>
 						<MenuSeparator />
@@ -176,7 +194,7 @@ export function Workbench({
 				</nav>
 			</SiteHeader>
 
-			<main className="flex-1 min-h-0 flex flex-col md:flex-row">
+			<main id="main-content" tabIndex={-1} className="flex-1 min-h-0 flex flex-col md:flex-row">
 				<aside className="md:w-[26rem] md:shrink-0 flex flex-col border-t-2 md:border-t-0 md:border-r-2 border-line md:min-h-0 order-2 md:order-1">
 					<div className="flex flex-col gap-0.5 px-3 pt-3">
 						<input
@@ -326,32 +344,21 @@ export function Workbench({
 							</select>
 							<button
 								onClick={p.editingJob ? p.saveJob : p.predict}
-								disabled={!siteScreeningAvailable() || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
+								disabled={!canSubmit || !!p.screeningProblem || p.serverBusy || p.inputs.length === 0 || !p.server.connection || (p.model === "alphafold3" && !af3Allowed)}
 								className={`${primaryButton} flex-1 basis-fit`}
 							>
 								{predictLabel(p)}
 							</button>
 						</div>
 						{p.model === "alphafold3" && <p className="text-xs text-amber-300">{AF3_WARNING}</p>}
-						{!siteScreeningAvailable() ? (
-							<p className="text-sm text-amber-300">{SCREENING_PAUSED}</p>
-						) : p.server.info?.screening === "unscreened" && (
-							<p className="text-xs text-amber-300">
-								This older fold-server reports that it skips screening. Ask the operator to update it before submitting jobs.
-							</p>
-						)}
-						{siteScreeningAvailable() && p.server.info?.screening === "required" && (
-							<p className="text-xs text-amber-300">
-								This fold-server has no biosecurity screening provider, so it refuses every job. Ask its operator to configure one.
-							</p>
-						)}
+						{screeningNotice}
 					</div>
 				</aside>
 
 				<section className="flex-1 flex flex-col min-w-0 order-1 md:order-2">
 					<div
 						data-tour="viewer"
-						className={`relative ${p.structure === null ? "h-[28svh]" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
+						className={`relative ${p.structure === null ? "min-h-64" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
 					>
 						{p.structure !== null && (
 							<MoleculeViewer
@@ -405,31 +412,19 @@ export function Workbench({
 								}
 							/>
 						)}
-						{p.structure === null && !p.server.connection && (
-							<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-4">
-								<p className="text-xl md:text-2xl font-bold">Connect a fold-server</p>
-								<p className="text-secondary-font-color max-w-md">
-									Predictions run on a fold-server that you or your organization host. Connect one to queue jobs and see their
-									structures here.
+						{p.structure === null && (
+							<div className="absolute inset-0 flex flex-col items-center gap-3 overflow-y-auto px-4 py-5 text-center">
+								<h2 className="mt-auto text-xl font-bold md:text-2xl">Explore the workbench</h2>
+								<p className="max-w-md text-secondary-font-color">
+									{submissionsEnabled ? "Open an existing result or take the tour to get started." : SCREENING_PAUSED}
 								</p>
-								<div className="flex flex-row flex-wrap items-center justify-center gap-2">
-									<button type="button" onClick={() => openSettings("fold-servers")} className={primaryButton}>
-										Connect a fold-server
-									</button>
-									<Link href="/docs#install" className={button}>
-										How to set one up
-									</Link>
+								<div className="mb-auto flex flex-wrap justify-center gap-2">
+									<button type="button" onClick={onAppTour} className={primaryButton}>Take the tour</button>
+									<button type="button" onClick={() => p.setServerOpen(true)} className={button}>Jobs and history</button>
+									{!p.server.connection && (
+										<button type="button" onClick={() => openSettings("fold-servers")} className={button}>Connect a server</button>
+									)}
 								</div>
-							</div>
-						)}
-						{p.structure === null && p.server.connection && (
-							<div className="absolute inset-0 flex flex-col items-center justify-center text-secondary-font-color/60 gap-1 text-center px-4">
-								<p className="text-xl md:text-2xl">The predicted structure appears here.</p>
-								<p>
-									Add chains <span className="md:hidden">below</span>
-									<span className="hidden md:inline">on the left</span>, queue them on your fold-server, then open the
-									finished job from Jobs.
-								</p>
 							</div>
 						)}
 					</div>
@@ -439,7 +434,7 @@ export function Workbench({
 			</main>
 
 			<UniprotDialog p={p} />
-			<JobsDialog p={p} />
+			<JobsDialog p={p} canSubmit={canSubmit} screeningNotice={screeningNotice} />
 			<AdvancedDialog p={p} tab={advancedTab} setTab={setAdvancedTab} />
 			{designEnabled && <DesignDialog p={p} tab={designTab} setTab={setDesignTab} />}
 			<BatchDialog p={p} />

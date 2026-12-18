@@ -6,7 +6,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { NO_SCREENING_PROVIDER, SCREENING_FAILED, ScreeningPolicy, ScreeningProvider, ScreeningRequest } from "../../utils/biosecurity";
-import { Job, JobChain } from "../../utils/fold-server-api";
+import { Job, JobChain, ServerInfo } from "../../utils/fold-server-api";
 import { boltzArgs, findModel, missingBoltzMessage, toBoltzYaml } from "./boltz";
 import { loadConfig } from "./config";
 import { DEFAULT_ORIGINS, MAX_BODY_BYTES, createHandler } from "./http";
@@ -41,7 +41,7 @@ function setup(msaMode?: "none" | "local", limits = {}) {
 		undefined,
 		{ requiredProvider: testProvider.name, defaultMsaServer: msaMode === "local" },
 	);
-	const handle = createHandler({ screening: { provider: testProvider }, store, queue, msaMode, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screening: { provider: testProvider }, store, queue, msaMode, msaHost: msaMode === "local" ? "msa.example.test" : undefined, users: { second: "second-owner-test-token" }, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown, token = TOKEN) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -87,7 +87,8 @@ test("explains a boltz script whose venv Python is gone", () => {
 
 test("passes the accelerator and MSA server flags to boltz", () => {
 	const base = { command: "boltz", accelerator: "cpu" as const, msaServer: true, workDir: dir };
-	expect(() => boltzArgs("in.yaml", "out", base)).toThrow("URL");
+	expect(() => boltzArgs("in.yaml", "out", base, { msaMode: "server" })).toThrow("URL");
+	expect(boltzArgs("in.yaml", "out", { ...base, msaServerUrl: "https://msa.example.test" })).not.toContain("--use_msa_server");
 	const admin = { ...base, msaServerUrl: "https://msa.example.test" };
 	const args = boltzArgs("in.yaml", "out", admin, { msaMode: "server" });
 	expect(args[args.indexOf("--msa_server_url") + 1]).toBe(admin.msaServerUrl);
@@ -492,6 +493,7 @@ test("configured MSA ignores job destinations and checks the effective model on 
 	for (const model of ["protenix", "openfold3"]) {
 		expect((await call("POST", "/api/jobs", { ...body, model })).status).toBe(400);
 	}
+	expect((await call("GET", "/api/info")).body).toMatchObject({ msaMode: "local", msaHost: "msa.example.test" });
 	const created = await call("POST", "/api/jobs", body);
 	expect(created.status).toBe(201);
 	expect(created.body.options).toEqual({ msaMode: "server" });
@@ -507,6 +509,7 @@ test("requests without server MSA queue when MSA is disabled, and the retired nv
 		expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options })).status).toBe(201);
 	}
 	expect((await call("POST", "/api/jobs", { name: "old", chains: [protein], options: { msaMode: "nvidia" } })).status).toBe(400);
+	expect((await call("GET", "/api/info")).body.msaHost).toBeUndefined();
 	await queue.close();
 });
 
@@ -551,10 +554,10 @@ test("the kill switch pauses existing work and blocks admission while keeping st
 	}
 });
 
-function screenedHandler(screening?: ScreeningPolicy) {
+function screenedHandler(screening?: ScreeningPolicy, screeningInputs?: ServerInfo["screeningInputs"]) {
 	const store = new JobStore(mkdtempSync(join(dir, "screened-")));
 	const queue = new JobQueue(store, (_id, _chains, signal) => new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))), undefined, { requiredProvider: screening?.provider?.name });
-	const handle = createHandler({ ...(screening ? { screening } : {}), store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
+	const handle = createHandler({ screeningInputs, ...(screening ? { screening } : {}), store, queue, token: TOKEN, origins: [ORIGIN], version: "0.0.0" });
 	const call = async (method: string, path: string, body?: unknown) => {
 		const response = await handle(
 			new Request(`http://localhost:8765${path}`, {
@@ -567,6 +570,20 @@ function screenedHandler(screening?: ScreeningPolicy) {
 	};
 	return { store, queue, call };
 }
+
+test("advertised input types are independent of provider configuration and never authorize jobs", async () => {
+	for (const policy of [undefined, { provider: testProvider }]) {
+		const { queue, call } = screenedHandler(policy, ["dna"]);
+		try {
+			const { body } = await call("GET", "/api/info");
+			expect(body.screeningInputs).toEqual(["dna"]);
+			expect(body.screening).toBe(policy ? "provider" : "required");
+			if (!policy) expect((await call("POST", "/api/jobs", { name: "x", chains: [dna] })).status).toBe(503);
+		} finally {
+			await queue.close();
+		}
+	}
+});
 
 test("legacy environment settings cannot authorize CLI submissions or retries", () => {
 	const cli = fileURLToPath(new URL("./cli.ts", import.meta.url));
@@ -714,4 +731,24 @@ test("a retry cannot apply an outdated screening decision to changed inputs", as
 	expect(store.get(job.id)).toMatchObject({ status: "failed", chains: [protein] });
 	expect(store.get(job.id)?.screening).toBeUndefined();
 	await queue.close();
+});
+
+test("the prediction switch blocks direct submissions, edits and retries but permits reads and cancellation", async () => {
+	const { store, queue } = setup();
+	const job = store.create("waiting", [protein], { status: "screening" });
+	const handle = createHandler({
+		store, queue, token: TOKEN, origins: [ORIGIN], version: "test",
+		screening: { provider: testProvider, background: true },
+		checkPredictions: async () => false,
+	});
+	const call = (method: string, suffix: string) => handle(new Request("http://localhost/api/jobs" + suffix, {
+		method, headers: { Authorization: "Bearer " + TOKEN, Origin: ORIGIN },
+	}));
+	const path = "/" + job.id;
+	expect((await call("POST", "")).status).toBe(503);
+	expect((await call("PATCH", path)).status).toBe(503);
+	expect((await call("GET", path)).status).toBe(200);
+	expect((await call("POST", path + "/cancel")).status).toBe(200);
+	expect((await call("POST", path + "/retry")).status).toBe(503);
+	expect(store.get(job.id)?.status).toBe("cancelled");
 });

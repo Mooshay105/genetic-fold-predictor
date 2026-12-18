@@ -22,8 +22,6 @@ type ClerkCustomPage =
 			unmountIcon: (el?: HTMLDivElement) => void;
 	  };
 
-type Slot = "preferences" | "fold-servers";
-
 type AccountDialogs = {
 	openSettings: (page?: SettingsPage) => void;
 	close: () => void;
@@ -38,7 +36,7 @@ export function useAccountDialogs() {
 	return useContext(AccountDialogsContext);
 }
 
-const SLOT_CONTENT: Record<Slot, { icon: React.ReactNode; body: () => React.ReactNode }> = {
+const SLOT_CONTENT: Record<SettingsPage, { icon: React.ReactNode; body: () => React.ReactNode }> = {
 	preferences: { icon: <SlidersIcon />, body: () => <PreferencesPanel /> },
 	"fold-servers": { icon: <ServerIcon />, body: () => <FoldServerPanel /> },
 };
@@ -120,15 +118,15 @@ function SignedOutSettings() {
 
 export function AccountDialogsProvider({ children }: { children: React.ReactNode }) {
 	const [popup, setPopup] = useState<"settings" | null>(null);
-	const [nodes, setNodes] = useState<Partial<Record<Slot, HTMLDivElement | null>>>({});
-	const [icons, setIcons] = useState<Map<HTMLDivElement, Slot>>(new Map());
+	const [nodes, setNodes] = useState<Partial<Record<SettingsPage, HTMLDivElement | null>>>({});
+	const [icons, setIcons] = useState<Map<HTMLDivElement, SettingsPage>>(new Map());
 	const clerk = useClerk();
 	const { isSignedIn } = useAuth();
 
 	if (popup && isSignedIn) setPopup(null);
 
-	const pages = useMemo(() => {
-		const page = (label: string, url: string, slot: Slot): ClerkCustomPage => ({
+	const pages = useMemo<ClerkCustomPage[]>(() => {
+		const page = (label: string, url: string, slot: SettingsPage): ClerkCustomPage => ({
 			label,
 			url,
 			mount: (el) => setNodes((prev) => ({ ...prev, [slot]: el })),
@@ -141,9 +139,7 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 					return next;
 				}),
 		});
-		return {
-			user: [page("Preferences", "preferences", "preferences"), page("Fold servers", "fold-servers", "fold-servers"), { label: "account" }, { label: "security" }],
-		};
+		return [page("Preferences", "preferences", "preferences"), page("Fold servers", "fold-servers", "fold-servers"), { label: "account" }, { label: "security" }];
 	}, []);
 
 	const openSettings = useCallback(
@@ -153,7 +149,7 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 				return;
 			}
 			clerk.closeOrganizationProfile();
-			clerk.openUserProfile({ customPages: pages.user, ...(page === "fold-servers" ? { __experimental_startPath: "/fold-servers" } : {}) });
+			clerk.openUserProfile({ customPages: pages, ...(page === "fold-servers" ? { __experimental_startPath: "/fold-servers" } : {}) });
 		},
 		[clerk, isSignedIn, pages],
 	);
@@ -169,7 +165,7 @@ export function AccountDialogsProvider({ children }: { children: React.ReactNode
 			value={{ openSettings, close }}
 		>
 			{children}
-			{(Object.keys(SLOT_CONTENT) as Slot[]).map((slot) => {
+			{(Object.keys(SLOT_CONTENT) as SettingsPage[]).map((slot) => {
 				const node = nodes[slot];
 				return node ? createPortal(SLOT_CONTENT[slot].body(), node, slot) : null;
 			})}

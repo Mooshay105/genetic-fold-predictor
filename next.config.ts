@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
     return [{
       source: "/:path*",
       headers: [
+        ...(process.env.VERCEL_ENV === "preview" ? [{ key: "X-Robots-Tag", value: "noindex, nofollow" }] : []),
         { key: "Content-Security-Policy", value: contentSecurityPolicy() },
         { key: "Referrer-Policy", value: "no-referrer" },
         { key: "X-Content-Type-Options", value: "nosniff" },

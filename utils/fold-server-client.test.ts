@@ -2,13 +2,16 @@ import { afterEach, expect, test } from "bun:test";
 import { ServerConnection } from "./fold-server-api";
 import {
 	FoldServerError,
+	cancelJob,
 	checkServerUpdate,
 	createJob,
 	deleteJob,
+	downloadJobArchive,
 	getJobStructure,
 	getServerInfo,
 	getServerStatus,
 	listJobs,
+	retryJob,
 	serverRequest,
 	setServerAudit,
 	startServerUpdate,
@@ -63,6 +66,11 @@ test("a single-engine server without job controls still exposes its queue", asyn
 	});
 });
 
+test("server info keeps the screening types separate from a missing provider", async () => {
+	stubFetch(() => Response.json({ engine: "boltz2", screening: "required", screeningInputs: ["dna"] }));
+	expect(await getServerInfo(connection)).toMatchObject({ screening: "required", screeningInputs: ["dna"] });
+});
+
 test("worker counts indicate job controls even before engine lists were added", async () => {
 	stubFetch(() => Response.json({ engine: "boltz2", workers: 1 }));
 	expect(await getServerInfo(connection)).toMatchObject({ engines: ["boltz2"], supportsCancelAndRetry: true });
@@ -86,6 +94,8 @@ test("each helper calls the right path and method", async () => {
 	expect(await listJobs(connection)).toEqual([{ id: "a" }] as never);
 	await createJob(connection, { name: "n", chains: [] });
 	await updateJob(connection, "a/b", { name: "m" });
+	await cancelJob(connection, "a/b");
+	await retryJob(connection, "a/b");
 	expect(await deleteJob(connection, "a")).toBeUndefined();
 	expect(await getJobStructure(connection, "a")).toEqual({ text: "data_a", format: "cif" });
 	expect(calls.map((call) => `${call.method} ${call.url.replace(connection.url, "")}`)).toEqual([
@@ -93,9 +103,30 @@ test("each helper calls the right path and method", async () => {
 		"GET /api/jobs",
 		"POST /api/jobs",
 		"PATCH /api/jobs/a%2Fb",
+		"POST /api/jobs/a%2Fb/cancel",
+		"POST /api/jobs/a%2Fb/retry",
 		"DELETE /api/jobs/a",
 		"GET /api/jobs/a/structure",
 	]);
+});
+
+test("downloadJobArchive returns the ZIP blob and surfaces HTTP or network errors", async () => {
+	const calls = stubFetch(() => new Response(new Uint8Array([0x50, 0x4b, 0x03, 0x04]), { status: 200 }));
+	const blob = await downloadJobArchive(connection, "a/b");
+	expect(calls[0].url).toBe("https://imac.example.ts.net/api/jobs/a%2Fb/archive");
+	expect(calls[0].headers).toEqual({ Authorization: "Bearer secret-token" });
+	expect(new Uint8Array(await blob.arrayBuffer())).toEqual(new Uint8Array([0x50, 0x4b, 0x03, 0x04]));
+
+	stubFetch(() => new Response("not ready", { status: 409 }));
+	await expect(downloadJobArchive(connection, "a")).rejects.toMatchObject({
+		status: 409,
+		message: "Could not download archive (HTTP 409).",
+	});
+
+	stubFetch(() => {
+		throw new TypeError("Failed to fetch");
+	});
+	await expect(downloadJobArchive(connection, "a")).rejects.toMatchObject({ status: 0 });
 });
 
 test("reports an unreachable server with status 0 and a hint about local network access", async () => {
@@ -155,5 +186,13 @@ test("getJobStructure passes provenance from old and current servers through unc
 	for (const body of [old, current]) {
 		stubFetch(() => Response.json(body));
 		expect(await getJobStructure(connection, "a")).toEqual(body as never);
+	}
+});
+
+test("server info keeps a plain alignment host and drops anything else", async () => {
+	for (const [msaHost, kept] of [["msa.uni.example:8443", true], ["[::1]:8080", true], ["<b>evil</b>", false], ["a b", false], [42, false], ["x".repeat(256), false]] as const) {
+		stubFetch(() => Response.json({ engine: "boltz2", msaMode: "local", msaHost }));
+		const info = await getServerInfo(connection);
+		expect(info.msaHost).toBe(kept ? msaHost : undefined);
 	}
 });

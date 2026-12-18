@@ -42,14 +42,6 @@ export const EXPERIENCES: Record<Experience, { title: string; description: strin
 	},
 };
 
-/** Preferences as they are stored in a user's Clerk unsafe metadata. */
-export type StoredPreferences = {
-	/** Chosen typeface. */
-	font?: Font;
-	/** Guidance level picked after sign-up; missing until the user has picked one. */
-	experience?: Experience;
-};
-
 /**
  * Narrows an unknown value to a typeface.
  * @param value A cookie or metadata value.

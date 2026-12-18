@@ -8,6 +8,7 @@ import {
 	screenJob,
 	screeningMode,
 	screeningSequences,
+	siteScreeningAvailable,
 } from "./biosecurity";
 
 const request: ScreeningRequest = { kind: "fold", sequences: [{ id: "A", type: "protein", sequence: "MKTAYIAK" }], requester: "user_1" };
@@ -27,9 +28,13 @@ test("passes the request to the provider and keeps its decision", async () => {
 	const seen: ScreeningRequest[] = [];
 	const allow = provider(async (input) => {
 		seen.push(input);
-		return { allowed: true, provider: "ignored", reference: "ref-1" };
+		return { allowed: true, provider: "ignored", reference: "ref-1", note: " Chain A was short. " };
 	});
-	expect(await screenJob(request, { provider: allow })).toEqual({ allowed: true, provider: "test", reference: "ref-1" });
+	expect(await screenJob(request, { provider: allow })).toEqual({ allowed: true, provider: "test", reference: "ref-1", note: "Chain A was short." });
+	expect(await screenJob(request, { provider: provider(async () => ({ allowed: true, provider: "test", note: "   " })) })).toEqual({
+		allowed: true,
+		provider: "test",
+	});
 	expect(seen).toEqual([request]);
 	expect(await screenJob(request, { provider: provider(async () => ({ allowed: false, reason: " Sequence of concern. " })) })).toEqual({
 		allowed: false,
@@ -95,4 +100,27 @@ test("missing coverage and contradictory clearances fail closed", async () => {
 	expect(await screenJob(request, { provider: { ...clear, name: "unscreened" } })).toMatchObject({ allowed: false, unavailable: true });
 	const malformed = provider(async () => ({ allowed: true, reason: "incomplete", provider: "test" }));
 	expect(await screenJob(request, { provider: malformed })).toMatchObject({ allowed: false, unavailable: true });
+});
+
+test("cancellation cannot be converted into a late pass and provider errors stay private", async () => {
+	const late = provider(async (_, signal) => new Promise(resolve => {
+		signal.addEventListener("abort", () => resolve({ allowed: true, provider: "test" }), { once: true });
+	}));
+	const error = provider(async () => { throw new Error("private diagnostic"); });
+	for (const service of [late, error]) {
+		const decision = await screenJob(request, { provider: service, timeoutMs: 5 });
+		expect(decision).toEqual({ allowed: false, provider: "test", reason: SCREENING_FAILED, unavailable: true });
+	}
+});
+
+test("siteScreeningAvailable needs the exact switch value", () => {
+	expect(siteScreeningAvailable("1")).toBe(true);
+	for (const value of [undefined, "", "0", "true", " 1"]) expect(siteScreeningAvailable(value)).toBe(false);
+});
+
+test("background screening allows a provider longer than the 45-second foreground limit", async () => {
+	const provider = { name: "slow", screen: () => new Promise<{ allowed: true; provider: string }>((resolve) => setTimeout(() => resolve({ allowed: true, provider: "slow" }), 20)) };
+	const sequences = [{ id: "A", type: "dna" as const, sequence: "ACGT" }];
+	expect(await screenJob({ kind: "fold", sequences }, { provider, background: true, timeoutMs: 1000 })).toMatchObject({ allowed: true });
+	expect(await screenJob({ kind: "fold", sequences }, { provider, background: true, timeoutMs: 5 })).toMatchObject({ allowed: false, unavailable: true });
 });

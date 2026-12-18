@@ -10,6 +10,8 @@ export type JobPatch = Partial<Omit<Job, "id" | "createdAt" | "position" | "owne
 
 /** Extra optional inputs when creating a job. */
 export type CreateJobExtras = Pick<Job, "owner" | "ownerScope" | "ownerName" | "af3Approval" | "screening"> & {
+	/** Starting status: `screening` waits for the background screener, otherwise `queued`. */
+	status?: "queued" | "screening";
 	model?: LocalEngine;
 	options?: PredictionOptions;
 	constraints?: Constraint[];
@@ -73,7 +75,7 @@ export class JobStore {
 		let total = 0;
 		let owned = 0;
 		for (const job of this.jobs.values()) {
-			if (job.status !== "queued" && !this.reservations.has(job.id)) continue;
+			if (job.status !== "queued" && job.status !== "screening" && !this.reservations.has(job.id)) continue;
 			total++;
 			if (job.owner === owner && job.ownerScope === ownerScope) owned++;
 		}
@@ -94,7 +96,10 @@ export class JobStore {
 
 	list(): Job[] {
 		const all = [...this.jobs.values()].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-		return all.map((job) => this.withPosition(job));
+		const running = this.counts().running;
+		const positions = new Map<string, number>();
+		this.queue().forEach((job, idx) => positions.set(job.id, idx + running));
+		return all.map((job) => (job.status === "queued" ? { ...job, position: positions.get(job.id) } : job));
 	}
 
 	get(id: string): Job | undefined {
@@ -108,7 +113,7 @@ export class JobStore {
 		const job: Job = {
 			id: randomBytes(6).toString("hex"),
 			name,
-			status: "queued",
+			status: extras.status ?? "queued",
 			...(extras.model ? { model: extras.model } : {}),
 			chains,
 			...(extras.options ? { options: extras.options } : {}),
@@ -200,10 +205,16 @@ export class JobStore {
 		return this.queue()[0];
 	}
 
+	nextScreening(): Job | undefined {
+		return [...this.jobs.values()]
+			.filter((job) => job.status === "screening")
+			.sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0];
+	}
+
 	counts(): { queued: number; running: number } {
 		const all = [...this.jobs.values()];
 		return {
-			queued: all.filter((job) => job.status === "queued").length,
+			queued: all.filter((job) => job.status === "queued" || job.status === "screening").length,
 			running: all.filter((job) => job.status === "running").length,
 		};
 	}

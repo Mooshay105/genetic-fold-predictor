@@ -5,11 +5,14 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseBoltzYaml, parseFasta } from "../../utils/bio-formats";
 import { workDisabled } from "../../utils/features";
-import { type Job, jobResidues, serverLink } from "../../utils/fold-server-api";
+import { type Job, jobResidues, msaHost, serverLink } from "../../utils/fold-server-api";
 import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { readServerName } from "../../utils/org-servers";
 import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
-import { buildResultBundle } from "../../utils/zip";
+import { commecProvider } from "./commec";
+import { COMMEC_INPUTS } from "./commec-contract";
+import { ScreeningWorker } from "./screening-worker";
+import { buildJobArchive } from "../../utils/zip";
 import { canLimitMemory, parseMemoryLimit } from "./boltz";
 import { configuredMsaUrl, dataDir, loadConfig, newToken, saveConfig } from "./config";
 import {
@@ -27,6 +30,7 @@ import {
 import { EngineCommands, detectEngines, multiEngineRunner } from "./engines";
 import { DEFAULT_ORIGINS, createHandler } from "./http";
 import { LogBuffer, errorText } from "./log";
+import { checkPredictions, guardedProvider, guardedRunner } from "./prediction-control";
 import { JobQueue } from "./queue";
 import { MainService, mainService } from "./restart";
 import { JobStore } from "./store";
@@ -49,7 +53,7 @@ import {
 	pendingUpdate,
 	toUpdateCheck,
 } from "./update";
-import { AuditLog } from "./audit";
+import { AuditLog, recordScreeningRefusal, toScreeningClearance } from "./audit";
 import packageJson from "../package.json";
 
 /** Version baked in by the release build, or the package version when run from source. */
@@ -79,7 +83,7 @@ Usage:
   fold-server user add <name>       Create a per-user access token and print their link
   fold-server user list             List configured lab users
   fold-server user revoke <name>    Revoke a user's access token
-  fold-server update [--channel stable|beta] [--no-engines]
+  fold-server update [--channel stable|beta] [--no-engines] [--no-screener-install]
                                     Install the latest release on your channel; on a terminal it then asks which
                                     missing folding engines to install (nothing is installed without an answer)
   fold-server engines [install|list] [names...]
@@ -113,6 +117,10 @@ Options:
   --openfold3 <cmd>   The run_openfold command for OpenFold3 (default "run_openfold")
   --esmfold <cmd>     The command for ESMFold (default "esm-fold", then the installed esmfold-hf)
   --alphafold3 <cmd>  The alphafold3 command for local AlphaFold3 (default "alphafold3")
+  --no-screener-install  Skip screener setup without changing screening policy
+  --commec-databases <dir>  Screen jobs with the local IBBIS commec screener using these reference databases
+  --commec <cmd>      The commec command (default "commec")
+  --commec-threads <n>  Threads for commec screen (default: commec's own)
   --no-engines        Do not ask about installing folding engines during 'fold-server update'
   --python <path>     Python used for engine venvs (default: the newest python3.X each engine supports)
   --model <engine>    Engine for 'fold-server submit' (${LOCAL_ENGINES.join(", ")})
@@ -135,7 +143,8 @@ Options:
 
 Biosecurity screening:
   All servers require screening. Without a provider, submissions, chain edits and retries
-  are refused. Admins can review refusal metadata in Settings > Fold servers.
+  are refused. Screening and prediction require online permission from the site.
+  Admins can review refusal metadata in Settings > Fold servers.
 `;
 
 /** Shape of the parts of `Bun.serve` this file uses, since the project has no Bun types. */
@@ -154,10 +163,16 @@ function fail(message: string): never {
 	process.exit(1);
 }
 
+function parseIntFlag(raw: string, flag: string, min: number, max: number): number {
+	const value = Number(raw);
+	if (!Number.isSafeInteger(value) || value < min || value > max) {
+		fail(`${flag} must be an integer from ${min} to ${max}`);
+	}
+	return value;
+}
+
 function readPort(value: string, flag: string): number {
-	const port = Number(value);
-	if (!Number.isInteger(port) || port < 1 || port > 65535) fail(`${flag} must be a number from 1 to 65535`);
-	return port;
+	return parseIntFlag(value, flag, 1, 65535);
 }
 
 function bracket(host: string): string {
@@ -186,6 +201,10 @@ const { values, positionals } = (() => {
 				openfold3: { type: "string" },
 				esmfold: { type: "string" },
 				alphafold3: { type: "string" },
+				"no-screener-install": { type: "boolean", default: false },
+				"commec-databases": { type: "string" },
+				commec: { type: "string" },
+				"commec-threads": { type: "string" },
 				"no-engines": { type: "boolean", default: false },
 				python: { type: "string" },
 				model: { type: "string" },
@@ -225,15 +244,24 @@ if (pairingFlag !== undefined && pairingFlag !== "greedy" && pairingFlag !== "co
 	fail("--msa-pairing-strategy must be greedy or complete");
 }
 
-function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owner" | "max-queued", max: number) {
+function limit(flag: "retention-days" | "max-job-minutes" | "max-queued-per-owner" | "max-queued" | "commec-threads", max: number) {
 	const raw = values[flag];
-	if (raw === undefined) return undefined;
-	const value = Number(raw);
-	if (!Number.isSafeInteger(value) || value < 1 || value > max) fail("--" + flag + " must be an integer from 1 to " + max);
-	return value;
+	return raw === undefined ? undefined : parseIntFlag(raw, `--${flag}`, 1, max);
 }
 
-const screeningPolicy: ScreeningPolicy = {};
+const checkPermission = () => checkPredictions(VERSION);
+const screeningPolicy: ScreeningPolicy = values["commec-databases"]
+	? {
+			provider: guardedProvider(commecProvider({
+				command: values.commec || "commec",
+				databases: values["commec-databases"],
+				workDir: join(dir, "screening"),
+				threads: limit("commec-threads", 256),
+			}), checkPermission),
+			background: true,
+			timeoutMs: 30 * 60_000,
+		}
+	: {};
 
 function openAuditLog(retentionDays?: number): AuditLog {
 	return new AuditLog(dir, {
@@ -251,20 +279,10 @@ function openAuditLog(retentionDays?: number): AuditLog {
 async function screenOrFail(chains: Job["chains"], jobId?: string): Promise<NonNullable<Job["screening"]>> {
 	const decision = await screenJob({ kind: "fold", sequences: screeningSequences(chains) }, screeningPolicy);
 	if (!decision.allowed) {
-		try {
-			openAuditLog().record({
-				at: new Date().toISOString(),
-				kind: "fold",
-				outcome: decision.unavailable ? "unavailable" : "refused",
-				provider: decision.provider,
-				requester: "cli",
-				scope: "local",
-				jobId,
-			});
-		} catch {}
+		recordScreeningRefusal(openAuditLog(), decision, { requester: "cli", scope: "local", jobId });
 		fail(decision.reason);
 	}
-	return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
+	return toScreeningClearance(decision);
 }
 
 const queueLimits = { retentionDays: limit("retention-days", 36500), maxQueued: limit("max-queued", 1_000_000), maxQueuedPerOwner: limit("max-queued-per-owner", 1_000_000) };
@@ -305,8 +323,7 @@ function resolveWorkers(): { workers: (string | undefined)[]; gpus: string[] } {
 		return { workers: gpus, gpus };
 	}
 	if (values.workers) {
-		const count = Number(values.workers);
-		if (!Number.isInteger(count) || count < 1 || count > 64) fail("--workers must be an integer from 1 to 64");
+		const count = parseIntFlag(values.workers, "--workers", 1, 64);
 		return { workers: Array.from({ length: count }, () => undefined), gpus: [] };
 	}
 	return { workers: [undefined], gpus: [] };
@@ -440,6 +457,8 @@ async function offerEngines() {
 }
 
 async function runUpdate() {
+	if (values["no-screener-install"]) console.log("Skipping screener setup. Screening policy is unchanged.");
+	else console.log("No verified screener release is configured. This update cannot install a screening provider.");
 	if (!isCompiledBinary(bun?.main)) fail("updates only work for the installed binary; use git pull when running from source");
 	const config = loadConfig(dir);
 	const channel = channelFlag ?? config.channel ?? channelOf(VERSION);
@@ -529,6 +548,16 @@ async function runSubmit() {
 	console.log(`Queued ${job.id}  (${job.chains.length} chains, ${jobResidues(job)} residues)`);
 }
 
+function openPendingJob(usage: string): { id: string; store: JobStore; job: Job } {
+	const id = positionals[1];
+	if (!id) fail(usage);
+	const store = new JobStore(dir, queueLimits);
+	const job = store.get(id);
+	if (!job) fail(`job "${id}" not found`);
+	if (job.status === "done") fail(`job "${id}" is already done`);
+	return { id, store, job };
+}
+
 function runExport() {
 	const id = positionals[1];
 	if (!id) fail("usage: fold-server export <job-id> [out.zip]");
@@ -538,14 +567,10 @@ function runExport() {
 	if (job.status !== "done") fail(`job "${id}" is ${job.status}, not done`);
 	const bundle = store.readBundle(id);
 	if (!bundle) fail(`result for job "${id}" is missing`);
-	const models =
-		bundle.models && bundle.models.length > 0
-			? bundle.models
-			: [{ index: 0, text: bundle.text, format: bundle.format, confidence: bundle.confidence }];
-	const zip = buildResultBundle({ name: job.name, models, yaml: bundle.yaml, provenance: bundle.provenance });
-	const outPath = positionals[2] || `${job.name.replace(/[\\/:*?"<>|\s]+/g, "_") || job.id}.zip`;
+	const { zip, safeName, modelCount } = buildJobArchive(job, bundle);
+	const outPath = positionals[2] || `${safeName}.zip`;
 	writeFileSync(outPath, zip);
-	console.log(`Exported job ${job.id} (${zip.length} bytes, ${models.length} model${models.length === 1 ? "" : "s"})`);
+	console.log(`Exported job ${job.id} (${zip.length} bytes, ${modelCount} model${modelCount === 1 ? "" : "s"})`);
 }
 
 async function start() {
@@ -554,22 +579,23 @@ async function start() {
 	if (!bun) fail("run fold-server with Bun (https://bun.sh)");
 	const log = new LogBuffer();
 	const config = loadConfig(dir);
+	let configDirty = false;
 	if (publicUrlFlag !== undefined && publicUrlFlag !== (config.publicUrl ?? "")) {
 		if (publicUrlFlag) config.publicUrl = publicUrlFlag;
 		else delete config.publicUrl;
-		saveConfig(dir, config);
+		configDirty = true;
 	}
 	const { token, users } = config;
 	if (channelFlag && channelFlag !== config.channel) {
 		config.channel = channelFlag;
-		saveConfig(dir, config);
+		configDirty = true;
 	}
 	const channel = config.channel ?? channelOf(VERSION);
 	const telemetryChange = applyTelemetryFlags(config, values["no-telemetry"], values.telemetry);
 	if (telemetryChange) {
 		if (telemetryChange.telemetry === false) config.telemetry = false;
 		else delete config.telemetry;
-		saveConfig(dir, config);
+		configDirty = true;
 	}
 	const heartbeatKey = process.env.FOLD_SERVER_HEARTBEAT_API_KEY?.trim();
 	delete process.env.FOLD_SERVER_HEARTBEAT_API_KEY;
@@ -578,9 +604,10 @@ async function start() {
 		const withId = withInstallId(config);
 		if (withId?.installId) {
 			config.installId = withId.installId;
-			saveConfig(dir, config);
+			configDirty = true;
 		}
 	}
+	if (configDirty) saveConfig(dir, config);
 	const publicUrl = publicUrlFlag === undefined ? config.publicUrl : publicUrlFlag || undefined;
 	const overrides = explicitEngineOverrides();
 	const engineCommands = resolveEngineCommands(dir, overrides);
@@ -613,6 +640,11 @@ async function start() {
 
 	const store = new JobStore(dir, queueLimits);
 	const audit = openAuditLog(store.retentionDays);
+	const screener = new ScreeningWorker(store, screeningPolicy, {
+		audit,
+		onCleared: () => queue.wake(),
+		onError: () => log.info("Screening worker interrupted. Retrying in 30 seconds."),
+	});
 	const purge = () => {
 		try {
 			const count = store.purgeExpired();
@@ -634,7 +666,7 @@ async function start() {
 		memoryLimit,
 		workDir: join(dir, "work"),
 	});
-	const queue = new JobQueue(store, runner, (message) => log.info(message), {
+	const queue = new JobQueue(store, guardedRunner(runner, checkPermission), (message) => log.info(message), {
 		workers,
 		defaultMsaServer: Boolean(msaServerUrl),
 		maxJobMinutes,
@@ -654,6 +686,7 @@ async function start() {
 
 	async function stop() {
 		stopping = true;
+		screener.close();
 		clearInterval(retentionTimer);
 		if (emergencyTimer) clearInterval(emergencyTimer);
 		if (heartbeatTimer) clearInterval(heartbeatTimer);
@@ -768,9 +801,13 @@ async function start() {
 		origins,
 		dev: values.dev,
 		screening: screeningPolicy,
+		screeningInputs: COMMEC_INPUTS,
+		checkPredictions: screeningPolicy.provider ? checkPermission : undefined,
 		audit,
+		screener,
 		version: VERSION,
 		msaMode,
+		msaHost: msaHost(msaServerUrl),
 		gpus,
 		engines: detected.available,
 		admin: {
@@ -822,6 +859,8 @@ async function start() {
 	);
 	if (process.stdout.isTTY) printLink(token, publicUrl, undefined, config.name);
 	if (screeningMode(screeningPolicy) === "required") log.info("Biosecurity screening is required. This server cannot accept jobs until a provider is configured.");
+	else log.info(`Biosecurity screening: ${screeningPolicy.provider?.name}${screeningPolicy.background ? " (in the background)" : ""}.`);
+	screener.wake();
 
 	queue.wake();
 
@@ -887,21 +926,11 @@ if (values.version) {
 } else if (command === "export") {
 	runExport();
 } else if (command === "cancel") {
-	const id = positionals[1];
-	if (!id) fail("usage: fold-server cancel <job-id>");
-	const store = new JobStore(dir, queueLimits);
-	const job = store.get(id);
-	if (!job) fail(`job "${id}" not found`);
-	if (job.status === "done") fail(`job "${id}" is already done`);
+	const { id, store } = openPendingJob("usage: fold-server cancel <job-id>");
 	store.update(id, { status: "cancelled", finishedAt: new Date().toISOString() });
 	console.log(`Cancelled ${id}`);
 } else if (command === "retry") {
-	const id = positionals[1];
-	if (!id) fail("usage: fold-server retry <job-id>");
-	const store = new JobStore(dir, queueLimits);
-	const job = store.get(id);
-	if (!job) fail(`job "${id}" not found`);
-	if (job.status === "done") fail(`job "${id}" is already done`);
+	const { id, store, job } = openPendingJob("usage: fold-server retry <job-id>");
 	if (job.model === "alphafold3") fail(AF3_WARNING);
 	if (job.status !== "queued") checkAdmission(store, job);
 	screenOrFail(job.chains, id)

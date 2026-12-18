@@ -87,8 +87,9 @@ export function WelcomeDialog({
 							<h2 id="welcome-title" className="text-2xl font-bold">
 								{name ? `Welcome, ${name}.` : "Welcome."}
 							</h2>
-							<p className="text-secondary-font-color">How should we get you started? You can change this later in Settings.</p>
+							<p className="text-secondary-font-color">Choose how much guidance you’d like. You can change this later in Settings.</p>
 						</div>
+						<p className="text-amber-200">New predictions are paused. You can try a tour, explore the viewer and open existing results.</p>
 						<ExperienceChoices
 							onChoose={(experience) => {
 								if (experience === "learner") setAskCourse(true);

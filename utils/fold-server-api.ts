@@ -1,4 +1,4 @@
-import { MIN_SEQUENCE_LENGTH, VALID_CCD, VALID_RESIDUES } from "./chains";
+import { MIN_SEQUENCE_LENGTH, VALID_CCD, VALID_RESIDUES, moleculeName } from "./chains";
 import { LOCAL_ENGINES, LocalEngine, isLocalEngine } from "./models";
 import {
 	ConfidenceMetrics,
@@ -8,6 +8,7 @@ import {
 	LigandFormat,
 	MoleculeType,
 	MsaMode,
+	PredictionInput,
 	PredictionOptions,
 	ResidueModification,
 	RunProvenance,
@@ -53,7 +54,7 @@ export type JobChain = {
 };
 
 /** Where a job is in its life. */
-export type JobStatus = "queued" | "running" | "done" | "failed" | "cancelled";
+export type JobStatus = "screening" | "queued" | "running" | "done" | "failed" | "cancelled";
 
 /** Compact metrics cached on a completed job so listings and CSV exports don't need to read full structures. */
 export type JobSummary = {
@@ -74,6 +75,8 @@ export type JobScreening = {
 	provider: string;
 	/** The provider's reference for the check. */
 	reference?: string;
+	/** Optional note recorded with the clearance, such as chains too short to screen. */
+	note?: string;
 	/** When it was screened, as an ISO timestamp. */
 	at: string;
 };
@@ -158,6 +161,22 @@ export type UpdateJobRequest = {
 /** MSA privacy posture reported by a fold server. */
 export type ServerMsaMode = "none" | "local" | "public-colabfold";
 
+/**
+ * Reports an input type the server cannot screen.
+ * @param supported Input types advertised by the server, absent on older builds.
+ * @param chains Chains selected for the job.
+ * @returns A compatibility warning or null when no incompatibility is known.
+ */
+export function screeningInputProblem(
+	supported: ServerInfo["screeningInputs"],
+	chains: readonly { type: MoleculeType }[],
+): string | null {
+	if (supported === undefined) return null;
+	if (!Array.isArray(supported)) return "This fold-server reported invalid screening capabilities.";
+	const unsupported = chains.find(({ type }) => type !== "ligand" && !supported.includes(type));
+	return unsupported ? "This fold-server version cannot screen " + moleculeName(unsupported.type) + " chains." : null;
+}
+
 /** What `GET /api/info` returns. */
 export type ServerInfo = {
 	/** Always `fold-server`. */
@@ -179,6 +198,8 @@ export type ServerInfo = {
 	retentionDays?: number;
 	/** Current servers report `provider` or `required`. Older servers may omit the field or report `unscreened`. */
 	screening?: "provider" | "unscreened" | "required";
+	/** Input types the server build understands. This does not indicate provider availability or clearance. */
+	screeningInputs?: readonly Exclude<MoleculeType, "ligand">[];
 	/** Whether this connection carries an explicit non-commercial classification. */
 	allowAlphaFold3?: boolean;
 	maxJobMinutes?: number;
@@ -188,6 +209,8 @@ export type ServerInfo = {
 	gpus?: string[];
 	/** Server-side MSA privacy posture. */
 	msaMode?: ServerMsaMode;
+	/** Host of the alignment service that receives sequences of jobs that opt in. Older servers leave it out. */
+	msaHost?: string;
 	/** Name of the caller, for per-user tokens and organization tickets. */
 	user?: string;
 	/** Whether the caller can manage the server (`admin`) or only use it (`user`). Older servers leave it out. */
@@ -409,6 +432,45 @@ export function readChains(value: unknown): { ok: true; chains: JobChain[] } | {
 }
 
 /**
+ * Converts workbench chain inputs into fold-server job chains, omitting default/empty fields.
+ * @param inputs Chains from the workbench or batch dialog.
+ * @returns Normalized job chains ready for submission.
+ */
+export function toJobChains(inputs: readonly PredictionInput[]): JobChain[] {
+	return inputs.map((input) => ({
+		id: input.id,
+		type: input.type,
+		sequence: input.sequence,
+		...(input.copies && input.copies > 1 ? { copies: input.copies } : {}),
+		...(input.cyclic ? { cyclic: true } : {}),
+		...(input.type === "ligand" ? { ligandFormat: input.ligandFormat ?? "smiles" } : {}),
+		...(input.type === "ligand" && input.predictAffinity ? { predictAffinity: true } : {}),
+		...(input.modifications && input.modifications.length > 0 ? { modifications: input.modifications } : {}),
+		...(input.customMsa ? { customMsa: input.customMsa } : {}),
+	}));
+}
+
+/**
+ * Validates one numeric option field within an inclusive range.
+ */
+function readOptionNumber(
+	raw: Record<string, unknown>,
+	key: string,
+	min: number,
+	max: number,
+	integer: boolean,
+): { ok: true; value?: number } | { ok: false; message: string } {
+	const value = raw[key];
+	if (value === undefined) return { ok: true };
+	const valid = typeof value === "number" && (integer ? Number.isInteger(value) : Number.isFinite(value)) && value >= min && value <= max;
+	if (!valid) {
+		const maxText = integer ? String(max) : max.toFixed(1);
+		return { ok: false, message: `${key} must be ${integer ? "an integer" : "a number"} from ${min} to ${maxText}` };
+	}
+	return { ok: true, value };
+}
+
+/**
  * Validates optional inference hyperparameters.
  */
 export function readOptions(value: unknown): { ok: true; options?: PredictionOptions } | { ok: false; message: string } {
@@ -419,35 +481,17 @@ export function readOptions(value: unknown): { ok: true; options?: PredictionOpt
 	const raw = value as Record<string, unknown>;
 	const options: PredictionOptions = {};
 
-	if (raw.recyclingSteps !== undefined) {
-		if (typeof raw.recyclingSteps !== "number" || !Number.isInteger(raw.recyclingSteps) || raw.recyclingSteps < 1 || raw.recyclingSteps > 10) {
-			return { ok: false, message: "recyclingSteps must be an integer from 1 to 10" };
-		}
-		options.recyclingSteps = raw.recyclingSteps;
-	}
-	if (raw.samplingSteps !== undefined) {
-		if (typeof raw.samplingSteps !== "number" || !Number.isInteger(raw.samplingSteps) || raw.samplingSteps < 10 || raw.samplingSteps > 500) {
-			return { ok: false, message: "samplingSteps must be an integer from 10 to 500" };
-		}
-		options.samplingSteps = raw.samplingSteps;
-	}
-	if (raw.diffusionSamples !== undefined) {
-		if (typeof raw.diffusionSamples !== "number" || !Number.isInteger(raw.diffusionSamples) || raw.diffusionSamples < 1 || raw.diffusionSamples > 10) {
-			return { ok: false, message: "diffusionSamples must be an integer from 1 to 10" };
-		}
-		options.diffusionSamples = raw.diffusionSamples;
-	}
-	if (raw.stepScale !== undefined) {
-		if (typeof raw.stepScale !== "number" || !Number.isFinite(raw.stepScale) || raw.stepScale < 0.5 || raw.stepScale > 3.0) {
-			return { ok: false, message: "stepScale must be a number from 0.5 to 3.0" };
-		}
-		options.stepScale = raw.stepScale;
-	}
-	if (raw.seed !== undefined) {
-		if (typeof raw.seed !== "number" || !Number.isInteger(raw.seed) || raw.seed < 0 || raw.seed > 2_147_483_647) {
-			return { ok: false, message: "seed must be an integer from 0 to 2147483647" };
-		}
-		options.seed = raw.seed;
+	const numericFields: [keyof Pick<PredictionOptions, "recyclingSteps" | "samplingSteps" | "diffusionSamples" | "stepScale" | "seed">, number, number, boolean][] = [
+		["recyclingSteps", 1, 10, true],
+		["samplingSteps", 10, 500, true],
+		["diffusionSamples", 1, 10, true],
+		["stepScale", 0.5, 3.0, false],
+		["seed", 0, 2_147_483_647, true],
+	];
+	for (const [key, min, max, integer] of numericFields) {
+		const checked = readOptionNumber(raw, key, min, max, integer);
+		if (!checked.ok) return checked;
+		if (checked.value !== undefined) options[key] = checked.value;
 	}
 	if (raw.usePotentials !== undefined) {
 		if (typeof raw.usePotentials !== "boolean") return { ok: false, message: "usePotentials must be a boolean" };
@@ -570,14 +614,30 @@ export function serverMsaProblem(model: LocalEngine, mode?: ServerMsaMode): stri
 }
 
 /**
- * Applies the admin policy to explicit and legacy job preferences.
+ * Applies the admin policy to a job's alignment choice. External alignment is opt-in:
+ * a job without an explicit `server` choice, including legacy jobs, never uses it.
  * @param mode Job preference, if present.
  * @param enabled Whether the admin enabled a configured endpoint.
  * @param model Selected engine, defaulting to the legacy Boltz-2 engine.
  * @returns Whether this job may use the configured endpoint.
  */
 export function wantsMsaServer(mode: MsaMode | undefined, enabled: boolean, model: LocalEngine = "boltz2"): boolean {
-	return mode !== "single" && !serverMsaProblem(model, enabled ? "local" : "none");
+	return mode === "server" && !serverMsaProblem(model, enabled ? "local" : "none");
+}
+
+/**
+ * Reduces a configured alignment endpoint to the host shown to users before they opt in.
+ * @param url The admin's MSA server URL.
+ * @returns The host (with port when not default), or undefined when the URL is missing or invalid.
+ */
+export function msaHost(url: string | undefined): string | undefined {
+	if (!url) return undefined;
+	try {
+		const host = new URL(url).host;
+		return host || undefined;
+	} catch {
+		return undefined;
+	}
 }
 
 /**
@@ -628,6 +688,7 @@ export const SERVER_GUIDE_URL = "https://github.com/Mooshay105/protein-fold-pred
  * @returns A short status line.
  */
 export function describeJob(job: Job): string {
+	if (job.status === "screening") return "Biosecurity screening...";
 	if (job.status === "queued") {
 		const place = (job.position ?? 0) + 1;
 		return place === 1 ? "Queued, next up" : `Queued, #${place} in line`;

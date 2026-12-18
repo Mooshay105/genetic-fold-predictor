@@ -5,12 +5,19 @@ import {
 	MAX_JOB_NAME_LENGTH,
 	describeJob,
 	jobResidues,
+	msaHost,
 	parseServerLink,
 	readChains,
+	readConstraints,
+	readModel,
+	readName,
+	readOptions,
+	readTemplates,
+	screeningInputProblem,
+	serverLink,
+	toJobChains,
 	toServerOptions,
 	wantsMsaServer,
-	readName,
-	serverLink,
 } from "./fold-server-api";
 
 function job(overrides: Partial<Job>): Job {
@@ -24,6 +31,16 @@ function job(overrides: Partial<Job>): Job {
 		...overrides,
 	};
 }
+
+test("screening compatibility checks every polymer and leaves legacy servers to enforce their policy", () => {
+	const mixed = [{ type: "dna" }, { type: "ligand" }, { type: "protein" }] as const;
+	expect(screeningInputProblem(undefined, mixed)).toBeNull();
+	expect(screeningInputProblem(["dna"], mixed)).toContain("protein");
+	expect(screeningInputProblem(["dna", "protein"], mixed)).toBeNull();
+	expect(screeningInputProblem(["dna"], [{ type: "rna" }])).toContain("RNA");
+	expect(screeningInputProblem([], [{ type: "dna" }])).toContain("DNA");
+	expect(screeningInputProblem([], [{ type: "ligand" }])).toBeNull();
+});
 
 test("reads the link the server prints", () => {
 	expect(parseServerLink(" http://localhost:8765/?token=abc ")).toEqual({
@@ -114,13 +131,13 @@ test("caps chain count and rejects short or malformed chains", () => {
 	expect(readChains([{ id: "A", type: "protein", sequence: "mg" }])).toMatchObject({ ok: false });
 });
 
-test("wantsMsaServer follows the job, then the server default", () => {
+test("wantsMsaServer needs an explicit opt-in and an enabled endpoint", () => {
 	expect(wantsMsaServer("server", false)).toBe(false);
 	expect(wantsMsaServer("server", true)).toBe(true);
 	expect(wantsMsaServer(undefined, true, "openfold3")).toBe(false);
 	expect(wantsMsaServer("server", true, "protenix")).toBe(false);
 	expect(wantsMsaServer("single", true)).toBe(false);
-	expect(wantsMsaServer(undefined, true)).toBe(true);
+	expect(wantsMsaServer(undefined, true)).toBe(false);
 	expect(wantsMsaServer(undefined, false)).toBe(false);
 });
 
@@ -150,4 +167,88 @@ test("links carry an optional server name that the site can fill in", () => {
 	expect(parseServerLink(link)).toEqual({ ok: true, connection: { url: "https://fold.example.ts.net", token: "tok" }, name: "Lab GPU & co" });
 	expect(serverLink("https://x.example", "tok", "  ")).toBe("https://x.example/#token=tok");
 	expect(parseServerLink("https://x.example/#token=tok&name=")).toEqual({ ok: true, connection: { url: "https://x.example", token: "tok" } });
+});
+
+test("msaHost shows only the host and port of the alignment service", () => {
+	expect(msaHost("https://msa.uni.example:8443/api?key=secret")).toBe("msa.uni.example:8443");
+	expect(msaHost("http://10.0.0.5/")).toBe("10.0.0.5");
+	expect(msaHost(undefined)).toBeUndefined();
+	expect(msaHost("")).toBeUndefined();
+	expect(msaHost("not a url")).toBeUndefined();
+});
+
+test("toJobChains omits default copies and empty modifications while preserving real extras", () => {
+	expect(
+		toJobChains([
+			{ id: "A", type: "protein", sequence: "MGREE", copies: 1, modifications: [] },
+			{ id: "B", type: "ligand", sequence: "ATP", ligandFormat: "ccd", predictAffinity: true, copies: 2 },
+		]),
+	).toEqual([
+		{ id: "A", type: "protein", sequence: "MGREE" },
+		{ id: "B", type: "ligand", sequence: "ATP", ligandFormat: "ccd", predictAffinity: true, copies: 2 },
+	]);
+});
+
+test("readOptions validates ranges and enum values", () => {
+	expect(readOptions(undefined)).toEqual({ ok: true });
+	expect(
+		readOptions({
+			recyclingSteps: 3,
+			samplingSteps: 50,
+			diffusionSamples: 2,
+			stepScale: 1.5,
+			seed: 42,
+			usePotentials: true,
+			msaMode: "server",
+			outputFormat: "mmcif",
+		}),
+	).toEqual({
+		ok: true,
+		options: {
+			recyclingSteps: 3,
+			samplingSteps: 50,
+			diffusionSamples: 2,
+			stepScale: 1.5,
+			seed: 42,
+			usePotentials: true,
+			msaMode: "server",
+			outputFormat: "mmcif",
+		},
+	});
+	expect(readOptions({ stepScale: 4 })).toEqual({ ok: false, message: "stepScale must be a number from 0.5 to 3.0" });
+	expect(readOptions({ recyclingSteps: 0 })).toEqual({ ok: false, message: "recyclingSteps must be an integer from 1 to 10" });
+	for (const bad of [
+		null,
+		[],
+		{ samplingSteps: 9 },
+		{ diffusionSamples: 11 },
+		{ seed: -1 },
+		{ usePotentials: "yes" },
+		{ msaMode: "nvidia" },
+		{ outputFormat: "xyz" },
+	]) {
+		expect(readOptions(bad).ok).toBe(false);
+	}
+});
+
+test("readConstraints, readTemplates and readModel validate structured inputs", () => {
+	expect(readModel(undefined)).toEqual({ ok: true });
+	expect(readModel("chai1")).toEqual({ ok: true, model: "chai1" });
+	expect(readModel("unknown").ok).toBe(false);
+
+	expect(
+		readConstraints([
+			{ type: "pocket", binder: "B", contacts: [["A", 10]], maxDistance: 6, force: true },
+			{ type: "bond", atom1: ["A", 1, "SG"], atom2: ["B", 2, "C1"] },
+		]),
+	).toMatchObject({ ok: true });
+	expect(readConstraints("nope").ok).toBe(false);
+	expect(readConstraints([{ type: "pocket", binder: "B", contacts: [] }]).ok).toBe(false);
+	expect(readConstraints([{ type: "bond", atom1: ["A", 0, "SG"], atom2: ["B", 1, "C1"] }]).ok).toBe(false);
+	expect(readConstraints([{ type: "other" }]).ok).toBe(false);
+
+	expect(readTemplates([{ name: "t.cif", format: "cif", text: "data_t", chainId: "A" }])).toMatchObject({ ok: true });
+	expect(readTemplates("nope").ok).toBe(false);
+	expect(readTemplates([{ name: "", format: "cif", text: "data_t" }]).ok).toBe(false);
+	expect(readTemplates([{ name: "t.xyz", format: "xyz", text: "x" }]).ok).toBe(false);
 });

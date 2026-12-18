@@ -69,18 +69,42 @@ function failure(): { ok: false; message: string } {
 	return { ok: false, message: "Could not reach the account service. Try again in a moment." };
 }
 
+async function serverAccess(kind: "request" | "job" = "request", shared = true) {
+	try {
+		const access = await workAccess(kind);
+		if (!access.ok || !shared || !access.orgId) return access;
+		const client = await clerkClient();
+		const { data, totalCount } = await client.organizations.getOrganizationMembershipList({
+			organizationId: access.orgId, userId: [access.userId], limit: 1,
+		});
+		const membership = data[0];
+		if (totalCount !== 1 || data.length !== 1 || membership?.organization?.id !== access.orgId ||
+			membership.publicUserData?.userId !== access.userId || !membership.role) {
+			return { ok: false, message: "Your organization access changed. Refresh the page and select an organization." } as const;
+		}
+		return { ...access, isAdmin: access.isAdmin && membership.role === "org:admin" };
+	} catch {
+		return failure();
+	}
+}
+
 /**
  * Lists the fold servers of the signed-in user's active organization.
  * @returns Who is signed in, their organization and role, and its servers.
  */
 export async function listOrgServers(): Promise<ActionResult<OrgServerList>> {
 	try {
-		const access = await workAccess();
+		const access = await serverAccess();
 		if (!access.ok) return access;
 		const { orgId, isAdmin } = access;
 		if (!orgId) return { ok: true, value: { signedIn: true, orgId, isAdmin: false, servers: [] } };
 		const { servers } = await loadServers(orgId);
-		return { ok: true, value: { signedIn: true, orgId, isAdmin, servers: servers.map(toOrgServer) } };
+		return {
+			ok: true,
+			value: {
+				signedIn: true, orgId, isAdmin, servers: servers.map(toOrgServer),
+			},
+		};
 	} catch {
 		return failure();
 	}
@@ -93,7 +117,7 @@ export async function listOrgServers(): Promise<ActionResult<OrgServerList>> {
  * @returns The server URL and ticket, or why there is none.
  */
 export async function getServerTicket(serverId: string): Promise<ActionResult<TicketConnection>> {
-	const access = await workAccess();
+	const access = await serverAccess();
 	if (!access.ok) return access;
 	return issueTicket(access, serverId);
 }
@@ -106,7 +130,7 @@ export async function getServerTicket(serverId: string): Promise<ActionResult<Ti
  * @returns A one-use connection for an organization or null for a personal connection.
  */
 export async function authorizeJob(serverId?: string, instance?: string, model: LocalEngine = "boltz2"): Promise<ActionResult<ServerConnection | null>> {
-	const access = await workAccess("job");
+	const access = await serverAccess("job", serverId !== undefined);
 	if (!access.ok) return access;
 	if (!isLocalEngine(model)) return { ok: false, message: "Unknown model." };
 	if (model === "alphafold3" && (!serverId || !instance)) return { ok: false, message: AF3_WARNING };
@@ -151,7 +175,7 @@ async function issueTicket(
  */
 export async function addOrgServer(name: string, link: string): Promise<ActionResult<OrgServer[]>> {
 	try {
-		const access = await workAccess();
+		const access = await serverAccess();
 		if (!access.ok) return access;
 		const { orgId, isAdmin } = access;
 		if (!orgId || !isAdmin) return { ok: false, message: "Only organization admins can add fold servers." };
@@ -189,7 +213,7 @@ export async function addOrgServer(name: string, link: string): Promise<ActionRe
  */
 export async function removeOrgServer(serverId: string): Promise<ActionResult<OrgServer[]>> {
 	try {
-		const access = await workAccess();
+		const access = await serverAccess();
 		if (!access.ok) return access;
 		const { orgId, isAdmin } = access;
 		if (!orgId || !isAdmin) return { ok: false, message: "Only organization admins can remove fold servers." };

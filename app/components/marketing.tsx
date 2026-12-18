@@ -2,9 +2,9 @@
 
 import { SignUpButton } from "@clerk/nextjs";
 import Link from "next/link";
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { Logo } from "./icons";
-import { MoleculeViewer } from "./molecule-viewer";
 import { SiteFooter } from "./site-footer";
 import { AccountControls } from "./site-header";
 import { button, primaryButton } from "./ui";
@@ -12,6 +12,8 @@ import { Structure } from "@/utils/types";
 import { fetchPdbStructure } from "@/utils/pdb";
 import { WorkbenchLink } from "./workbench-link";
 import { VIEWER_BACKGROUND, ViewerStyle } from "@/utils/viewer-style";
+
+const MoleculeViewer = dynamic(() => import("./molecule-viewer").then(module => module.MoleculeViewer));
 
 /** How the hero structure is drawn: a rainbow from the first residue to the last, turning slowly. */
 const HERO_STYLE: ViewerStyle = { representation: "cartoon", color: "spectrum", spin: true, surface: false };
@@ -23,11 +25,11 @@ const STEPS = [
 		body: "Paste a sequence or a FASTA file, search UniProt by name, or pull every chain out of a PDB entry.",
 	},
 	{
-		title: "Queue it on your fold-server",
-		body: "Run Boltz-2, Boltz-1, Chai-1, Protenix v1, OpenFold3, or ESMFold on a fold-server you or your organization host.",
+		title: "Explore the workbench",
+		body: "Try a guided tour or explore the model settings. New jobs and retries are paused until biosecurity screening is available.",
 	},
 	{
-		title: "Inspect the result",
+		title: "Inspect existing results",
 		body: "Colour by pLDDT, read the PAE map, superpose known PDBs, and download every model with its confidence scores.",
 	},
 ];
@@ -50,14 +52,27 @@ const FEATURES = [
 
 function HeroStructure() {
 	const [structure, setStructure] = useState<Structure | null>(null);
+	const [failed, setFailed] = useState(false);
+	const [attempt, setAttempt] = useState(0);
+	const [spin, setSpin] = useState(false);
+
+	useEffect(() => {
+		const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+		const sync = () => setSpin(!motion.matches);
+		sync();
+		motion.addEventListener("change", sync);
+		return () => motion.removeEventListener("change", sync);
+	}, []);
 
 	useEffect(() => {
 		const controller = new AbortController();
 		fetchPdbStructure("1UBQ", controller.signal)
 			.then((result) => setStructure({ text: result.text, format: result.format }))
-			.catch(() => {});
+			.catch(() => {
+				if (!controller.signal.aborted) setFailed(true);
+			});
 		return () => controller.abort();
-	}, []);
+	}, [attempt]);
 
 	return (
 		<figure className="flex flex-col gap-2">
@@ -66,18 +81,32 @@ function HeroStructure() {
 					<MoleculeViewer
 						structure={structure}
 						background={VIEWER_BACKGROUND}
-						viewerStyle={HERO_STYLE}
+						viewerStyle={{ ...HERO_STYLE, spin }}
 						onViewer={() => {}}
 						className="absolute inset-0"
 					/>
+				) : failed ? (
+					<div className="absolute inset-0 grid place-content-center justify-items-center gap-3 p-4 text-center">
+						<p role="status">Couldn’t load the example from RCSB PDB.</p>
+						<button type="button" className={button} onClick={() => {
+							setFailed(false);
+							setAttempt(value => value + 1);
+						}}>Try again</button>
+					</div>
 				) : (
-					<div className="absolute inset-0 flex items-center justify-center text-secondary-font-color/40">
+					<div role="status" className="absolute inset-0 flex items-center justify-center text-secondary-font-color/40">
+						<span className="sr-only">Loading the example structure</span>
 						<Logo size={96} />
 					</div>
 				)}
 			</div>
-			<figcaption className="text-secondary-font-color text-sm">
-				Ubiquitin (PDB 1UBQ), 76 residues, coloured from start to end. Drag it to turn it.
+			<figcaption className="flex flex-wrap items-center justify-between gap-2 text-secondary-font-color text-sm">
+				<span className="flex-1 min-w-40">Ubiquitin (PDB 1UBQ), 76 residues, coloured from start to end.</span>
+				{structure && (
+					<button type="button" className={button} onClick={() => setSpin(value => !value)}>
+						{spin ? "Pause rotation" : "Start rotation"}
+					</button>
+				)}
 			</figcaption>
 		</figure>
 	);
@@ -86,6 +115,7 @@ function HeroStructure() {
 export function Marketing() {
 	return (
 		<div className="min-h-dvh flex flex-col">
+			<a href="#main-content" className="skip-link">Skip to main content</a>
 			<header className="flex flex-row flex-wrap items-center gap-x-3 gap-y-2 px-4 sm:px-8 py-3 pt-[max(0.75rem,env(safe-area-inset-top))] border-b-2 border-line">
 				<Link href="/" className="flex flex-row items-center gap-2 font-bold text-lg">
 					<Logo />
@@ -95,6 +125,9 @@ export function Marketing() {
 					<Link href="/docs" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
 						Docs
 					</Link>
+					<Link href="/support" className="rounded-lg px-2.5 py-1 hover:bg-line/10 inline-flex items-center max-md:min-h-10">
+						Support
+					</Link>
 					<AccountControls signedOutSettings={false} />
 					<WorkbenchLink className={`${primaryButton} hidden sm:inline-flex items-center`}>
 						Open the workbench
@@ -102,7 +135,7 @@ export function Marketing() {
 				</div>
 			</header>
 
-			<main className="flex-1">
+			<main id="main-content" tabIndex={-1} className="flex-1 min-w-0 wrap-anywhere">
 				<section className="max-w-6xl mx-auto px-4 sm:px-8 py-12 md:py-20 grid gap-10 md:grid-cols-[1.1fr_1fr] items-center">
 					<div className="flex flex-col gap-6">
 						<h1 className="text-5xl sm:text-6xl lg:text-7xl font-bold leading-[0.95] tracking-tight">

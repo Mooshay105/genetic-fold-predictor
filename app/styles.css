@@ -41,3 +41,19 @@ body {
 		font-size: 16px;
 	}
 }
+
+.skip-link {
+	position: fixed;
+	top: max(1rem, env(safe-area-inset-top));
+	left: 1rem;
+	z-index: 100;
+	padding: 0.75rem 1rem;
+	border-radius: 0.5rem;
+	background: var(--color-line);
+	color: var(--color-background);
+	transform: translateY(calc(-100% - max(2rem, env(safe-area-inset-top))));
+}
+
+.skip-link:focus {
+	transform: none;
+}

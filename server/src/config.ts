@@ -117,6 +117,7 @@ export function loadConfig(dir: string, rotate = false): SavedConfig {
 		...(typeof saved.name === "string" ? { name: saved.name } : {}),
 		...(typeof saved.installId === "string" ? { installId: saved.installId } : {}),
 		...(saved.telemetry === false ? { telemetry: false } : {}),
+		...(saved.auditLog === false ? { auditLog: false } : {}),
 	};
 	saveConfig(dir, config);
 	return config;

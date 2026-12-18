@@ -3,10 +3,11 @@
 import { useUser } from "@clerk/nextjs";
 import Link from "next/link";
 import type { PostHog } from "posthog-js";
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createContext, useCallback, useContext, useEffect, useId, useRef, useState, useSyncExternalStore } from "react";
 import { button, primaryButton } from "./ui";
 import { useHydrated } from "./use-hydrated";
 import { CONSENT_COOKIE, Consent, POSTHOG_HOST, consentCookie, parseConsent, resolveConsent } from "@/utils/analytics";
+import { pageEvent } from "@/utils/analytics-page";
 import { readCookie } from "@/utils/cookies";
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
@@ -62,6 +63,9 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
 					opt_out_capturing_by_default: true,
 					person_profiles: "identified_only",
 					capture_pageview: "history_change",
+					save_referrer: false,
+					store_google: false,
+					before_send: event => pageEvent(event, window.location),
 					capture_pageleave: false,
 					autocapture: false,
 					rageclick: false,
@@ -161,7 +165,7 @@ function ConsentBanner({ onChoose }: { onChoose: (consent: Consent) => Promise<v
 		<div
 			role="region"
 			aria-label="Cookie consent"
-			className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-md z-40 rounded-2xl border-2 border-line bg-background p-3 sm:p-4 flex flex-col gap-2 sm:gap-3 text-sm sm:text-base shadow-lg"
+			className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:inset-x-auto sm:right-4 sm:bottom-4 sm:max-w-md z-40 max-h-[80dvh] overflow-y-auto rounded-2xl border-2 border-line bg-background p-3 sm:p-4 flex flex-col gap-2 sm:gap-3 text-sm sm:text-base shadow-lg"
 		>
 			<p>
 				Can we count your visits? With your OK, PostHog sets a cookie so we can tell how many people use the site and, if you
@@ -185,6 +189,7 @@ function ConsentBanner({ onChoose }: { onChoose: (consent: Consent) => Promise<v
 
 export function ConsentChoice() {
 	const { enabled, ready, consent, setConsent } = useAnalytics();
+	const group = useId();
 	const [message, setMessage] = useState("");
 	if (!enabled) return <p className="text-secondary-font-color">Analytics are not turned on for this copy of the site.</p>;
 	const choose = (next: Consent) => {
@@ -200,19 +205,15 @@ export function ConsentChoice() {
 						["denied", "Anonymous page views only"],
 					] as [Consent, string][]
 				).map(([value, label]) => (
-					<button
+					<label
 						key={value}
-						type="button"
-						role="radio"
-						aria-checked={consent === value}
-						disabled={!ready}
-						onClick={() => choose(value)}
-						className={`rounded-xl border-2 px-3 py-1.5 cursor-pointer disabled:cursor-wait disabled:opacity-60 ${
+						className={`flex items-center gap-2 rounded-xl border-2 px-3 py-1.5 cursor-pointer has-disabled:cursor-wait has-disabled:opacity-60 ${
 							consent === value ? "border-line bg-line/10" : "border-line/30 hover:border-line/70"
 						}`}
 					>
+						<input type="radio" name={group} value={value} checked={consent === value} disabled={!ready} onChange={() => choose(value)} />
 						{label}
-					</button>
+					</label>
 				))}
 			</div>
 			{message && (

@@ -13,19 +13,16 @@ import { EXAMPLE_PROTEIN } from "@/utils/tour";
 export function TypeSelect({
 	value,
 	onChange,
-	disabled,
 	label,
 }: {
 	value: MoleculeType;
 	onChange: (type: MoleculeType) => void;
-	disabled?: boolean;
 	label: string;
 }) {
 	return (
 		<select
 			aria-label={label}
 			value={value}
-			disabled={disabled}
 			onChange={(event) => onChange(event.target.value as MoleculeType)}
 			className={`${control} w-24 shrink-0`}
 		>

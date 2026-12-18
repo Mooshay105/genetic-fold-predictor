@@ -92,7 +92,7 @@ A missing or invalid field blocks it. An eligible organization still needs its o
 and a locally configured runner. Use an updated site and fold-server together.
 
 The site checks Clerk when issuing each one-use, model-specific permit. The server checks the
-signature, organization and permit for submissions, edits and retries. Direct tokens and offline
+signature, organization and permit for submissions, edits and retries. Direct tokens and local
 CLI submissions lack organization verification. Previously approved jobs retain their admission
 after a restart. Cancel queued work if eligibility changes. Protect the admin secret because
 it signs permits.
@@ -214,7 +214,7 @@ server aborts the runner, marks the attempt failed and waits for the worker to e
 Queue caps apply to waiting jobs, including retries. Running jobs do not count against
 waiting slots. Admin-token and local CLI jobs share the unowned bucket. Existing jobs
 survive a restart even if a lower limit is configured. Pass the same queue flags when
-using offline `submit` or `retry`. Set `WORK_KILL_SWITCH=1` before starting the server to
+using local `submit` or `retry`. Set `WORK_KILL_SWITCH=1` before starting the server to
 pause queued work and refuse new jobs. Clear it and restart to resume.
 
 ### Data retention
@@ -237,13 +237,51 @@ help debug installs and show weight downloads.
 
 ### Job screening
 
-Every server requires screening, including personal and offline servers. No provider
-is built in yet. Until one is connected, the server refuses submissions, chain edits
-and retries. Previous environment settings cannot disable screening.
+Every server requires screening, including personal servers. Until a
+provider is connected, the server refuses submissions, chain edits and retries.
+Previous environment settings cannot disable screening.
+
+The local [IBBIS commec](https://github.com/ibbis-bio/common-mechanism) screener is
+built in but off: install commec and its reference databases yourself, then start the
+server with `--commec-databases <dir>` (plus `--commec <cmd>` if `commec` is not on the
+path, and `--commec-threads <n>`). commec takes minutes, so jobs wait in a `screening`
+status and join the queue once cleared. This adapter supports DNA only.
+Installing a newer commec alone cannot enable protein or RNA jobs.
+DNA chains shorter than 42 bases block the entire job. Retry jobs cleared by older
+commec policies to screen them again. See `docs/biosecurity-screening.md`.
+
+Screening and prediction require an online check even with telemetry off.
+Stable binaries check the production site's `/api/predictions` endpoint.
+Beta binaries read this project's Preview flags directly from Vercel Flags.
+The installed version selects the source, regardless of the saved update channel.
+Production maintenance therefore leaves the beta independent. Preview maintenance
+still closes the beta. No request carries job or account data. Vercel can see
+the server IP address, request times and the identity of the Preview SDK key.
+
+The private beta requires a project-specific, read-only Preview server SDK key
+at `~/.config/fold-server/preview-flags-key` for the service account. Store only
+the raw key in this owner-only file (mode 0600). The key can read every Preview
+flag and its targeting data. Never distribute it with a binary, paste it into
+a link or place it in the web client. Revoke it if the server leaves the beta.
+No deployment automation token is required.
+
+Missing credentials, invalid flags, a disabled switch, an invalid reply or a
+five-second timeout block work. Reads and cancellations remain available
+directly on the server. See the [control checks](../docs/biosecurity-screening.md#prediction-switch).
+
+The server checks before and after screening and engine execution, and every
+30 seconds during each operation. Revocation takes effect on the next failed
+check after flag propagation. Running operations receive a cancellation signal
+and their output is discarded. Affected jobs may fail and require a retry.
+Enabling the flag never replaces screening.
 
 The authenticated `/api/info` response reports `screening` as `required` when no
-provider is configured and `provider` when one is configured. A missing or unavailable
-provider returns HTTP 503. A policy refusal returns HTTP 403. Neither queues work.
+provider is configured and `provider` when one is configured. The optional
+`screeningInputs` list describes this build's input support even if no provider
+is configured. Older servers omit it. Neither field establishes that a job has
+passed screening. A missing provider blocks submission with HTTP 503. When
+screening runs in the background, an outage or refusal fails the job before
+prediction. See the [release review](../docs/biosecurity-screening.md#220-review-record).
 
 Queued jobs need a valid clearance from the active provider. Jobs with missing,
 skipped or mismatched screening records fail before execution. Retry them after a
