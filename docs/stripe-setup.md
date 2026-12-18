@@ -47,6 +47,12 @@ test: `price_1UnccPLjqpwoUGt3m8DRZP2J` (Pro) and `price_1UnchWLjqpwoUGt3M9b543UY
    - Customer portal: Write
    - Billing meter events: Write
 
+   The optional **Check invoice usage** button calls Stripe’s
+   [invoice preview](https://docs.stripe.com/api/invoices/create_preview).
+   Access with the current restricted key is UNVERIFIED. If denied, check
+   the failed request in Stripe Workbench before changing any permission.
+   Keep the key restricted.
+
    If a permission is missing, the billing page says which step Stripe refused
    with a 403.
 6. **Local.** Add the variables above to `.env.local` (with
@@ -59,10 +65,12 @@ test: `price_1UnccPLjqpwoUGt3m8DRZP2J` (Pro) and `price_1UnchWLjqpwoUGt3M9b543UY
 8. **Try it.** Sign in as an organization admin, open Settings > Fold servers >
    **Billing (Stripe test mode)**, and choose **Open test checkout**. Pay with
    card `4242 4242 4242 4242`, any future date and any CVC. Back on the billing
-   page, try **Manage billing**. Set the monthly cap to USD 1.50, then choose
+   page, try **Manage billing**. Set the monthly cap to USD 1.50. Choose **Simulate a failed job**
+   and check that the full amount is still available. Then choose
    **Simulate USD 1.50 usage** once. Remaining usage should reach zero. Repeat
    the request on the same UTC day to verify it does not add a second charge.
-   Compare the upcoming invoice with the base fee and all previous samples.
+   Choose **Check invoice usage** after a few minutes. It compares usage
+   before tax and discounts. Check the monthly fee separately in Stripe.
    Check for asynchronous meter errors. Return the cap to zero when done.
 
 The existing Turso database URL and auth token are required for usage caps.

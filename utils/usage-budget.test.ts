@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { holdUsage, reportUsage, setUsageCap, settleUsage, usageSummary, type UsagePeriod } from "./usage-budget";
+import { finishUsage, holdUsage, reportUsage, setUsageCap, settleUsage, usageSummary, type UsagePeriod } from "./usage-budget";
 import { estimateUsage, usagePrice, usdCents } from "./usage-price";
 
 const now = 1800000000;
@@ -20,9 +20,9 @@ test("USD inputs, hourly estimates and markup keep exact decimal boundaries", ()
 	expect(usagePrice(100)).toBe(150);
 	expect(usagePrice(0)).toBe(0);
 	expect(() => usagePrice(-1)).toThrow();
-	expect(estimateUsage(200, 30)).toBe(150);
-	expect(estimateUsage(20, 1)).toBe(1);
-	expect(estimateUsage(20, 1441)).toBeNull();
+	expect(estimateUsage(2000, 30)).toBe(150);
+	expect(estimateUsage(200, 1)).toBe(1);
+	expect(estimateUsage(200, 1441)).toBeNull();
 	expect(estimateUsage(0, 1)).toBeNull();
 });
 
@@ -92,4 +92,19 @@ test("invalid amounts, ids and period boundaries fail closed", async () => {
 	await expect(holdUsage(db, period, "", 1, now)).rejects.toThrow();
 	expect(await holdUsage(db, period, "a", 1.5, now)).toBe(false);
 	expect(await settleUsage(db, period, "a", -1)).toBe(false);
+});
+
+test("a completed event bills once and a simulated failure releases the full hold", async () => {
+	await setUsageCap(db, period, 200);
+	const sent: number[] = [];
+	const send = async (cents: number) => { sent.push(cents); };
+	expect(await finishUsage(db, period, "missing", { billed: 150 }, send, now)).toBe("blocked");
+	await holdUsage(db, period, "fault", 200, now);
+	expect(await finishUsage(db, period, "fault", { failed: true }, send, now)).toBe("released");
+	expect(await finishUsage(db, period, "fault", { billed: 100 }, send, now)).toBe("review");
+	await holdUsage(db, period, "completed", 200, now);
+	for (let i = 0; i < 3; i++) expect(await finishUsage(db, period, "completed", { billed: 150 }, send, now)).toBe("reported");
+	expect(await finishUsage(db, period, "completed", { failed: true }, send, now)).toBe("review");
+	expect(sent).toEqual([150]);
+	expect(await usageSummary(db, period)).toMatchObject({ reported: 150, remaining: 50 });
 });

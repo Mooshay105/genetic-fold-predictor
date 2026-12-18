@@ -28,6 +28,7 @@ export const PUBLIC_PAGES: readonly PublicPage[] = [
 	{ path: "/docs", title: "Docs", description: "How Protein Fold Predictor works, and how to install, run, update and share your own fold-server." },
 	{ path: "/pricing", draft: true, title: "Pricing", description: "Proposed Pro and Enterprise plans for hosted predictions." },
 	{ path: "/security", draft: true, title: "Security", description: "How Protein Fold Predictor and fold-server protect sequences, results and access tokens." },
+	{ path: "/support", title: "Support", description: "Get help with the workbench, billing and access, report a bug or share feedback." },
 	{ path: "/credits", title: "Credits", description: "The open-source models, libraries and services Protein Fold Predictor is built on." },
 	{ path: "/licences", draft: true, title: "Licences", description: "The licence of Protein Fold Predictor and fold-server, and where to find each model's licence." },
 	{ path: "/privacy", draft: true, title: "Privacy", description: "What Protein Fold Predictor collects, why, and how to change your analytics choice." },
@@ -175,6 +176,7 @@ export function pageMetadata(path: string, title?: string, description: string =
  * @returns Rules in the shape `app/robots.ts` returns.
  */
 export function robotsRules(env: SiteEnv = process.env) {
+	if (env.VERCEL_ENV === "preview") return { rules: [{ userAgent: "*", disallow: "/" }] };
 	const base = siteUrl(env);
 	return {
 		rules: [{ userAgent: "*", allow: "/", disallow: [APP_PATH, "/workbench", "/api/"] }],

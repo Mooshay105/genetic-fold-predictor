@@ -7,6 +7,7 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import { button, primaryButton } from "./ui";
 import { useHydrated } from "./use-hydrated";
 import { CONSENT_COOKIE, Consent, POSTHOG_HOST, consentCookie, parseConsent, resolveConsent } from "@/utils/analytics";
+import { pageEvent } from "@/utils/analytics-page";
 import { readCookie } from "@/utils/cookies";
 
 const POSTHOG_KEY = process.env.NEXT_PUBLIC_POSTHOG_KEY;
@@ -62,6 +63,9 @@ export function AnalyticsProvider({ children }: { children: React.ReactNode }) {
 					opt_out_capturing_by_default: true,
 					person_profiles: "identified_only",
 					capture_pageview: "history_change",
+					save_referrer: false,
+					store_google: false,
+					before_send: event => pageEvent(event, window.location),
 					capture_pageleave: false,
 					autocapture: false,
 					rageclick: false,

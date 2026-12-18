@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useAccountDialogs } from "./account-dialogs";
 import { useEffect, useState } from "react";
 import { loadViewer } from "@/utils/viewer-loader";
@@ -125,12 +124,12 @@ export function Workbench({
 							Templates...
 						</MenuItem>
 						<MenuSeparator />
-						<MenuItem onSelect={() => p.setBatchOpen(true)}>
+						<MenuItem disabled={!siteScreeningAvailable()} onSelect={() => p.setBatchOpen(true)}>
 							Batch screen...
 						</MenuItem>
 						<MenuItem
 							onSelect={p.queueCurrent}
-							disabled={!p.server.connection || p.serverBusy || p.inputs.length === 0}
+							disabled={!siteScreeningAvailable() || !p.server.connection || p.serverBusy || p.inputs.length === 0}
 						>
 							Queue chains on fold-server
 						</MenuItem>
@@ -168,6 +167,7 @@ export function Workbench({
 						<MenuItem onSelect={onLearn}>Learn protein folding...</MenuItem>
 						<MenuSeparator />
 						<MenuLink href="/docs">Docs &amp; fold-server setup</MenuLink>
+						<MenuLink href="/support">Support &amp; feedback</MenuLink>
 						<MenuLink href="/pricing">Pricing</MenuLink>
 						<MenuLink href="/credits">Credits</MenuLink>
 						<MenuLink href="/privacy">Privacy &amp; cookies</MenuLink>
@@ -352,7 +352,7 @@ export function Workbench({
 				<section className="flex-1 flex flex-col min-w-0 order-1 md:order-2">
 					<div
 						data-tour="viewer"
-						className={`relative ${p.structure === null ? "h-[28svh]" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
+						className={`relative ${p.structure === null ? "min-h-64" : "h-[50svh]"} md:h-auto md:flex-1 md:min-h-0`}
 					>
 						{p.structure !== null && (
 							<MoleculeViewer
@@ -406,31 +406,19 @@ export function Workbench({
 								}
 							/>
 						)}
-						{p.structure === null && !p.server.connection && (
-							<div className="absolute inset-0 flex flex-col items-center justify-center gap-2 text-center px-4">
-								<p className="text-xl md:text-2xl font-bold">Connect a fold-server</p>
-								<p className="text-secondary-font-color max-w-md">
-									Predictions run on a fold-server that you or your organization host. Connect one to queue jobs and see their
-									structures here.
+						{p.structure === null && (
+							<div className="absolute inset-0 flex flex-col items-center gap-3 overflow-y-auto px-4 py-5 text-center">
+								<h2 className="mt-auto text-xl font-bold md:text-2xl">Explore the workbench</h2>
+								<p className="max-w-md text-secondary-font-color">
+									{siteScreeningAvailable() ? "Open an existing result or take the tour to get started." : SCREENING_PAUSED}
 								</p>
-								<div className="flex flex-row flex-wrap items-center justify-center gap-2">
-									<button type="button" onClick={() => openSettings("fold-servers")} className={primaryButton}>
-										Connect a fold-server
-									</button>
-									<Link href="/docs#install" className={button}>
-										How to set one up
-									</Link>
+								<div className="mb-auto flex flex-wrap justify-center gap-2">
+									<button type="button" onClick={onAppTour} className={primaryButton}>Take the tour</button>
+									<button type="button" onClick={() => p.setServerOpen(true)} className={button}>Jobs and history</button>
+									{!p.server.connection && (
+										<button type="button" onClick={() => openSettings("fold-servers")} className={button}>Connect a server</button>
+									)}
 								</div>
-							</div>
-						)}
-						{p.structure === null && p.server.connection && (
-							<div className="absolute inset-0 flex flex-col items-center justify-center text-secondary-font-color/60 gap-1 text-center px-4">
-								<p className="text-xl md:text-2xl">The predicted structure appears here.</p>
-								<p>
-									Add chains <span className="md:hidden">below</span>
-									<span className="hidden md:inline">on the left</span>, queue them on your fold-server, then open the
-									finished job from Jobs.
-								</p>
 							</div>
 						)}
 					</div>

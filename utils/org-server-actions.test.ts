@@ -14,7 +14,7 @@ let failing: boolean;
 let storageDown = false;
 const realConsoleError = console.error;
 
-const db = drizzle(createClient({ url: "file::memory:" }));
+let db = drizzle(createClient({ url: "file::memory:" }));
 mock.module("./quota-db", () => ({ quotaDatabase: () => {
 	if (storageDown) throw new Error("database unavailable");
 	return db;
@@ -313,7 +313,7 @@ test("settings preview exposes only the active plan and never returns private me
 	}
 });
 
-const { billingStatus, openBillingPortal, saveUsageCap, sendUsageSample, startCheckout } = await import("./billing-actions");
+const { billingStatus, compareInvoice, openBillingPortal, saveUsageCap, sendUsageSample, startCheckout } = await import("./billing-actions");
 const { billingConfig } = await import("./stripe-billing");
 
 describe("Stripe billing", () => {
@@ -353,6 +353,8 @@ describe("Stripe billing", () => {
 	const replies: (Response | object)[] = [];
 
 	beforeEach(() => {
+		db.$client.close();
+		db = drizzle(createClient({ url: "file::memory:" }));
 		Object.assign(process.env, config);
 		session.orgRole = "org:admin";
 		calls.length = replies.length = 0;
@@ -405,6 +407,7 @@ describe("Stripe billing", () => {
 			expect((await openBillingPortal(org)).ok).toBe(false);
 			expect((await sendUsageSample(org)).ok).toBe(false);
 			expect((await saveUsageCap(org, "20")).ok).toBe(false);
+			expect((await compareInvoice(org)).ok).toBe(false);
 		}
 		expect(calls).toHaveLength(0);
 		expect(writes).toHaveLength(0);
@@ -424,6 +427,7 @@ describe("Stripe billing", () => {
 			expect((await openBillingPortal(org)).ok).toBe(false);
 			expect((await sendUsageSample(org)).ok).toBe(false);
 			expect((await saveUsageCap(org, "20")).ok).toBe(false);
+			expect((await compareInvoice(org)).ok).toBe(false);
 		}
 		expect(calls).toHaveLength(0);
 		expect(writes).toHaveLength(0);
@@ -559,9 +563,11 @@ describe("Stripe billing", () => {
 			{ items: { has_more: false, data: [licensed, item(usage, 2, "metered")] } },
 			{ items: { has_more: false, data: [licensed, item("price_other", 1, "metered")] } },
 		]) {
-			replies.push(customer, { has_more: false, data: [{ ...sub, ...patch }] });
+			const invalid = { has_more: false, data: [{ ...sub, ...patch }] };
+			replies.push(customer, invalid, customer, invalid, customer, invalid);
 			expect((await sendUsageSample(org)).ok).toBe(false);
 			expect((await saveUsageCap(org, "20")).ok).toBe(false);
+			expect((await compareInvoice(org)).ok).toBe(false);
 		}
 		replies.push(customer, { has_more: false, data: [sub, sub] });
 		expect((await billingStatus(org)).ok).toBe(false);
@@ -612,6 +618,85 @@ describe("Stripe billing", () => {
 			expect((await saveUsageCap(org, "99")).ok).toBe(false);
 			expect((await sendUsageSample(org)).ok).toBe(false);
 		}
+		expect(calls.every(call => call.method === "GET")).toBe(true);
+	});
+
+	test("simulated checkout, portal, scheduled cancellation, failed renewal and cancellation", async () => {
+		replies.push(customer, empty, empty, checkout, customer, portal);
+		expect(await startCheckout(org)).toEqual({ ok: true, url: checkout.url });
+		expect(await openBillingPortal(org)).toEqual({ ok: true, url: portal.url });
+		const ending = { ...sub, cancel_at_period_end: true };
+		replies.push(customer, { has_more: false, data: [ending] });
+		expect(await billingStatus(org)).toMatchObject({ ok: true, active: true, cancelAt: metered.current_period_end });
+		for (const changed of [{ ...ending, cancel_at: now - 1 }, { ...sub, status: "past_due" }, { ...sub, status: "unpaid" }]) {
+			const list = { has_more: false, data: [changed] };
+			replies.push(customer, list, customer, list);
+			expect(await billingStatus(org)).toMatchObject({ ok: true, active: false });
+			expect((await sendUsageSample(org)).ok).toBe(false);
+		}
+		replies.push(customer, empty);
+		expect(await billingStatus(org)).toMatchObject({ ok: true, active: false, status: null });
+		expect(calls.some(c => c.url.endsWith("/meter_events"))).toBe(false);
+	});
+
+	test("a test checkout, failure, successful sample and invoice reconcile without enabling predictions", async () => {
+		replies.push(customer, empty, empty, checkout);
+		expect((await startCheckout(org)).ok).toBe(true);
+		replies.push(customer, subscriptions, customer, subscriptions, customer, subscriptions, {
+			identifier: "pfp-sample-sub_test1-" + new Date().toISOString().slice(0, 10),
+			event_name: "pfp_prediction_cents", livemode: false, payload: { stripe_customer_id: customer.id, value: "150" },
+		});
+		expect((await saveUsageCap(org, "1.50")).ok).toBe(true);
+		expect((await sendUsageSample(org, "failure")).ok).toBe(true);
+		expect((await sendUsageSample(org)).ok).toBe(true);
+		const line = (price: string, subtotal: number) => ({
+			currency: "usd", subtotal, period: { start: metered.current_period_start, end: metered.current_period_end },
+			pricing: { price_details: { price } }, parent: { subscription_item_details: { proration: false } },
+		});
+		replies.push(customer, subscriptions, {
+			object: "invoice", customer: customer.id, currency: "usd", livemode: false,
+			parent: { subscription_details: { subscription: sub.id } },
+			lines: { has_more: false, data: [line(pro, 1000), line(usage, 150)] },
+		});
+		expect(await compareInvoice(org)).toMatchObject({ ok: true, message: expect.stringContaining("USD 1.50") });
+		expect(Object.fromEntries(calls.at(-1)!.form)).toEqual({ customer: customer.id, subscription: sub.id });
+		expect(calls.filter(c => c.url.endsWith("/meter_events"))).toHaveLength(1);
+		expect(screening.siteScreeningAvailable()).toBe(false);
+	});
+
+	test("invoice comparison rejects partial, mismatched and foreign previews without charging", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		const line = {
+			currency: "usd", subtotal: 0, period: { start: metered.current_period_start, end: metered.current_period_end },
+			pricing: { price_details: { price: usage } }, parent: { subscription_item_details: { proration: false } },
+		};
+		const invoice = {
+			object: "invoice", customer: customer.id, currency: "usd", livemode: false,
+			parent: { subscription_details: { subscription: sub.id } }, lines: { has_more: false, data: [line] },
+		};
+		const fresh = { has_more: false, data: [{ ...sub, items: { ...sub.items, data: [licensed, metered] } }] };
+		replies.push(customer, fresh, invoice);
+		expect(await compareInvoice(org)).toMatchObject({ ok: true, message: expect.stringContaining("Usage matches") });
+		for (const patch of [
+			{ livemode: true }, { parent: null }, { customer: "cus_wrong" }, { currency: "eur" },
+			{ parent: { subscription_details: { subscription: "sub_other" } } },
+			{ lines: { has_more: true, data: [line] } }, { lines: { has_more: false, data: [line, line] } },
+			{ lines: { has_more: false, data: [{ ...line, subtotal: 250 }] } },
+			{ lines: { has_more: false, data: [{ ...line, period: { start: 100, end: 101 } }] } },
+		]) {
+			replies.push(customer, fresh, { ...invoice, ...patch });
+			expect((await compareInvoice(org)).ok).toBe(false);
+		}
+		expect(calls.filter(c => c.method === "POST").every(c => c.url.endsWith("/invoices/create_preview"))).toBe(true);
+	});
+
+	test("a simulated server failure releases its reservation without sending a meter event", async () => {
+		metadata.pfpStripeSandboxCustomerId = customer.id;
+		replies.push(customer, subscriptions, customer, subscriptions, customer, subscriptions, customer, subscriptions);
+		expect((await sendUsageSample(org, "failure")).ok).toBe(false);
+		expect((await saveUsageCap(org, "1.50")).ok).toBe(true);
+		expect(await sendUsageSample(org, "failure")).toMatchObject({ ok: true, message: expect.stringContaining("released") });
+		expect(await billingStatus(org)).toMatchObject({ budget: { reported: 0, held: 0, remaining: 150 } });
 		expect(calls.every(call => call.method === "GET")).toBe(true);
 	});
 

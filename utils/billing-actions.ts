@@ -2,11 +2,11 @@
 
 import { clerkClient } from "@clerk/nextjs/server";
 import { quotaDatabase } from "./quota-db";
-import { holdUsage, reportUsage, setUsageCap, settleUsage, usageSummary, type UsagePeriod } from "./usage-budget";
+import { finishUsage, holdUsage, setUsageCap, usageSummary, type UsagePeriod } from "./usage-budget";
 import { usdCents, usagePrice } from "./usage-price";
 import { workAccess } from "./work-access";
 import {
-	BillingRequestError, CUSTOMER_KEYS, billingConfig, recordUsage, stripeCheckout, stripeCustomer, stripePortal, stripeSubscription,
+	BillingRequestError, CUSTOMER_KEYS, billingConfig, invoiceUsage, recordUsage, stripeCheckout, stripeCustomer, stripePortal, stripeSubscription,
 } from "./stripe-billing";
 
 const unavailable = { ok: false, message: "Could not verify billing. Check the Stripe account and try again." } as const;
@@ -61,6 +61,7 @@ export async function billingStatus(orgId: string) {
 			...subscription.period, orgId, mode: admin.config.mode, subscription: subscription.id,
 		}) : undefined;
 		return {
+			...(subscription?.cancelAt && { cancelAt: subscription.cancelAt }),
 			...(budget !== undefined && { budget }),
 			ok: true, name: admin.name, mode: admin.config.mode, customer: id !== null,
 			status: subscription?.status ?? null, active: subscription?.active === true,
@@ -132,7 +133,7 @@ async function budgetContext(orgId: string, testOnly: boolean) {
 	const subscription = await stripeSubscription(admin.config, orgId, id);
 	if (!subscription?.active || !subscription.period) return null;
 	const period = { ...subscription.period, orgId, mode: admin.config.mode, subscription: subscription.id };
-	return { config: admin.config, id, period };
+	return { config: admin.config, id, period, subscription };
 }
 
 /** Sets an active organization's recurring hosted usage cap from a USD decimal entered by its admin. */
@@ -149,23 +150,49 @@ export async function saveUsageCap(orgId: string, input: string) {
 	}
 }
 
-/** Reserves and reports one fixed test charge per subscription per UTC day, never in live mode. */
-export async function sendUsageSample(orgId: string) {
+/** Simulates a successful or failed reservation once per outcome per UTC day in test mode. */
+export async function sendUsageSample(orgId: string, outcome: "success" | "failure" = "success") {
+	if (outcome !== "success" && outcome !== "failure") return unavailable;
 	try {
 		const context = await budgetContext(orgId, true);
 		if (!context) return unavailable;
 		const { config, id, period } = context;
 		const db = quotaDatabase();
 		const now = Math.floor(Date.now() / 1000);
-		const event = "pfp-sample-" + period.subscription + "-" + new Date(now * 1000).toISOString().slice(0, 10);
+		const prefix = outcome === "failure" ? "pfp-fault-" : "pfp-sample-";
+		const event = prefix + period.subscription + "-" + new Date(now * 1000).toISOString().slice(0, 10);
 		const amount = usagePrice(100);
 		await holdUsage(db, period, event, amount, now);
-		await settleUsage(db, period, event, amount);
-		const reported = await reportUsage(db, period, event,
+		const result = await finishUsage(db, period, event, outcome === "failure" ? { failed: true } : { billed: amount },
 			(cents, created) => recordUsage(config, id, cents, event, created), now);
-		if (!reported) return { ok: false, message: "Sample blocked. Check your remaining cap and any pending charges." } as const;
+		if (outcome === "failure" && result === "released") {
+			return { ok: true, message: "The simulated job failed. Its USD 1.50 hold was released without a charge." } as const;
+		}
+		if (result === "review") return { ok: false, message: "This sample needs an invoice check. No new charge was sent." } as const;
+		if (result !== "reported") return { ok: false, message: "Sample blocked. Check your remaining cap and any pending charges." } as const;
 		return { ok: true, message: "Today’s test usage was reported. Repeating it does not add another charge." } as const;
 	} catch (error) {
 		return error instanceof BillingRequestError ? failure(error, "reporting test usage") : usageUnavailable;
+	}
+}
+
+/** Compares one organization's upcoming Stripe usage subtotal with confirmed meter events. */
+export async function compareInvoice(orgId: string) {
+	try {
+		const context = await budgetContext(orgId, false);
+		if (!context) return unavailable;
+		const { config, id, period, subscription } = context;
+		const subtotal = await invoiceUsage(config, id, subscription);
+		const summary = await readBudget(period);
+		if (!summary) return usageUnavailable;
+		const difference = summary.reported !== subtotal;
+		const totals = `Stripe shows USD ${(subtotal / 100).toFixed(2)} in usage. This site reported USD ${(summary.reported / 100).toFixed(2)}.`;
+		if (summary.held || difference) return {
+			ok: false, message: totals + " Check pending or earlier usage in Manage billing. Wait a few minutes before comparing again.",
+		} as const;
+		return { ok: true, message: totals + " Usage matches before tax and the monthly fee." } as const;
+	} catch (error) {
+		return error instanceof BillingRequestError ? failure(error, "checking invoice usage") :
+			{ ok: false, message: "Unable to verify the upcoming invoice. Check Manage billing. No charge was sent." } as const;
 	}
 }

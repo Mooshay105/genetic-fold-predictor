@@ -30,7 +30,7 @@ export type BillingConfig = {
 };
 
 /** The subscription state the billing page shows. */
-export type SubscriptionState = { id: string; status: string; active: boolean; period?: { start: number; end: number } };
+export type SubscriptionState = { id: string; status: string; active: boolean; cancelAt?: number; period?: { start: number; end: number } };
 
 /** Organization metadata fields holding the Stripe customer, kept apart per mode. */
 export const CUSTOMER_KEYS: Record<BillingMode, string> = {
@@ -83,6 +83,7 @@ export function billingConfig(env: Environment = process.env): BillingConfig | n
 export class BillingRequestError extends Error {}
 
 const operations = {
+	"/invoices/create_preview": "checking the upcoming invoice",
 	"/customers": "creating the customer",
 	"/checkout/sessions": "creating Checkout",
 	"/billing/meter_events": "recording usage",
@@ -155,6 +156,7 @@ function schemas(config: BillingConfig) {
 		customer: z.object({ id: customerId, livemode, metadata: z.record(z.string(), z.string()) }),
 		subscription: z.object({
 			id: z.string().regex(/^sub_[A-Za-z0-9]+$/), customer: customerId, livemode,
+			cancel_at: z.number().int().positive().nullish(), cancel_at_period_end: z.boolean().optional(),
 			status: z.string(), metadata: z.record(z.string(), z.string()),
 			items: z.object({ has_more: z.literal(false), data: z.array(z.object({
 				price, quantity: z.number().nullish(),
@@ -228,7 +230,9 @@ export async function stripeSubscription(config: BillingConfig, orgId: string, i
 	const { current_period_start: start, current_period_end: end } = metered;
 	const now = Math.floor(Date.now() / 1000);
 	const period = start && end && start <= now && now < end ? { start, end } : undefined;
-	return { id: sub.id, status: sub.status, active: ACTIVE.includes(sub.status), ...(period && { period }) };
+	const cancelAt = sub.cancel_at ?? (sub.cancel_at_period_end ? end : undefined);
+	const active = ACTIVE.includes(sub.status) && (!cancelAt || now < cancelAt);
+	return { id: sub.id, status: sub.status, active, ...(period && { period }), ...(cancelAt && { cancelAt }) };
 }
 
 /**
@@ -300,4 +304,35 @@ export async function recordUsage(config: BillingConfig, id: string, cents: numb
 	if (result.identifier !== identifier || result.payload.stripe_customer_id !== id || result.payload.value !== value) {
 		throw new Error("Usage mismatch");
 	}
+}
+
+/**
+ * Reads the upcoming Stripe invoice for a verified customer and subscription.
+ * @param config Trusted Stripe settings.
+ * @param id Bound customer ID.
+ * @param subscription Active subscription and metered period.
+ * @returns The matching USD usage subtotal in cents. Unrelated or partial invoices are refused.
+ */
+export async function invoiceUsage(config: BillingConfig, id: string, subscription: SubscriptionState) {
+	if (!subscription.active || !subscription.period) throw new BillingRequestError("Refresh the subscription before comparing usage.");
+	const { start, end } = subscription.period;
+	const invoice = z.object({
+		object: z.literal("invoice"), customer: z.literal(id), currency: z.literal("usd"),
+		livemode: z.literal(config.mode === "live"),
+		parent: z.object({ subscription_details: z.object({ subscription: z.literal(subscription.id) }) }),
+		lines: z.object({ has_more: z.literal(false), data: z.array(z.object({
+			currency: z.literal("usd"), subtotal: z.number().int().nonnegative(),
+			period: z.object({ start: z.number().int(), end: z.number().int() }),
+			pricing: z.object({ price_details: z.object({ price: z.string() }) }),
+			parent: z.object({ subscription_item_details: z.object({ proration: z.literal(false) }) }),
+		})) }),
+	}).parse(await stripe(config, "/invoices/create_preview", {
+		key: "pfp-invoice-" + crypto.randomUUID(),
+		fields: { customer: customerId.parse(id), subscription: subscription.id },
+	}));
+	const usage = invoice.lines.data.filter(line => line.pricing.price_details.price === config.usage);
+	if (usage.length !== 1 || usage[0].period.start !== start || usage[0].period.end !== end) {
+		throw new BillingRequestError("The preview doesn’t have one matching usage line yet. Check Manage billing.");
+	}
+	return usage[0].subtotal;
 }
