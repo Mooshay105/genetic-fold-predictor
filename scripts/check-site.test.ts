@@ -27,3 +27,16 @@ test("monitor catches outages, public access, arbitrary 503s and wrong redirects
 		expect(failures.join(" ")).not.toContain("private");
 	}
 });
+
+test("public monitoring checks anonymous API denial and preserves the beta sign-in requirement", async () => {
+	const live = async (url: string) => url.startsWith("https://beta.") ?
+		Response.redirect("https://vercel.com/sso-api", 302) :
+		new Response(null, { status: url.endsWith("/api/version") ? 401 : 200 });
+	expect(await checkSite(live, "public")).toEqual([]);
+	expect(await checkSite(live)).toHaveLength(PUBLIC_PAGES.length + 2);
+	const failures = await checkSite(async url => url.endsWith("/api/version") || url.endsWith("/support") ?
+		new Response(null, { status: url.endsWith("/support") ? 503 : 200 }) : live(url), "public");
+	expect(failures).toHaveLength(4);
+	expect(failures).toContain("production /api/version returned an unexpected response (HTTP 200)");
+	expect(failures).toContain("production /support returned an unexpected response (HTTP 503)");
+});

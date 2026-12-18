@@ -48,7 +48,7 @@ bun run scripts/check-site.ts
 - For each advertised platform verify the packaged version and updater in an
   isolated environment. Exercise a failed download, restart and recovery.
   A successful native version probe covers only that machine.
-- Before public opening, replace the maintenance monitor with a public check.
+- At public opening, switch the monitor to `SITE_MONITOR_MODE=public`.
   Expect home and support to load, anonymous version requests to return 401
   and the beta to stay protected. Verify sign-in separately. Watch errors,
   permission denials and support requests. Record who can roll back.
@@ -58,7 +58,7 @@ bun run scripts/check-site.ts
 If access crosses accounts, monitoring shows unexpected access, screening fails
 open or sensitive data appears in logs, stop promotion immediately.
 
-1. Enable the production maintenance flag and confirm the maintenance probe.
+1. Enable maintenance, clear the monitor mode and confirm the maintenance probe.
    Restore beta deployment protection separately if needed. Use the site work
    kill switch and redeploy if authorisations must stop. Existing tickets and
    independent servers need separate handling.

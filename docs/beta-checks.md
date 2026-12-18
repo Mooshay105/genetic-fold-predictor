@@ -15,7 +15,11 @@ The [GitHub workflow](../.github/workflows/site-monitor.yml) supports manual
 runs. Scheduled probes require the repository variable `CHECK_PRIVATE_BETA=true`.
 Check Actions usage allowances first. Confirm [workflow failure notifications](https://docs.github.com/en/actions/concepts/workflows-and-actions/notifications-for-workflow-runs)
 reach the responsible owner. A passing anonymous probe says nothing about
-the signed-in application. Keep the scheduled check off after the public launch.
+the signed-in application. At launch, set the repository variable `SITE_MONITOR_MODE=public`
+to expect HTTP 200 for pages (including the workbench sign-in screen) and
+401 for the anonymous version request. Beta still requires protection. The
+mode affects only expectations. Clear it on rollback. Leave scheduling off
+unless the notification owner and Actions budget are confirmed.
 
 If a check fails, verify Vercel deployment protection and the production
 maintenance flag first. Confirm the selected domains and deployments. Keep

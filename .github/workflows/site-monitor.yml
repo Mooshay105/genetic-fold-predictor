@@ -1,4 +1,4 @@
-name: Check private beta and production maintenance
+name: Check private beta and production access
 
 on:
   workflow_dispatch:
@@ -21,3 +21,5 @@ jobs:
         with:
           bun-version: 1.4.2
       - run: bun run scripts/check-site.ts
+        env:
+          SITE_MONITOR_MODE: ${{ vars.SITE_MONITOR_MODE }}
