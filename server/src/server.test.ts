@@ -718,3 +718,23 @@ test("a retry cannot apply an outdated screening decision to changed inputs", as
 	expect(store.get(job.id)?.screening).toBeUndefined();
 	await queue.close();
 });
+
+test("the prediction switch blocks direct submissions, edits and retries but permits reads and cancellation", async () => {
+	const { store, queue } = setup();
+	const job = store.create("waiting", [protein], { status: "screening" });
+	const handle = createHandler({
+		store, queue, token: TOKEN, origins: [ORIGIN], version: "test",
+		screening: { provider: testProvider, background: true },
+		checkPredictions: async () => false,
+	});
+	const call = (method: string, suffix: string) => handle(new Request("http://localhost/api/jobs" + suffix, {
+		method, headers: { Authorization: "Bearer " + TOKEN, Origin: ORIGIN },
+	}));
+	const path = "/" + job.id;
+	expect((await call("POST", "")).status).toBe(503);
+	expect((await call("PATCH", path)).status).toBe(503);
+	expect((await call("GET", path)).status).toBe(200);
+	expect((await call("POST", path + "/cancel")).status).toBe(200);
+	expect((await call("POST", path + "/retry")).status).toBe(503);
+	expect(store.get(job.id)?.status).toBe("cancelled");
+});

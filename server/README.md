@@ -92,7 +92,7 @@ A missing or invalid field blocks it. An eligible organization still needs its o
 and a locally configured runner. Use an updated site and fold-server together.
 
 The site checks Clerk when issuing each one-use, model-specific permit. The server checks the
-signature, organization and permit for submissions, edits and retries. Direct tokens and offline
+signature, organization and permit for submissions, edits and retries. Direct tokens and local
 CLI submissions lack organization verification. Previously approved jobs retain their admission
 after a restart. Cancel queued work if eligibility changes. Protect the admin secret because
 it signs permits.
@@ -214,7 +214,7 @@ server aborts the runner, marks the attempt failed and waits for the worker to e
 Queue caps apply to waiting jobs, including retries. Running jobs do not count against
 waiting slots. Admin-token and local CLI jobs share the unowned bucket. Existing jobs
 survive a restart even if a lower limit is configured. Pass the same queue flags when
-using offline `submit` or `retry`. Set `WORK_KILL_SWITCH=1` before starting the server to
+using local `submit` or `retry`. Set `WORK_KILL_SWITCH=1` before starting the server to
 pause queued work and refuse new jobs. Clear it and restart to resume.
 
 ### Data retention
@@ -237,7 +237,7 @@ help debug installs and show weight downloads.
 
 ### Job screening
 
-Every server requires screening, including personal and offline servers. Until a
+Every server requires screening, including personal servers. Until a
 provider is connected, the server refuses submissions, chain edits and retries.
 Previous environment settings cannot disable screening.
 
@@ -247,8 +247,21 @@ server with `--commec-databases <dir>` (plus `--commec <cmd>` if `commec` is not
 path, and `--commec-threads <n>`). commec takes minutes, so jobs wait in a `screening`
 status and join the queue once cleared. commec cannot screen protein yet, so protein
 and RNA jobs fail as "screening unavailable" until a commec release adds it; DNA
-chains shorter than 42 bases cannot be screened and are allowed with a note on the
-job. See `docs/biosecurity-screening.md`.
+chains shorter than 42 bases block the entire job. Retry jobs cleared by older
+commec policies to screen them again. See `docs/biosecurity-screening.md`.
+
+Screening and prediction require an online check even with telemetry off.
+Updated servers check the production site's `/api/predictions` endpoint for
+the global `predictions-enabled` flag. The request has no job data or identifiers.
+The site can see the server IP address and request timing. Maintenance, a disabled
+switch, an invalid reply or a five-second timeout blocks work. Reads and
+cancellations remain available directly on the server.
+
+The server checks before and after screening and engine execution, and every
+30 seconds during each operation. Revocation takes effect on the next failed
+check after flag propagation. Running operations receive a cancellation signal
+and their output is discarded. Affected jobs may fail and require a retry.
+Enabling the flag never replaces screening.
 
 The authenticated `/api/info` response reports `screening` as `required` when no
 provider is configured and `provider` when one is configured. A missing or unavailable

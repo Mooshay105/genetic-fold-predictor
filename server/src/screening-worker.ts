@@ -12,7 +12,7 @@ export type ScreeningWorkerHooks = {
 
 /**
  * Screens jobs in the `screening` status one at a time, for providers that take
- * minutes. A job whose sequences change while it is being screened is screened again; a job
+ * minutes. A job edited during screening is checked again. A job
  * that is cancelled or deleted is dropped. Nothing about the sequences is logged.
  */
 export class ScreeningWorker {
@@ -51,7 +51,7 @@ export class ScreeningWorker {
 				this.policy,
 			);
 			const current = this.store.get(job.id);
-			if (!current || current.status !== "screening" || current.chains !== job.chains) continue;
+			if (current !== job || current.status !== "screening") continue;
 			const at = new Date().toISOString();
 			if (decision.allowed) {
 				this.store.update(job.id, {

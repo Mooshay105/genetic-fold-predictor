@@ -18,6 +18,7 @@ import { AF3_WARNING, LocalEngine, MODEL_LABELS, engineInstallHint, validateChai
 import { buildJobArchive } from "../../utils/zip";
 import { TokenIdentity, resolveToken } from "./config";
 import { errorText } from "./log";
+import { PREDICTIONS_PAUSED } from "./prediction-control";
 import { JobQueue } from "./queue";
 import { AdminOptions } from "./status";
 import { JobPatch, JobStore } from "./store";
@@ -61,6 +62,7 @@ export type HandlerOptions = {
 	admin?: AdminOptions;
 	/** Biosecurity screening run before a job is queued or requeued. Without it every job is refused. */
 	screening?: ScreeningPolicy;
+	checkPredictions?: () => Promise<boolean>;
 	/** Log of refused jobs (metadata only), shown and toggled through the admin API. */
 	audit?: AuditLog;
 	/** Background screener woken when a job enters the `screening` status. */
@@ -242,8 +244,14 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			return job;
 		}
 
+		const submission = path.length === 1 && method === "POST";
+		const edit = path.length === 2 && method === "PATCH";
+		const retry = path.length === 3 && path[2] === "retry" && method === "POST";
+		if ((submission || edit || retry) && options.checkPredictions && !(await options.checkPredictions())) {
+			throw new HttpError(503, PREDICTIONS_PAUSED);
+		}
 		if (path.length === 1 && method === "GET") return json(200, { jobs: store.list().filter(canAccess) });
-		if (path.length === 1 && method === "POST") {
+		if (submission) {
 			const body = await readBody(request);
 			const name = readName(body.name);
 			if (name === null) throw new HttpError(400, "name must be 1 to 100 characters");
@@ -278,7 +286,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 
 		const id = path[1];
 		if (path.length === 2 && method === "GET") return json(200, findJob(id));
-		if (path.length === 2 && method === "PATCH") {
+		if (edit) {
 			findJob(id);
 			const body = await readBody(request);
 			const patch: JobPatch = {};
@@ -307,7 +315,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				patch.constraints !== undefined ||
 				patch.templates !== undefined;
 			const requeue = job.status !== "queued" && job.status !== "screening" && (inputsChanged || job.status === "failed" || job.status === "cancelled");
-			const rescreen = patch.chains !== undefined || requeue || (job.status === "queued" && !job.screening);
+			const rescreen = inputsChanged || requeue || (job.status === "queued" && !job.screening);
 			if (rescreen && background) patch.screening = undefined;
 			else if (rescreen) {
 				patch.screening = await screen(nextChains, identity, job.id);
@@ -362,7 +370,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 			queue.wake();
 			return json(200, findJob(id));
 		}
-		if (path.length === 3 && path[2] === "retry" && method === "POST") {
+		if (retry) {
 			const job = findJob(id);
 			if (job.status === "done") throw new HttpError(409, "this job has already been predicted");
 			if (job.status === "running" || job.status === "queued" || job.status === "screening") return json(200, job);
