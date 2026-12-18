@@ -1,50 +1,39 @@
-import type { Metadata } from "next";
-import Link from "next/link";
 import { PageShell } from "@/app/components/page-shell";
-import { DraftNotice, PageIntro, ProseSection } from "@/app/components/prose";
+import { DraftNotice, PageIntro, ProseSection, ReviewLinks } from "@/app/components/prose";
 import { publicPageMetadata } from "@/utils/site-url";
 
-export const metadata: Metadata = publicPageMetadata("/terms");
+export const metadata = publicPageMetadata("/terms");
 
 export default function TermsPage() {
 	return (
 		<PageShell>
 			<DraftNotice />
-			<PageIntro title="Terms of use">A placeholder for the terms that will govern use of Protein Fold Predictor. No terms are in effect from this page yet.</PageIntro>
-
-			<ProseSection title="What these terms will cover">
-				<ul className="list-disc pl-5 flex flex-col gap-1.5">
-					<li>Who may create an account and use the workbench, alone or as part of an organization.</li>
-					<li>The split of responsibility between this site and the fold-servers that users and organizations host themselves.</li>
-					<li>Model licences, which come from each model&apos;s authors and apply on their own terms.</li>
-					<li>
-						The{" "}
-						<Link href="/acceptable-use" className="underline">
-							acceptable use policy
-						</Link>
-						.
-					</li>
-				</ul>
+			<PageIntro title="Website terms of use">Proposed agreement between Malcolm Hauser, the website maintainer in New Zealand, and each person using Protein Fold Predictor.</PageIntro>
+			<ProseSection title="Scope and acceptance">
+				<p>These terms would apply to use of the website once published and accepted. A draft or a course invitation alone does not create an agreement. Use an individual account. Only an authorised representative may agree on behalf of an organisation.</p>
+				<p>Use the website only if you have permission to participate. If you need approval from a parent, guardian or course supervisor, obtain it first. Ask your supervisor for an alternative if you cannot participate.</p>
 			</ProseSection>
-
-			<ProseSection title="Facts that already apply">
-				<ul className="list-disc pl-5 flex flex-col gap-1.5">
-					<li>
-						The software is free software under the GPL 3.0; see{" "}
-						<Link href="/licences" className="underline">
-							licences
-						</Link>
-						.
-					</li>
-					<li>
-						What the site collects is described on the{" "}
-						<Link href="/privacy" className="underline">
-							privacy page
-						</Link>
-						.
-					</li>
-				</ul>
+			<ProseSection title="Your account and server">
+				<p>Protect your sign-in details, sign out on shared machines and report lost access promptly. Follow the acceptable use policy and your organisation’s study, workplace and research rules.</p>
+				<p>You or your institution run the fold-server and control its availability, administrators, storage, backups and alignment services. Check the selected organisation before sharing anything. The maintainer operates the website and does not supply prediction hardware.</p>
 			</ProseSection>
+			<ProseSection title="Materials and results">
+				<p>You keep whatever rights you hold in your work. You must have permission to supply all inputs. You permit the maintainer and chosen operator to process the material each receives only to provide, secure and support the requested service. This permission does not allow publication or model training.</p>
+				<p>No ownership or exclusivity of a prediction is promised. Respect course rules, third-party licences, attribution and restrictions on reuse. The website terms do not restrict rights granted separately by an open-source licence.</p>
+			</ProseSection>
+			<ProseSection title="Limits of the service">
+				<p>The workbench is for learning and research. Predictions can be incomplete or wrong. Verify results independently and never rely on them for clinical care, diagnosis, treatment or safety-critical decisions.</p>
+				<p>New work is paused pending verified screening. Features may change or stop. Keep permitted copies of work you need. No uptime or recovery guarantee is offered.</p>
+			</ProseSection>
+			<ProseSection title="Safety, suspension and leaving">
+				<p>Access may be limited for suspected misuse, security incidents, legal obligations or loss of membership. Where safe and lawful, the maintainer will explain the decision and consider a private request for review. Refer organisation access decisions to your administrator.</p>
+				<p>You may stop using the site at any time. Account closure does not erase separate organisation records. Contact each operator about its copies.</p>
+			</ProseSection>
+			<ProseSection title="Changes, disputes and legal rights">
+				<p>Material changes will be announced before they take effect where practicable. Fresh acceptance will be sought where required. Urgent safety restrictions may apply immediately.</p>
+				<p>Contact the maintainer first to seek a resolution. New Zealand law is proposed to govern these terms, subject to mandatory protections in other applicable jurisdictions. Nothing here excludes rights, remedies or liability that cannot lawfully be excluded. You remain free to contact a regulator or court.</p>
+			</ProseSection>
+			<ReviewLinks />
 		</PageShell>
 	);
 }

@@ -1017,6 +1017,7 @@ export function usePredictor() {
 		totalResidues,
 		totalChains,
 		msaProblem,
+		msaHost: server.info?.msaHost,
 		isSingleSequenceWarning,
 		history,
 		site,

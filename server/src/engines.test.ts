@@ -73,7 +73,7 @@ describe("engine formatters and argument builders", () => {
 			"/in.fasta",
 			"/out",
 			{ accelerator: "cpu", msaServer: true, msaServerUrl: "http://msa.local" },
-			{ recyclingSteps: 4, diffusionSamples: 3, samplingSteps: 100, seed: 7 },
+			{ msaMode: "server", recyclingSteps: 4, diffusionSamples: 3, samplingSteps: 100, seed: 7 },
 		);
 		expect(args).toEqual([
 			"fold",

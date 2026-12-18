@@ -231,17 +231,17 @@ export function AdvancedDialog({
 			{tab === "inference" && (
 				<div className="flex flex-col gap-3">
 					<label className="flex flex-col gap-1">
-						<span className="font-semibold">MSA Source</span>
+						<span className="font-semibold">External alignment (MSA)</span>
 						<select
 							value={p.options.msaMode ?? "single"}
 							onChange={(e) => p.setOptions((prev) => ({ ...prev, msaMode: e.target.value as MsaMode }))}
 							className={inputCls}
 						>
-							<option value="single">Single sequence (fast, private; custom per-chain MSAs still used)</option>
-							<option value="server" disabled={!!p.msaProblem}>MMseqs2 MSA server (the fold-server&apos;s own MSA setting)</option>
+							<option value="single">Off: sequences stay on the fold-server (uploaded per-chain MSAs still used)</option>
+							<option value="server" disabled={!!p.msaProblem}>On: use the fold-server&apos;s alignment service for this job</option>
 						</select>
 						<span className="text-xs text-secondary-font-color">
-							{p.msaProblem ?? "The fold-server sends sequences to the endpoint its admin configured. Check with the admin before sharing sensitive data."}
+							{p.msaProblem ?? `On sends this job's protein sequences to ${p.msaHost ?? "the alignment service the server admin configured"}. It is off unless you turn it on, and it applies only to this job. Ask the admin where that service keeps data before using unpublished sequences.`}
 						</span>
 					</label>
 

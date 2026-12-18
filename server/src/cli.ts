@@ -5,7 +5,7 @@ import { basename, join } from "node:path";
 import { parseArgs } from "node:util";
 import { parseBoltzYaml, parseFasta } from "../../utils/bio-formats";
 import { workDisabled } from "../../utils/features";
-import { type Job, jobResidues, serverLink } from "../../utils/fold-server-api";
+import { type Job, jobResidues, msaHost, serverLink } from "../../utils/fold-server-api";
 import { AF3_WARNING, LOCAL_ENGINES, LocalEngine, isLocalEngine } from "../../utils/models";
 import { readServerName } from "../../utils/org-servers";
 import { ScreeningPolicy, screenJob, screeningMode, screeningSequences } from "../../utils/biosecurity";
@@ -775,6 +775,7 @@ async function start() {
 		audit,
 		version: VERSION,
 		msaMode,
+		msaHost: msaHost(msaServerUrl),
 		gpus,
 		engines: detected.available,
 		admin: {

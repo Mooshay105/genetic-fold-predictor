@@ -157,3 +157,11 @@ test("getJobStructure passes provenance from old and current servers through unc
 		expect(await getJobStructure(connection, "a")).toEqual(body as never);
 	}
 });
+
+test("server info keeps a plain alignment host and drops anything else", async () => {
+	for (const [msaHost, kept] of [["msa.uni.example:8443", true], ["[::1]:8080", true], ["<b>evil</b>", false], ["a b", false], [42, false], ["x".repeat(256), false]] as const) {
+		stubFetch(() => Response.json({ engine: "boltz2", msaMode: "local", msaHost }));
+		const info = await getServerInfo(connection);
+		expect(info.msaHost).toBe(kept ? msaHost : undefined);
+	}
+});

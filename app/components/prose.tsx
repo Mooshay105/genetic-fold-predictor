@@ -1,3 +1,6 @@
+import Link from "next/link";
+import { PUBLIC_PAGES } from "@/utils/site-url";
+
 /** Props for a page's title block. */
 type PageIntroProps = {
 	/** The page heading. */
@@ -37,8 +40,22 @@ export function DraftNotice() {
 		<div role="note" className="mb-6 rounded-xl border-2 border-line p-4 flex flex-col gap-1">
 			<p className="font-bold">[TO BE REVIEWED BY A LAWYER]</p>
 			<p className="text-secondary-font-color">
-				DRAFT. This page has not been reviewed by a lawyer and may change before it takes effect.
+				Review copy · 18 December 2026. These proposals have no effective date. Existing legal rights and software licences still apply.
 			</p>
 		</div>
+	);
+}
+
+export function ReviewLinks() {
+	return (
+		<nav aria-label="Documents for review" className="mt-5 flex flex-col gap-3 border-t border-line/25 py-5">
+			<h2 className="font-bold">Documents for review</h2>
+			<div className="flex flex-wrap gap-x-5 gap-y-3">
+				{PUBLIC_PAGES.filter(page => page.draft).map(page => (
+					<Link key={page.path} href={page.path} className="underline">{page.title}</Link>
+				))}
+			</div>
+			<p>For private enquiries, email <a className="underline break-all" href="mailto:malcolm@malcolmjh.com">malcolm@malcolmjh.com</a>. Leave out credentials, sequences and student records.</p>
+		</nav>
 	);
 }

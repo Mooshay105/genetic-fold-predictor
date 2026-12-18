@@ -69,9 +69,11 @@ export async function serverRequest<T>(
  * @returns Server information with the available engines and job controls for this release.
  */
 export async function getServerInfo(connection: ServerConnection) {
-	const info = await serverRequest<ServerInfo>(connection, "/api/info");
+	const { msaHost, ...info } = await serverRequest<ServerInfo>(connection, "/api/info");
+	const safeHost = typeof msaHost === "string" && msaHost.length <= 255 && /^(?:[A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::\d{1,5})?$/.test(msaHost);
 	return {
 		...info,
+		...(safeHost ? { msaHost } : {}),
 		engines: info.engines ?? [info.engine],
 		supportsCancelAndRetry: info.workers !== undefined,
 	};

@@ -51,6 +51,8 @@ export type HandlerOptions = {
 	version: string;
 	/** Configured MSA privacy posture reported by `/api/info`. */
 	msaMode?: ServerMsaMode;
+	/** Host of the configured alignment service, shown to users before they opt in. */
+	msaHost?: string;
 	/** Configured GPU device IDs reported by `/api/info`. */
 	gpus?: string[];
 	/** Installed local prediction engines reported by `/api/info`. */
@@ -95,7 +97,7 @@ function json(status: number, body: unknown): Response {
  * @returns A function from request to response.
  */
 export function createHandler(options: HandlerOptions): (request: Request) => Promise<Response> {
-	const { store, queue, token, users, origins, version, msaMode, gpus, engines, admin } = options;
+	const { store, queue, token, users, origins, version, msaMode, msaHost, gpus, engines, admin } = options;
 
 	const instanceId = randomUUID();
 	const consumed = new Map<string, number>();
@@ -220,6 +222,7 @@ export function createHandler(options: HandlerOptions): (request: Request) => Pr
 				maxJobMinutes: queue.maxJobMinutes,
 				...(gpus && gpus.length > 0 ? { gpus } : {}),
 				...(msaMode ? { msaMode } : {}),
+				...(msaMode === "local" && msaHost ? { msaHost } : {}),
 				...(identity.owner ? { user: identity.user } : {}),
 				role: identity.role,
 			};
