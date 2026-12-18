@@ -285,7 +285,12 @@ async function screenOrFail(chains: Job["chains"], jobId?: string): Promise<NonN
 		} catch {}
 		fail(decision.reason);
 	}
-	return { provider: decision.provider, ...(decision.reference ? { reference: decision.reference } : {}), at: new Date().toISOString() };
+	return {
+		provider: decision.provider,
+		...(decision.reference ? { reference: decision.reference } : {}),
+		...(decision.note ? { note: decision.note } : {}),
+		at: new Date().toISOString(),
+	};
 }
 
 const queueLimits = { retentionDays: limit("retention-days", 36500), maxQueued: limit("max-queued", 1_000_000), maxQueuedPerOwner: limit("max-queued-per-owner", 1_000_000) };

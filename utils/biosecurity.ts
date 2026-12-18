@@ -29,6 +29,8 @@ export type ScreeningDecision =
 			provider: string;
 			/** The provider's reference for this check, kept with the job for audits. */
 			reference?: string;
+			/** Optional note kept with the job, such as chains too short to screen. */
+			note?: string;
 	  }
 	| {
 			allowed: false;
@@ -129,7 +131,12 @@ export async function screenJob(request: ScreeningRequest, policy: ScreeningPoli
 	const answer = decision as Partial<Record<string, unknown>> | null;
 	if (controller.signal.aborted || answer?.unavailable !== undefined || (answer?.allowed === true && answer.reason !== undefined)) return unavailable;
 	if (answer?.allowed === true) {
-		return { allowed: true, provider: provider.name, ...(typeof answer.reference === "string" ? { reference: answer.reference.slice(0, 200) } : {}) };
+		return {
+			allowed: true,
+			provider: provider.name,
+			...(typeof answer.reference === "string" ? { reference: answer.reference.slice(0, 200) } : {}),
+			...(typeof answer.note === "string" && answer.note.trim() ? { note: answer.note.trim().slice(0, 500) } : {}),
+		};
 	}
 	if (answer?.allowed === false) {
 		const reason = typeof answer.reason === "string" && answer.reason.trim() ? answer.reason.trim().slice(0, 500) : "This job was refused by biosecurity screening.";

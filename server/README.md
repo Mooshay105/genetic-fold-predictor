@@ -247,7 +247,8 @@ server with `--commec-databases <dir>` (plus `--commec <cmd>` if `commec` is not
 path, and `--commec-threads <n>`). commec takes minutes, so jobs wait in a `screening`
 status and join the queue once cleared. commec cannot screen protein yet, so protein
 and RNA jobs fail as "screening unavailable" until a commec release adds it; DNA
-chains must be at least 42 bases. See `docs/biosecurity-screening.md`.
+chains shorter than 42 bases cannot be screened and are allowed with a note on the
+job. See `docs/biosecurity-screening.md`.
 
 The authenticated `/api/info` response reports `screening` as `required` when no
 provider is configured and `provider` when one is configured. A missing or unavailable

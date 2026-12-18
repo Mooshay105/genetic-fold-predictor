@@ -157,6 +157,11 @@ export function JobsDialog({ p }: { p: Predictor }) {
 												Delete
 											</button>
 										</div>
+										{job.screening?.note && (
+											<p className="text-xs text-secondary-font-color [overflow-wrap:anywhere]">
+												{job.screening.note}
+											</p>
+										)}
 										{job.error && (
 											<p className="text-xs text-red-400 max-h-24 overflow-y-auto [overflow-wrap:anywhere]">
 												{job.error}

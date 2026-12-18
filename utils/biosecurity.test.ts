@@ -28,9 +28,13 @@ test("passes the request to the provider and keeps its decision", async () => {
 	const seen: ScreeningRequest[] = [];
 	const allow = provider(async (input) => {
 		seen.push(input);
-		return { allowed: true, provider: "ignored", reference: "ref-1" };
+		return { allowed: true, provider: "ignored", reference: "ref-1", note: " Chain A was short. " };
 	});
-	expect(await screenJob(request, { provider: allow })).toEqual({ allowed: true, provider: "test", reference: "ref-1" });
+	expect(await screenJob(request, { provider: allow })).toEqual({ allowed: true, provider: "test", reference: "ref-1", note: "Chain A was short." });
+	expect(await screenJob(request, { provider: provider(async () => ({ allowed: true, provider: "test", note: "   " })) })).toEqual({
+		allowed: true,
+		provider: "test",
+	});
 	expect(seen).toEqual([request]);
 	expect(await screenJob(request, { provider: provider(async () => ({ allowed: false, reason: " Sequence of concern. " })) })).toEqual({
 		allowed: false,

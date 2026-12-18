@@ -35,9 +35,11 @@ Facts from IBBIS (email, 18 December 2026):
   `COMMEC_PROTEIN_SUPPORTED` stays `false`, so protein and RNA jobs are stopped
   as an outage before commec runs.
 - Inputs must be longer than 41 bp of DNA (or the equivalent amino acids).
-  `COMMEC_MIN_DNA` is 42; shorter DNA chains are refused with a clear message.
-  **Owner decision pending:** whether very short peptides, once protein screening
-  exists, are refused or allowed with a notice. The adapter refuses them.
+  `COMMEC_MIN_DNA` is 42. **Owner decision (18 December 2026):** chains too short
+  for commec to screen (DNA under 42 bases, and very short peptides once protein
+  screening exists) are allowed with a note recorded on `job.screening.note` and
+  shown in Jobs and history. Longer chains in the same job are still screened as
+  usual.
 - Per-query status from the JSON or CSV output is within recommended usage.
 - commec is MIT licensed and free for commercial use; keep its copyright notice.
 
@@ -63,7 +65,8 @@ until `NEXT_PUBLIC_SCREENING_AVAILABLE=1` is set in Vercel.
    separate runs), and set `COMMEC_PROTEIN_SUPPORTED` to `true`.
 2. Run it once on a known-safe protein and DNA set. Save the real
    `*.output.json` as a test fixture and confirm `parseCommecOutput` reads it.
-3. Decide the short-peptide rule and update `commecPrecheck`.
+3. Verify the released protein minimum length and apply the same allow-with-note
+   rule to short peptides in `commecShortNote` and `commecProvider`.
 4. Install commec and its databases on a test server, start it with
    `--commec-databases`, and submit a job from beta.
 5. Set `NEXT_PUBLIC_SCREENING_AVAILABLE=1` in Vercel Preview, test, then Production.
