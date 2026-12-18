@@ -1,5 +1,7 @@
+import { APP_PATH, PUBLIC_PAGES } from "../utils/site-url";
+
 const domain = "protein-fold-predictor.malcolmjh.com";
-const routes = ["/", "/app", "/support", "/terms", "/api/version"];
+const routes = [...PUBLIC_PAGES.map(page => page.path), APP_PATH, "/api/version"];
 
 type Probe = (url: string, init: RequestInit) => Promise<Response>;
 

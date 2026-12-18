@@ -9,6 +9,8 @@ wanted to publish it.
 **Live site:** [protein-fold-predictor.malcolmjh.com](https://protein-fold-predictor.malcolmjh.com)
 **Docs:** [protein-fold-predictor.malcolmjh.com/docs](https://protein-fold-predictor.malcolmjh.com/docs)
 
+See the [launch and rollback checklist](docs/launch.md) before promotion.
+
 ## Tech Stack
 
 - **Framework:** Next.js 16 + React 19

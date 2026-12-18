@@ -5,10 +5,10 @@ restricted, and predictions paused.
 
 ## Access monitor
 
-Run `bun run scripts/check-site.ts` for a one-off check. It makes ten anonymous
+Run `bun run scripts/check-site.ts` for a one-off check. It makes anonymous
 HEAD requests without following redirects. Production must serve the expected
 503 response with retry and cache headers. Beta must redirect to Vercel sign-in.
-The check covers the homepage, workbench, support, terms and version API.
+The check covers every registered public page, the workbench and the version API.
 Only the site label, path and status may appear in failure output.
 
 The [GitHub workflow](../.github/workflows/site-monitor.yml) supports manual
